@@ -4,7 +4,7 @@ import type { AccessControlSnapshot, AvoidanceBroadcastPayload, GlobalTelemetryS
 import { REDIAL_SHOWN_MS, REDIAL_WINDOW_MS, acceptedRedial, acceptedWrite, observeSetting } from "../src/write-effect.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
-import { agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial, activatesUnseen } from "../web/src/core/controls-block.ts";
+import { agedRedial, controlsBlock, firewallActivation, notReadText, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial, activatesUnseen } from "../web/src/core/controls-block.ts";
 
 interface Flags {
   tripped?: boolean;
@@ -87,6 +87,17 @@ describe("controlsBlock", () => {
     assert.equal(controlsBlock(scheduler({ tripped: true, paused: true, unreachable: true }), yielded), "breaker");
     assert.equal(controlsBlock(scheduler({ paused: true, unreachable: true }), yielded), "paused");
     assert.equal(controlsBlock(scheduler({ unreachable: true }), yielded), "yielded");
+  });
+});
+
+describe("what is said when the router could not be read before a change", () => {
+  it("gives the reason the daemon stands back for, and a plain line when it names none", () => {
+    assert.equal(notReadText(scheduler(), yielded), "err.yielded");
+    assert.equal(notReadText(scheduler({ paused: true }), free), "ctl.blocked_paused");
+    assert.equal(notReadText(scheduler({ tripped: true }), free), "err.breaker");
+    assert.equal(notReadText(scheduler(), free), "ctl.not_read");
+    assert.equal(notReadText(null, null), "ctl.not_read");
+    for (const texts of [en, zhCN]) assert.ok(texts["ctl.not_read"].length > 10);
   });
 });
 

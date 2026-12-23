@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
-import { PHONE, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
+import { PHONE, accessShown, closeDialogs, isOpen, literal, showGroup, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
 import { withoutRegistrations } from "../helpers/registrations.ts";
 
@@ -22,8 +22,8 @@ describe("what an access change proves, in a browser", () => {
 
   const openAccess = async (): Promise<void> => {
     await page.waitUntil("document.querySelector('#topologyCard tbody tr') !== null", "the device table");
-    await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-    await page.waitUntil(isOpen("accessDialog"), "access panel");
+    await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+    await page.waitUntil(accessShown, "access panel");
   };
   const confirm = async (): Promise<void> => {
     await page.waitUntil(isOpen("confirmDialog"), "confirmation");
@@ -37,7 +37,7 @@ describe("what an access change proves, in a browser", () => {
       await signIn(page, d, PHONE);
       const target = "02:00:5E:10:00:03";
       await openAccess();
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       const field = (key: string) => `#scheduleDialog [data-schedule="${key}"]`;
       await page.waitUntil(`!!document.querySelector(${literal(field("device"))})`, "device picker");
       await page.evaluate(`(() => { const el=document.querySelector(${literal(field("device"))}); el.value=${literal(target)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
@@ -70,22 +70,24 @@ describe("what an access change proves, in a browser", () => {
       await signIn(page, d, PHONE);
       const target = "02:00:5E:10:00:03";
       await openAccess();
-      const pick = `[...document.querySelectorAll('#accessDialog section:not([data-section=firewall]) select')].find(el => el.parentElement.querySelector('input[aria-label="MAC address"]'))`;
+      const pick = `[...document.querySelectorAll('#controlsDialog [data-section=access] section:not([data-section=firewall]) select')].find(el => el.parentElement.querySelector('input[aria-label="MAC address"]'))`;
       await page.waitUntil(`!!(${pick})`, "Wi-Fi picker");
-      const text = "document.querySelector('#accessDialog').textContent";
-      assert.match(await page.evaluate<string>(text), /Wi-Fi list: read at .*Firewall list: read at .*Internet time: read at .*Device list: read at/);
-      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-section=changes]') === null"), true);
+      const text = "document.querySelector('#controlsDialog [data-section=access]').textContent";
+      // One read of all the lists, timed in the drawer's head: they are told apart only once a write has read one of them back
+      assert.doesNotMatch(await page.evaluate<string>(text), /Wi-Fi list: read at/);
+      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-section=access] [data-section=changes]') === null"), true);
       await page.evaluate(`(() => { const el=${pick}; el.value=${literal(target)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
       await page.evaluate(`[...(${pick}).parentElement.querySelectorAll('button')].find(b => b.textContent.trim() === 'Add').click(); true`);
       await confirm();
-      const card = "document.querySelector('#accessDialog [data-change=wifi]')";
+      const card = "document.querySelector('#controlsDialog [data-section=access] [data-change=wifi]')";
       await page.waitUntil(`!!${card}`, "the change");
       assert.match(await page.evaluate<string>(card + ".textContent"), /Wi-Fi list: restriction added, router read back the same/);
+      assert.match(await page.evaluate<string>(text), /Wi-Fi list: read at .*Firewall list: read at .*Internet time: read at .*Device list: read at/);
       await d.stack.monitor.refreshTopology({ ignoreCooldown: true });
       await page.waitUntil(`!['waiting', undefined].includes(${card}?.querySelector('[data-evidence]')?.dataset.evidence)`, "a later device list");
       assert.match(await page.evaluate<string>(card + ".textContent"), /Internet: FengSui has not tested this device/);
 
-      const row = "[...document.querySelectorAll('#accessDialog [data-section=wifi] li')].find(li => li.textContent.includes('living-room-tv') && li.textContent.includes('Remove'))";
+      const row = "[...document.querySelectorAll('#controlsDialog [data-section=access] [data-section=wifi] li')].find(li => li.textContent.includes('living-room-tv') && li.textContent.includes('Remove'))";
       await page.waitUntil(`!!(${row})`, "the new entry");
       await page.evaluate(`(${row}).querySelector('button').click(); true`);
       await page.waitUntil(isOpen("confirmDialog"), "removal confirmation");
@@ -111,10 +113,10 @@ describe("what an access change proves, in a browser", () => {
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await openAccess();
-      const note = "document.querySelector('#accessDialog [data-firewall-readonly]')";
+      const note = "document.querySelector('#controlsDialog [data-section=access] [data-firewall-readonly]')";
       await page.waitUntil(`!!${note}`, "the read-only note");
       assert.match(await page.evaluate<string>(note + ".textContent"), /Firewall list \(Deny list\): 1 saved, 1 active.*Existing rules may still apply/);
-      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-section=firewall]') === null"), true, "nothing to edit");
+      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-section=access] [data-section=firewall]') === null"), true, "nothing to edit");
       assert.equal(await sidewaysOverflow(page), 0);
       assert.deepEqual(page.exceptions, []);
     } finally { await closeDialogs(page); await d.close(); }
@@ -130,8 +132,8 @@ describe("what an access change proves, in a browser", () => {
       await monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await openAccess();
-      await page.waitUntil("document.querySelector('#accessDialog [data-section=firewall]')", "the list, open to edits");
-      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-firewall-unread], #accessDialog [data-firewall-readonly]') === null"), true);
+      await page.waitUntil("document.querySelector('#controlsDialog [data-section=access] [data-section=firewall]')", "the list, open to edits");
+      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-section=access] [data-firewall-unread], #controlsDialog [data-section=access] [data-firewall-readonly]') === null"), true);
       assert.equal(await sidewaysOverflow(page), 0);
       await closeDialogs(page);
 
@@ -139,8 +141,8 @@ describe("what an access change proves, in a browser", () => {
       await monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await openAccess();
-      await page.waitUntil("document.querySelector('#accessDialog [data-firewall-readonly]')", "the read-only note");
-      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-section=firewall]') === null"), true, "nothing to edit");
+      await page.waitUntil("document.querySelector('#controlsDialog [data-section=access] [data-firewall-readonly]')", "the read-only note");
+      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-section=access] [data-section=firewall]') === null"), true, "nothing to edit");
     } finally { fileAgain(); await closeDialogs(page); await d.close(); }
   });
 
@@ -156,14 +158,14 @@ describe("what an access change proves, in a browser", () => {
       await monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await openAccess();
-      await page.waitUntil("document.querySelector('#accessDialog [data-firewall-unread]')", "the unread list");
+      await page.waitUntil("document.querySelector('#controlsDialog [data-section=access] [data-firewall-unread]')", "the unread list");
       assert.equal(d.router.cpe!.count("/api/security/mac-filter"), asked, "and no request is added for it");
-      assert.match(await page.evaluate<string>("document.querySelector('#accessDialog').textContent"), /does not read the firewall MAC list on this router.*Security → MAC address filter/);
+      assert.match(await page.evaluate<string>("document.querySelector('#controlsDialog [data-section=access]').textContent"), /does not read the firewall MAC list on this router.*Security → MAC address filter/);
       assert.equal(await sidewaysOverflow(page), 0);
       await closeDialogs(page);
       // Without the firewall list a wired device has no button, and the switch says where the list is edited
       assert.match(await page.evaluate<string>("[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac')).textContent"), /Wired: the Wi-Fi list can't block it/);
-      await page.click('[data-action="open-controls"]');
+      await showGroup(page, "firewall");
       const fw = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))";
       await page.waitUntil(`Boolean(${fw})`, "the firewall MAC switch");
       assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices may reach the internet.*Security → MAC address filter/);
@@ -173,8 +175,8 @@ describe("what an access change proves, in a browser", () => {
       scheduler.device.noteEvidence("H168-383", { firewallMacFilter: false }, null, [], [], { firewallMacFilter: "unsupported" });
       await signIn(page, d, PHONE);
       await openAccess();
-      await page.waitUntil("document.querySelector('#accessDialog')?.textContent.includes('Wi-Fi access list')", "the panel");
-      assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-firewall-unread]') === null"), true);
+      await page.waitUntil("document.querySelector('#controlsDialog [data-section=access]')?.textContent.includes('Wi-Fi access list')", "the panel");
+      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-section=access] [data-firewall-unread]') === null"), true);
     } finally { fileAgain(); await closeDialogs(page); await d.close(); }
   });
 });

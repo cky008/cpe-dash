@@ -254,7 +254,7 @@ describe("the agent test in the Device tab", () => {
     const offPlan = agentPromptPlan(off);
     assert.ok(!offPlan.writes.includes("reboot") && !offPlan.askFirst.includes("simSlot"));
     assert.deepEqual(offPlan.disabled, ["reboot", "simSlot"]);
-    assert.match(agentTestPrompt(off, "zh-CN", zh), /我在「设置 → 设备」关掉了这些写入，跳过不测，写进报告：重启、切换 SIM 卡槽。/);
+    assert.match(agentTestPrompt(off, "zh-CN", zh), /我在「烽燧设置 → 设备」关掉了这些写入，跳过不测，写进报告：重启、切换 SIM 卡槽。/);
     assert.ok(!toolsIn(agentTestPrompt(off, "en", en)).includes("reboot_cpe"));
     // SMS where the test cannot send is no part of it; where it can, the steps follow what the router does with SMS
     const noSms = routerOf("tozed", null, {}, { available: false });

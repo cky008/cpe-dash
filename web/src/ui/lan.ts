@@ -7,16 +7,34 @@ import { canWrite, unconfirmedWrite, writeReason } from "../core/device-access-v
 import { displayValue } from "../core/privacy.ts";
 import { DASH } from "../core/format.ts";
 import { sameRouter, type AppContext } from "./context.ts";
-import { h, icon, modalBackdrop, mount } from "./dom.ts";
-import { deviceLabel, revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
+import { tellNotRead } from "./not-read.ts";
+import { FRESH_READ_MS, sameReading } from "../core/router-groups.ts";
+import { h, mount, typingIn } from "./dom.ts";
+import { deviceLabel, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { type LanPanel, domainPanel, ipPanel, portPanel } from "./security-rules.ts";
-import { watchDialogsForToasts } from "./services.ts";
 import { kv, runBusy } from "./widgets.ts";
 
-/** One explicit read per panel. Closing the drawer discards the device's settings. */
-export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHostEntry): void {
-  if (document.getElementById("lanDialog")) return;
-  const dialog = h("dialog", { class: "modal modal-end", attrs: { id: "lanDialog", "aria-labelledby": "lanTitle" } });
+/** One LAN panel, drawn as the body of the card that names it. */
+export interface LanOptions {
+  section: LanSection;
+  /** Read it at once. Otherwise nothing is read until its owner asks. */
+  read: boolean;
+  host?: TerminalHostEntry;
+  /** Whether a list is in force, when its owner knows better than the last read (a switch written since). Undefined: as read. */
+  active?: () => boolean | undefined;
+  /** What a list that is not in force says in place of the plain line. Undefined: the plain line. */
+  inactive?: () => HTMLElement | undefined;
+  /** A read came back. */
+  onRead?: () => void;
+  /** The connection now points at another router: what was read is no longer this router's. */
+  onGone(): void;
+}
+
+/** Each read is one login. Disposing of the panel discards what it read. */
+export function mountLan(ctx: AppContext, root: HTMLElement, options: LanOptions): { dispose(): void; redraw(): void; read(): Promise<void>; refresh(): Promise<void> } {
+  let section = options.read ? options.section : undefined;
+  const host = options.host;
+  let alive = true;
   const currentRouter = sameRouter(ctx);
   const t = ctx.t;
   let state: LanSettings | null | undefined;
@@ -24,10 +42,20 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   let drafts = freshDrafts();
   let selected = host;
   let reservedIp: string | undefined;
+  /** The address to reserve was typed or picked here, not taken from the reading. */
+  let reservedTyped = false;
   function freshDrafts(): LanPanel["drafts"] { return { ip: {}, domain: {}, port: {} }; }
+  const dropDrafts = (): void => {
+    drafts = freshDrafts();
+    reservedIp = undefined;
+    reservedTyped = false;
+  };
+  /** Whether something here is being filled in or staged that the router does not have yet. */
+  const edited = (): boolean =>
+    typingIn(root) || reservedTyped || drafts.sip?.dirty === true || [drafts.ip, drafts.domain, drafts.port].some((draft) => draft.dirty === true || draft.editing !== undefined);
   let error = "";
   let busy = false;
-  const fields = h("fieldset", { class: "flex-1 min-w-0 overflow-y-auto px-5 py-4 space-y-3 text-sm", attrs: { "aria-live": "polite" } });
+  const fields = h("fieldset", { class: "min-w-0 space-y-3 text-sm", attrs: { "aria-live": "polite" } });
   let request = 0;
   const ip = (value: string) => sensitive(ctx, "ip", value, "topology");
   const note = (text: string) => h("p", { class: "text-xs muted" }, text);
@@ -45,17 +73,20 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   };
 
   const read = async () => {
+    // Asked for, by its own button or the drawer's: a panel that waited is read from now on
+    section = options.section;
     const current = ++request;
-    drafts = freshDrafts();
-    reservedIp = undefined;
+    dropDrafts();
     state = undefined;
     error = "";
     render();
     try {
-      const result = await ctx.api.lanSettings(section);
+      const result = await ctx.api.lanSettings(options.section);
       if (current !== request) return;
       if (!currentRouter()) return;
       state = result.settings;
+      readMs = ctx.now();
+      options.onRead?.();
     } catch (err) {
       if (current !== request) return;
       error = ctx.describeError(err);
@@ -64,7 +95,52 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     render();
   };
 
+  let readMs = 0;
+  /** Before a change: read the panel once more, unless it was just read. False when it differs from what was on screen, which now shows the new one. */
+  const current = async (quiet = false): Promise<boolean> => {
+    const before = state;
+    // A card whose read failed is read again by the read nobody asked for, and says nothing when it fails once more
+    if (quiet && before === null && section) {
+      const result = await ctx.api.lanSettings(options.section).catch(() => null);
+      if (!alive || !currentRouter() || state !== null || !result?.settings) return false;
+      error = "";
+      state = result.settings;
+      readMs = ctx.now();
+      options.onRead?.();
+      render();
+      return false;
+    }
+    // Read a moment ago (as its group was shown, by a change just made): not again, asked for or not
+    if (!before || ctx.now() - readMs < FRESH_READ_MS) return true;
+    let result: Awaited<ReturnType<AppContext["api"]["lanSettings"]>>;
+    try {
+      result = await ctx.api.lanSettings(options.section);
+    } catch (err) {
+      if (!quiet) ctx.toast(ctx.describeError(err), "error");
+      return false;
+    }
+    if (!alive || !currentRouter() || state !== before) return false;
+    // Nothing back: the daemon could not read just then (someone on the router's own page, a pause)
+    if (!result.settings) {
+      if (!quiet) tellNotRead(ctx);
+      return false;
+    }
+    readMs = ctx.now();
+    options.onRead?.();
+    if (sameReading(result.settings, before)) return true;
+    // The list itself as it was, and only whether it is in force changed (its switch was written): what is staged for it stays, on the reading it will be saved against
+    const sameRows = sameReading(result.settings, before, ["active", "switches", "revision"]);
+    // Unasked, the new list is simply shown, unless something was being filled in here
+    const lost = !sameRows && edited();
+    if (!sameRows) dropDrafts();
+    state = result.settings;
+    render();
+    if (!quiet || lost) ctx.toast(t("ctl.changed_since"), "warning");
+    return false;
+  };
+
   const write = async (feature: WriteFeature, label: string, body: string[], send: () => Promise<LanChangeResponse>) => {
+    if (!await current()) return;
     if (unconfirmedWrite(ctx.store.state.scheduler, [feature])) body.push(t("ctl.experimental_note"));
     if (!await ctx.confirm({ title: label, body, confirmLabel: label, tone: "warning" })) return;
     if (!currentRouter()) return;
@@ -80,9 +156,10 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       const read = result.settings && !("hidden" in result.settings && result.settings.hidden);
       ctx.toast(t(result.verified ? "lan.verified" : read ? "lan.mismatch" : "ctl.write_partial"), result.verified ? "success" : "warning");
     }
-    drafts = freshDrafts();
-    reservedIp = undefined;
+    dropDrafts();
     state = result.settings;
+    readMs = ctx.now();
+    options.onRead?.();
     render();
   };
 
@@ -136,7 +213,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
         hint.className = "text-xs " + (invalid ? "text-error" : "muted");
         hint.textContent = t(invalid ?? (masked ? "lan.maskedIp" : "lan.chooseIp"));
       };
-      field.addEventListener("input", () => { reservedIp = field.value.trim(); validate(); });
+      field.addEventListener("input", () => { reservedIp = field.value.trim(); reservedTyped = true; validate(); });
       field.addEventListener("blur", show);
       field.addEventListener("keydown", e => {
         if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); field.blur(); save.click(); }
@@ -167,8 +244,9 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       const edit = entry && pool?.enabled && r.macAddress !== macAddress ? action("edit-reservation", t("lan.edit"), async () => {
         selected = entry;
         reservedIp = r.ipAddress;
+        reservedTyped = true;
         render();
-        dialog.querySelector<HTMLInputElement>("input[name=reservedIp]")?.focus();
+        root.querySelector<HTMLInputElement>("input[name=reservedIp]")?.focus();
       }, "btn-ghost") : null;
       rows.append(h("div", { class: "flex flex-wrap items-center gap-2 py-2" },
         h("div", { class: "flex-1 min-w-32" }, h("div", { class: "font-medium truncate" }, visibleDeviceName(ctx, name, r.macAddress) || t("topo.unnamed")),
@@ -201,7 +279,7 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
       if (conflict) rows.append(note(t("lan.sipConflict") + " " + t(`lan.sip_${conflict}`)));
       return rows;
     }
-    const toggle = h("input", { class: "toggle toggle-sm", attrs: { name: "enabled", type: "checkbox", role: "switch" } });
+    const toggle = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { name: "enabled", type: "checkbox", role: "switch" } });
     toggle.checked = drafts.sip?.enabled ?? enabled;
     const field = h("input", { class: "input input-sm w-full", attrs: { name: "port", value: drafts.sip?.port ?? String(port), inputmode: "numeric", maxlength: "5" } });
     const save = action("save", t("common.save"), async () => {
@@ -212,25 +290,26 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
     const sync = () => {
       field.disabled = !toggle.checked;
       if (!toggle.checked) field.value = String(port);
-      drafts.sip = { enabled: toggle.checked, port: field.value };
+      drafts.sip = { enabled: toggle.checked, port: field.value, dirty: toggle.checked !== enabled || field.value !== String(port) };
       save.disabled = !/^[1-9]\d{0,4}$/.test(field.value) || Number(field.value) > 65535 ||
         (toggle.checked === enabled && Number(field.value) === port);
     };
     toggle.addEventListener("change", sync);
     field.addEventListener("input", sync);
     sync();
-    rows.append(h("label", { class: "flex items-center gap-2" }, toggle, label),
-      h("label", { class: "block text-xs" }, t("lan.sipPort"), field), save);
+    rows.append(h("label", { class: "flex items-center gap-2 text-sm" }, h("span", { class: "flex-1" }, label), toggle),
+      h("div", { class: "flex flex-wrap items-end gap-2" }, h("label", { class: "flex-1 min-w-32 block text-xs space-y-1" }, t("lan.sipPort"), field), save));
     return rows;
   };
 
   const contents = (data: LanSettings) => {
-    const panel = { ctx, action, write, drafts };
+    const panel = { ctx, action, write, drafts, ...(options.inactive ? { inactive: options.inactive } : {}) };
+    const known = options.active?.();
     switch (data.section) {
       case "dhcp": return dhcp(data);
       case "upnpMappings": return mappings(data);
-      case "ipFilter": return ipPanel(panel, data);
-      case "domainFilter": return domainPanel(panel, data);
+      case "ipFilter": return ipPanel(panel, known === undefined ? data : { ...data, active: known });
+      case "domainFilter": return domainPanel(panel, known === undefined ? data : { ...data, active: known });
       case "sipAlg": return sip(data);
       case "routerLog": {
         const rows = h("div", { class: "space-y-2" }, note(t("lan.logNote")));
@@ -248,45 +327,39 @@ export function openLan(ctx: AppContext, section: LanSection, host?: TerminalHos
   };
 
   const render = () => {
-    if (!dialog.open) return;
-    const refresh = action("refresh", t("topo.refresh"), read, "btn-ghost");
-    refresh.disabled = state === undefined;
-    const sections = ctx.store.state.scheduler?.device?.lanSections ?? [];
+    if (!alive) return;
+    const offered = ctx.store.state.scheduler?.device?.lanSections ?? [];
     // The router offers this panel, so nothing back means a failed read. It is neither an empty list nor a missing feature.
-    const missing = !sections.includes(section) ? "dev.unavailable" : section === "upnpMappings" ? "lan.mappingUnread" : "lan.read";
-    const tabs = h("div", { class: "flex flex-wrap gap-1" });
-    for (const key of sections) {
-      const tab = action(key, t(`lan.${key}`), async () => { section = key; await read(); }, key === section ? "btn-neutral" : "btn-ghost");
-      tab.setAttribute("aria-pressed", String(key === section));
-      tabs.append(tab);
-    }
+    const missing = !section || !offered.includes(section) ? "dev.unavailable" : section === "upnpMappings" ? "lan.mappingUnread" : "lan.read";
+    const ask = action("read", t("ctl.read_group"), read, "btn-ghost bg-base-content/5");
     // Readable but not writable: the settings still show, and this says why the buttons are missing
     const feature = section === "dhcp" ? "dhcpReservation" : section;
     const { scheduler } = ctx.store.state;
-    const reason = !isWriteFeature(feature) || canWrite(scheduler, feature) ? null : writeReason(scheduler, feature);
+    const reason = !feature || !isWriteFeature(feature) || canWrite(scheduler, feature) ? null : writeReason(scheduler, feature);
     const why = reason && (reason === "disabled" ? "lan.writeOff" : reason === "insufficient" ? "lan.writeUnread" : "lan.writeNone");
-    mount(fields, sections.length > 1 ? tabs : title(t(`lan.${section}`)), why && h("p", { class: "text-xs muted", data: { role: "write-off" } }, t(why)),
-      state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t(missing)) :
-        contents(state));
-    mount(dialog, h("div", { class: "modal-box h-full max-h-dvh w-full sm:max-w-md rounded-none sm:rounded-l-2xl p-0 flex flex-col" },
-      h("div", { class: "flex items-center gap-2 px-5 pt-5 pb-3 border-b border-base-content/[0.06]" },
-        h("h3", { class: "text-lg font-bold serif mr-auto", attrs: { id: "lanTitle" } }, t("lan.title")),
-        revealButton(ctx, "topology"), refresh,
-        h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": t("common.close") } }, icon("x")))),
-      fields),
-      modalBackdrop(t("common.close")));
+    mount(fields, why && h("p", { class: "text-xs muted", data: { role: "write-off" } }, t(why)),
+      !section ? h("div", { class: "flex flex-wrap items-center gap-2" }, h("span", { class: "flex-1 min-w-40 text-xs muted" }, t("lan.pick")), ask)
+        : state === undefined ? h("span", { class: "loading loading-spinner loading-sm" }) : !state ? note(error || t(missing)) : contents(state));
+    mount(root, fields);
   };
   const privacy = ctx.privacy.onChange(render);
   const language = ctx.tr.onChange(render);
+  const dispose = () => {
+    if (!alive) return;
+    alive = false;
+    request++;
+    privacy(); language(); connection();
+    root.replaceChildren();
+  };
   const connection = ctx.store.subscribe(["topology", "accessControl"], () => {
-    if (dialog.open && !currentRouter()) {
-      request++;
-      dialog.close();
+    if (alive && !currentRouter()) {
+      dispose();
+      options.onGone();
     }
   });
-  dialog.addEventListener("close", () => { privacy(); language(); connection(); dialog.remove(); }, { once: true });
-  document.body.append(dialog);
-  watchDialogsForToasts(dialog);
-  dialog.showModal();
-  void read();
+  root.dataset["lan"] = options.section;
+  if (section) void read();
+  else render();
+  // The read every quarter of a minute: a panel that was read, drawn anew only when the router shows something else
+  return { dispose, redraw: render, read, refresh: () => current(true).then(() => undefined) };
 }

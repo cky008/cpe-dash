@@ -329,7 +329,8 @@ describe("security rules: as the real H168-383 answers", () => {
   it("says so in both languages, naming the switch, instead of calling the list empty", () => {
     for (const text of [zhCN, en]) {
       assert.ok(text["lan.domainHidden"].includes(text["ctl.fw_url"]) && text["lan.ipHidden"].includes(text["ctl.fw_ip"]));
-      for (const key of ["ctl.fw_url", "ctl.fw_ip", "lan.title"] as const) assert.ok(text["ctl.fw_unseen"].includes(text === en ? text[key].replace(/ filter$/, "") : text[key]), key);
+      // The lists are under the switches, in the same group of the router's settings: no other place to name
+      for (const key of ["ctl.fw_url", "ctl.fw_ip"] as const) assert.ok(text["ctl.fw_unseen"].includes(text === en ? text[key].replace(/ filter$/, "") : text[key]), key);
     }
   });
 });

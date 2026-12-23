@@ -1,17 +1,20 @@
 ---
 title: Router switches
 seoTitle: Router settings: network mode, APN, SIM PIN, UPnP, DMZ
-description: What each switch in the Controls drawer does: UPnP, DMZ, firewall, WAN ping, MLO, 5 GHz priority, antennas, mobile data, reconnecting, and rebooting, plus the cellular settings (network mode, operator selection, SIM slot and PIN, airplane mode, roaming, APN, data limit, USSD).
+description: What each switch in Router settings does: UPnP, DMZ, firewall, WAN ping, MLO, 5 GHz priority, antennas, mobile data, reconnecting, and rebooting, plus the cellular settings (network mode, operator selection, SIM slot and PIN, airplane mode, roaming, APN, data limit, USSD).
 section: Use FengSui
 order: 7
 ---
 
-In the "Controls" drawer in the top right, alongside [Band and cell locking](locking.md), you will find a set of router switches. These are the same settings found in the router's own web page; changing a setting on one side updates the other. Every time you turn a switch on or off, a confirmation dialog appears to explain the impact.
+The router's own settings are all in **Router settings** in the top right, in six groups: **Mobile** ([band and cell locking](locking.md), mobile data, cellular settings, antennas), **Wi-Fi**, **Devices** ([who may go online, and when](devices.md)), **Firewall**, **Ports & LAN**, and **System** (reboot, router log). On a wide screen the panel stays at the right of the page and the Dashboard remains in view; on a narrow one it covers the page. FengSui's own settings (sign-in, tokens, notifications, appearance) are under the gear, in **FengSui settings**.
 
-> [!NOTE]
-> The drawer does not poll these settings periodically. After opening the drawer, click "Read router settings" to see the router's current state.
+These are the same settings found in the router's own web page; changing a setting on one side updates the other. Every time you turn a switch on or off, a confirmation dialog appears to explain the impact.
 
-After a change to mobile data, the antenna, MLO or 5 GHz priority, the drawer keeps showing the value it last read and says "Submitted, not checked yet". "Read and check" logs in to the router once. The change is done only when the new value is read. "No effect seen" means the earlier value was still there. The reason is unknown, and FengSui does not send it again.
+**How the panel reads the router.** **Read**, beside the title, reads everything the open group shows; the line under the title says when it was last updated. While the panel is open and the page is in front, it reads again by itself every 15 seconds; if nothing changed, only the time moves. It does not read while a confirmation is open or a change is being sent. The router log is read only when you press **Read**. Changes to a list that you have not saved yet are still there when you look at another group and come back; they are replaced by what the router has, with a notice, only when a read shows that the list itself changed.
+
+**A check before every change.** Before you flip a switch, change the antenna, a cellular setting or a list, lock bands or remove a lock, FengSui reads the router once more if the last read is more than 3 seconds old. If it matches what the panel shows, the confirmation appears as usual; if it differs, the panel shows the latest and asks you to check, and nothing is sent that time. If the router cannot be read at that moment (someone is using its own admin page, for example), nothing is sent either, and FengSui says why. Rebooting, reconnecting and clearing the traffic counters do not depend on anything the panel shows, so they are not preceded by a read.
+
+After a change to mobile data, the antenna, MLO or 5 GHz priority, the panel keeps showing the value it last read and says "Submitted, not checked yet". "Read and check" logs in to the router once, right away; without it, the panel's next read by itself checks the change. The change is done only when the new value is read. "No effect seen" means the earlier value was still there. The reason is unknown, and FengSui does not send it again.
 
 ## Security switches
 
@@ -40,7 +43,7 @@ A DMZ host forwards all incoming connections not handled by other rules directly
 ### Master firewall switch, IP filtering, and URL filtering
 
 - **Master firewall switch**: Provides basic router protection by blocking unsolicited inbound connections. Keep this enabled.
-- **IP filtering and URL filtering** turn existing rules on or off. On supported routers, edit the lists in [Connected devices → LAN & security](devices.md). If a rule editor is unavailable, use the router’s own web page.
+- **IP filtering and URL filtering** turn existing rules on or off. On supported routers, edit each list in its own card in the same group (see [Devices and access control](devices.md)); a list that is not in force offers a button to turn its switch on. If a rule editor is unavailable, use the router’s own web page.
 
 <a id="wan-ping"></a>
 
@@ -54,9 +57,9 @@ Determines whether the router responds to ping requests (ICMP Echo Requests) fro
 
 This is the MAC address list inside the router firewall. It is different from the Wi-Fi MAC filter in [Devices and internet access](devices.md#mac-filter): it applies to both wired and wireless devices [[Huawei: Setting MAC address filtering on a carrier router (Chinese)](https://consumer.huawei.com/cn/support/content/zh-cn15933072/)]. A device it keeps out stays on your home network but cannot reach the internet.
 
-The list takes effect when the firewall and its MAC filter are both on. Edit it under Connected devices → Access control → Block internet. If that section is missing, use Security → MAC address filter on the router's own page.
+The list takes effect when the firewall and its MAC filter are both on. Edit it under Router settings → Devices → Block internet. If that section is missing, use Security → MAC address filter on the router's own page.
 
-When you turn on the firewall or its MAC filter and a list already on the router would take effect, the confirmation says how many entries apply at once. If FengSui has read the list and list writes are on, it checks first: a list that would cut off the machine running FengSui or the device you are using is refused, and nothing changes. If the list was not read, the confirmation suggests looking in Access control first. Turning a switch off, or changing only UPnP, checks no list.
+When you turn on the firewall or its MAC filter and a list already on the router would take effect, the confirmation says how many entries apply at once. If FengSui has read the list and list writes are on, it checks first: a list that would cut off the machine running FengSui or the device you are using is refused, and nothing changes. If the list was not read, the confirmation suggests looking under Devices first. Turning a switch off, or changing only UPnP, checks no list.
 
 > [!WARNING]
 > If the filter is set to allowlist mode ("allow only"), any device not on the list loses internet access, which may include the machine running FengSui.
@@ -92,16 +95,16 @@ Some models include external antenna ports. You can select "Auto," "Built-in," o
 <a id="mobile-data"></a>
 
 - **Mobile data**: When turned off, the router stops using the SIM card for internet access, while the local network continues to work. Turning it off asks for a confirmation word, since reaching FengSui over the mobile connection, you cannot get back in once it is off. While FengSui has not read whether it is on or off, you see two buttons here, **Turn mobile data on** and **Turn mobile data off**. The switch comes back once the new value is read.
-- **Reconnect cellular data**: Disconnects and reconnects to the operator network, similar to toggling airplane mode on a phone. The connection restores within a few seconds to half a minute. Try this first if your connection stalls. Once the router accepts the command, the drawer says whether the drop and the return were seen. If neither shows after about two minutes, it says "Effect unconfirmed". That does not mean the redial failed.
+- **Reconnect cellular data**: Disconnects and reconnects to the operator network, similar to toggling airplane mode on a phone. The connection restores within a few seconds to half a minute. Try this first if your connection stalls. Once the router accepts the command, the panel says whether the drop and the return were seen. If neither shows after about two minutes, it says "Effect unconfirmed". That does not mean the redial failed.
 - **Reboot router**: Reboots the entire router, interrupting your home internet connection for one to two minutes. Requires entering a confirmation phrase. Once the restart goes out, the top of the dashboard says the router is restarting, and the note goes away once the router is back.
 
 FengSui self-healing only reconnects automatically and never reboots the router; see [Band and cell locking](locking.md#self-heal).
 
 ## Cellular settings
 
-The "Cellular settings" section of the Controls drawer covers how the router connects to the operator: which network generation, which operator, which SIM card and which access point. Each router shows only the settings it has; [Supported devices](supported-devices.md) lists them per model. On the H168-383, data roaming, the network mode, operator search and selection, and clearing the traffic counters were verified on a real router ([#3](https://github.com/cky008/cpe-dash/issues/3)). Reports also confirm network mode and the data limit on the [ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45), and network mode, operator selection, data roaming and resetting traffic counters on the [Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71). Other available settings without a device check remain [experimental writes](other-routers.md). Each is sent once. Most are read back in the same connection, and FengSui says whether the router reports the new value, reports something else, or was not read yet. For the last two, choose "Read" again in a while and do not count the change as done. You can turn individual writes off under Settings → Device.
+**Cellular settings**, under **Router settings → Mobile**, covers how the router connects to the operator: which network generation, which operator, which SIM card and which access point. Each router shows only the settings it has; [Supported devices](supported-devices.md) lists them per model. On the H168-383, data roaming, the network mode, operator search and selection, and clearing the traffic counters were verified on a real router ([#3](https://github.com/cky008/cpe-dash/issues/3)). Reports also confirm network mode and the data limit on the [ZTE MC8512](https://github.com/cky008/cpe-dash/issues/45), and network mode, operator selection, data roaming and resetting traffic counters on the [Huawei H165-383](https://github.com/cky008/cpe-dash/issues/71). Other available settings without a device check remain [experimental writes](other-routers.md). Each is sent once. Most are read back in the same connection, and FengSui says whether the router reports the new value, reports something else, or was not read yet. For the last two, choose "Read" again in a while and do not count the change as done. You can turn individual writes off under Settings → Device.
 
-![The Cellular settings section of the Controls drawer: the settings a ZTE mobile router has](../../screenshots/cellular-settings.webp)
+![Cellular settings in Router settings: the settings a ZTE mobile router has](../../screenshots/cellular-settings.webp)
 
 > [!NOTE]
 > After you change the network mode, pick an operator by hand, switch the SIM slot or change the access point, FengSui puts that setting back to what it was if the internet stays down for more than 3 minutes, and sends an alert. If the alert says the router has not confirmed it, read the setting once yourself. Where the earlier value could not be read, FengSui changes nothing and says so in the alert. Turning mobile data off or airplane mode on is a disconnect you asked for, so FengSui does not undo it.

@@ -67,9 +67,9 @@ Open `http://<this machine's IP>:18384`, enter the setup code from the log and f
 
 ## Screenshots
 
-| SMS | Controls |
+| SMS | Router settings |
 | :---: | :---: |
-| <img src="docs/screenshots/sms-ziming-en.webp" alt="SMS threads" /> | <img src="docs/screenshots/controls-chenxi.webp" alt="Controls drawer: locks, self-healing and switches" /> |
+| <img src="docs/screenshots/sms-ziming-en.webp" alt="SMS threads" /> | <img src="docs/screenshots/controls-chenxi.webp" alt="Router settings beside the dashboard: band and cell locks, mobile data and the other settings of the mobile network" /> |
 | **Devices and access** | **On a phone** |
 | <img src="docs/screenshots/topology-access.webp" alt="Connected devices and access control" /> | <img src="docs/screenshots/mobile.webp" alt="The dashboard on a phone" width="60%" /> |
 

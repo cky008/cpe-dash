@@ -33,7 +33,7 @@ function announce(ctx: AppContext): void {
   const name = FESTIVAL_NAMES[locale][season.edition.festival] ?? "";
   const date = dayName(locale, season.lastDay);
   ctx.toast(
-    ctx.tr.pick(`${name}限时主题已启用，到 ${date}。不喜欢可以到「设置 → 外观」换回原来的。`, `The ${name} theme is on until ${date}. You can switch back in Settings → Appearance.`),
+    ctx.tr.pick(`${name}限时主题已启用，到 ${date}。不喜欢可以到「烽燧设置 → 外观」换回原来的。`, `The ${name} theme is on until ${date}. You can switch back in FengSui settings → Appearance.`),
     "info",
     { label: ctx.tr.pick("换回", "Switch back"), run: () => ctx.season.choose("off") }
   );

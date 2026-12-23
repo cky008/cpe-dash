@@ -1,6 +1,8 @@
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Page, Viewport } from "../../scripts/cdp.ts";
 import { type DemoDaemon, startDemoDaemon } from "../../scripts/demo-router.ts";
+import type { LanSection } from "../../src/lan-settings.ts";
+import { type RouterGroup, lanGroup } from "../../web/src/core/router-groups.ts";
 
 export const TOKEN = "fengsui-ui-test";
 export const DESKTOP: Viewport = { width: 1280, height: 900, scale: 1, mobile: false };
@@ -59,4 +61,34 @@ export async function sidewaysOverflow(page: Page): Promise<number> {
   return await page.evaluate<number>(
     "Math.max(document.scrollingElement.scrollWidth - window.innerWidth, ...[...document.querySelectorAll('dialog[open] .modal-box')].map((box) => box.scrollWidth - box.clientWidth))"
   );
+}
+
+/** The access lists, in the "Devices" group of the router's settings. */
+export const ACCESS = "#controlsDialog [data-section=access]";
+/** Whether the access lists are on screen. */
+export const accessShown = "document.querySelector('#controlsDialog[open] [data-section=access]')?.childElementCount > 0";
+
+/** Show a group of the router's settings, opening them when they are closed. */
+export async function showGroup(page: Page, group: RouterGroup): Promise<void> {
+  if (!(await page.evaluate<boolean>(isOpen("controlsDialog")))) await page.click('[data-action="open-controls"]');
+  const tab = `#controlsDialog .fs-rs-nav [data-group=${group}]`;
+  await page.waitUntil(`document.querySelector('${tab}') !== null`, `the ${group} group`);
+  await page.click(tab);
+  await page.waitUntil(`document.querySelector('${tab}')?.getAttribute('aria-current') === 'true'`, `the ${group} group on screen`);
+}
+
+/** Show the card of a LAN panel and wait until it is drawn: read, or offering its read. Gives the card's selector. */
+export async function showLan(page: Page, section: LanSection): Promise<string> {
+  await showGroup(page, lanGroup(section));
+  const card = `#controlsDialog [data-section=${section}]`;
+  await page.waitUntil(`document.querySelector('${card} [data-lan]')?.childElementCount > 0 && document.querySelector('${card} .loading') === null`, `the ${section} card`);
+  return card;
+}
+
+/** Press the one read button of the router's settings and wait for its reads to end. */
+export async function readGroup(page: Page): Promise<void> {
+  const button = "#controlsDialog [data-action=read-group]";
+  await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "the read button");
+  await page.click(button);
+  await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "the read to end");
 }

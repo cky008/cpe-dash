@@ -85,8 +85,8 @@ describe("web core: dictionaries", () => {
   });
 
   it("names no one router model or address in text that every router shows", () => {
-    // Only text shown on the Huawei H168-383 path may name it (its band list, its own firmware switch)
-    const huaweiOnly = new Set(["nb.unsupported", "cl.band_hint", "ctl.ddos_note"]);
+    // Only text shown on the Huawei H168-383 path may name it (its band list)
+    const huaweiOnly = new Set(["nb.unsupported", "cl.band_hint"]);
     for (const dict of [zhCN, en]) {
       for (const [key, text] of Object.entries(dict)) {
         if (huaweiOnly.has(key)) continue;

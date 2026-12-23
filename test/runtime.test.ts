@@ -7,10 +7,12 @@ import fs from "node:fs";
 import net from "node:net";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import type { TelegramChatsResponse } from "../src/api-contract.ts";
 import { DaemonAlreadyRunningError, createFengSuiRuntime, startServeDaemon, startupNotices } from "../src/cli.ts";
 import { sessionHoldBudgetMs } from "../src/services.ts";
 import { loadConfig } from "../src/config.ts";
+import { ON_DEMAND_REFRESH_MIN_GAP_MS } from "../src/cpe-monitor.ts";
 import { StorageCipher, tryAcquireFileLock } from "../src/encrypted-file.ts";
 import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import type { PeerTransport } from "../src/peer-guard.ts";
@@ -2863,6 +2865,74 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       assert.equal((await activate()).status, 200);
       assert.equal(cpe.count("/api/security/firewall-switch", "POST"), 1);
       assert.equal(stack.monitor.getCachedAccessControl()?.firewallMacFilter?.macFilterSwitch, true);
+    } finally { await close(); }
+  });
+
+  it("says on each route that reads the router now whether it was read, and answers with what it had when someone is on the router's own page", async () => {
+    const { cpe, stack, base, close } = await startAccessStack({}, true);
+    try {
+      const post = async (part: string): Promise<Record<string, unknown>> => {
+        const res = await fetch(base + "/api/" + part, {
+          method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" }, body: "{}",
+        });
+        assert.equal(res.status, 200, part);
+        return await res.json() as Record<string, unknown>;
+      };
+      const routes = [["telemetry/refresh", "telemetry"], ["neighbors/scan", "neighbors"], ["topology/refresh", "topology"], ["settings/refresh", "settings"], ["access-control/refresh", "accessControl"], ["cellular/refresh", "cellular"]] as const;
+      const had = new Map<string, unknown>();
+      for (const [part, field] of routes) {
+        const answer = await post(part);
+        assert.equal(answer["fresh"], true, part);
+        assert.ok(answer[field], part);
+        had.set(part, (answer[field] as { capturedAtMs?: number }).capturedAtMs);
+      }
+      // Someone logs in to the router's own page: FengSui stands back, and says that this is not a reading of now
+      cpe.human.loginSameIp();
+      // A telemetry reading under two seconds old is answered as it is, and counts as one of now
+      assert.equal((await post("telemetry/refresh"))["fresh"], true);
+      await sleep(ON_DEMAND_REFRESH_MIN_GAP_MS + 100);
+      for (const [part, field] of routes) {
+        const answer = await post(part);
+        assert.equal(answer["fresh"], false, part);
+        assert.equal((answer[field] as { capturedAtMs?: number }).capturedAtMs, had.get(part), `${part}: the reading it had`);
+      }
+      // Gone again: a reading of now
+      cpe.human.logout();
+      await stack.monitor.refreshTelemetry({ ignoreCooldown: true });
+      assert.equal((await post("settings/refresh"))["fresh"], true);
+    } finally { await close(); }
+  });
+
+  it("answers a firewall switch write with the list as read after it, even when another read of the settings came in between", async () => {
+    // Resolved from inside the write's session, continued outside it: the other read is no part of that session
+    let seen: (() => void) | undefined;
+    const written = new Promise<void>((resolve) => { seen = resolve; });
+    let armed = false;
+    const { cpe, stack, close } = await startAccessStack({}, true, (p, method) => {
+      if (armed && p === "/api/security/firewall-switch" && method === "POST") seen?.();
+      return undefined;
+    });
+    try {
+      await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
+      cpe.router.firewallList = { policy: "2", rows: [] };
+      const before = await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
+      assert.equal(before?.firewallMacFilter?.macFilterSwitch, false);
+      // Another tab, an agent or a timer asks for the settings while the write's session is open: its read is next in the queue,
+      // ahead of the readings the write itself asks for once its session has ended
+      let asked = false;
+      const other = written.then(() => {
+        asked = true;
+        return stack.monitor.refreshSettings();
+      });
+      armed = true;
+      // What the REST route does, without the time its answer takes to arrive: the lists as they are the moment the write is answered
+      const settings = await stack.controls.setSecuritySwitches({ firewall: { macFilterSwitch: true } });
+      const list = stack.monitor.getCachedAccessControl()?.firewallMacFilter;
+      assert.equal(settings?.firewall.macFilterSwitch, true);
+      assert.equal(asked, true, "the other read was asked for during the write");
+      // Answered: the list is there, read with the switch as it is now, not unknown until somebody reads it again
+      assert.deepEqual([list?.mainSwitch, list?.macFilterSwitch], [true, true]);
+      assert.equal((await other as { firewall: { macFilterSwitch: boolean } } | null)?.firewall.macFilterSwitch, true, "read after the write");
     } finally { await close(); }
   });
 

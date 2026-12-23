@@ -32,7 +32,7 @@ If the router starts reporting an identifier later, choose **Check old nickname*
 
 **What if the names differ after reconnecting?** Select **Names differ** to compare them. FengSui never overwrites either on its own. **Use the router name** removes the local copy. **Write nickname to router** checks the device and existing name again, writes the nickname and removes the local copy only after verification. You can also decide later. Matching names reconcile automatically.
 
-Connected devices and Access control share the current name. FengSui keeps local nicknames out of the labels it sends to your router for Wi-Fi lists, time rules and scheduled changes. Labels you enter yourself are saved with the rule. Saved reports, history entries and separate DHCP labels keep their original names. **Remove FengSui nickname** removes only the local name and leaves the router unchanged. Where the router supports renaming and reports an original name, choose **Restore original name**.
+Connected devices and the lists under Devices share the current name. FengSui keeps local nicknames out of the labels it sends to your router for Wi-Fi lists, time rules and scheduled changes. Labels you enter yourself are saved with the rule. Saved reports, history entries and separate DHCP labels keep their original names. **Remove FengSui nickname** removes only the local name and leaves the router unchanged. Where the router supports renaming and reports an original name, choose **Restore original name**.
 
 Local names are specific to the router and the device's MAC address. A randomized MAC may need a new nickname. Missing, invalid or duplicate MAC addresses prevent editing. Disabling device nicknames in **Settings → Device** also disables local edits, and FengSui does not save names locally instead. Existing FengSui nicknames stay.
 
@@ -42,17 +42,17 @@ In **Connected devices**, choose **Reserve IP** under a device name. Keep the cu
 
 Check the device number, current address and proposed reservation before confirming. FengSui checks the router, DHCP table, online devices and address conflicts again. If the device has moved to another address, refresh the device list and select it again. The machine running FengSui and the device you're using to make the change must keep their current addresses.
 
-After saving, FengSui checks the reservation table. A new address may take effect only after the device renews its lease or reconnects. When the reservation differs from the **IP in the device list**, the DHCP panel shows both: the device may not have renewed yet, or the list may be out of date. To change it again, reopen **Reserve IP** or select **Edit** beside a reserved online device under **LAN & security → DHCP**. Choose **Remove reservation** to undo a reservation. The device may then keep its current address, even after reconnecting. The panel also shows the address pool, lease time and DNS servers.
+After saving, FengSui checks the reservation table. A new address may take effect only after the device renews its lease or reconnects. When the reservation differs from the **IP in the device list**, the DHCP panel shows both: the device may not have renewed yet, or the list may be out of date. To change it again, reopen **Reserve IP** or select **Edit** beside a reserved online device in the DHCP card under **Router settings → Ports & LAN**. Choose **Remove reservation** to undo a reservation. The device may then keep its current address, even after reconnecting. The panel also shows the address pool, lease time and DNS servers.
 
 This option is available on some HiLink routers. Changes require a complete reservation table and device list.
 
 On the H168-383, this write is [verified on a real one](https://github.com/cky008/cpe-dash/issues/999), and so are device names, IP filters, domain filters, port forwarding, SIP ALG and the firewall list. On other Huawei models they are experimental and on by default. You can turn each one off under Settings → Device, and it stays off across upgrades and restarts. Each change is sent once and read back after saving. If the router did not show the interface a write needs, the write is marked "not on this router".
 
-Where a section of **LAN & security** can only be viewed, it says why: the write is turned off, FengSui did not read what it needs to change it, or FengSui cannot change it on this router.
+Where a card in the **Firewall** or **Ports & LAN** group of **Router settings** can only be viewed, it says why: the write is turned off, FengSui did not read what it needs to change it, or FengSui cannot change it on this router.
 
 ## Filter by IP address
 
-Reserve the device’s address first so that a lease change cannot block the wrong device. In **Connected devices → LAN & security → IP filters**, select the block or allow list. Viewing a list does not activate it. To apply your edits, choose **Save rules** or **Save and switch mode**, then confirm. The confirmation marks each rule **Added or changed** or **Unchanged**. Leaving the panel or refreshing discards unsaved edits. Use the eye button to reveal addresses before editing.
+Reserve the device’s address first so that a lease change cannot block the wrong device. In the **IP filters** card under **Router settings → Firewall**, select the block or allow list. Viewing a list does not activate it. When the list is not in force (the firewall or the IP filter switch is off), the card says so and offers a button to turn the switch on. To apply your edits, choose **Save rules** or **Save and switch mode**, then confirm. The confirmation marks each rule **Added or changed** or **Unchanged**. Leaving the panel or refreshing discards unsaved edits. Use the eye button to reveal addresses before editing.
 
 - The block list stops matching traffic. The allow list lets only matching traffic through. Before switching, allow all ports and destinations for the FengSui host and the device making the request. Cover every address they use, including IPv6 where available. Keep the current mode if you cannot ensure access.
 - Enter an address or pick a connected device. The router decides whether you can use IPv4 ranges, IPv6 prefixes or leave one address blank. Enter a single port or range. ICMP has no ports.
@@ -61,7 +61,7 @@ Reserve the device’s address first so that a lease change cannot block the wro
 
 ## Filter by domain
 
-Open **Connected devices → LAN & security → Domain filters** and enter a domain such as `media.example.org`. Leave out the scheme, port and path. The block list blocks the domains it names. Before selecting the allow list, check that you can still reach any services you use to manage the router. Matching depends on the router.
+Open **Router settings → Firewall** and, in the **Domain filters** card, enter a domain such as `media.example.org`. Leave out the scheme, port and path. The block list blocks the domains it names. Before selecting the allow list, check that you can still reach any services you use to manage the router. Matching depends on the router.
 
 Where available, select one or more devices. **An empty selection applies the rule to every device**, including the FengSui host and the one you are using. The two lists may have different device options. Check the mode and scope before saving, then check the result. Both the firewall and its domain filter must be enabled separately. With both on, enabled rules take effect once saved.
 
@@ -69,7 +69,7 @@ On the H168-383, adding a rule to the block list, reading it back and removing i
 
 ## Port forwarding (virtual servers)
 
-Reserve the server’s address, then open **Connected devices → LAN & security → Port forwarding**. A private or shared carrier WAN IPv4 address means this forward alone cannot accept incoming connections from the internet. Even with a public address your carrier or device might restrict inbound traffic.
+Reserve the server’s address, then open the **Port forwarding** card under **Router settings → Ports & LAN**. A private or shared carrier WAN IPv4 address means this forward alone cannot accept incoming connections from the internet. Even with a public address your carrier or device might restrict inbound traffic.
 
 1. Check the router’s unavailable WAN ports. Give the rule a name and a protocol, then choose the LAN host and ports. Use equal numbers of ports on both sides. If you bind a device, keep it online when saving or enabling the rule. Its IP and MAC addresses must match without conflicts.
 2. **A blank source allows every source.** Restrict it to the remote address you need where possible. A source limit restricts who can connect. The rule is still active. Keep management pages off the public internet.
@@ -79,7 +79,7 @@ On the H168-383, adding a disabled rule, reading it back and removing it are ver
 
 ## See ports opened by devices
 
-Open **Connected devices → LAN & security → UPnP mappings**. The list is read-only and available on supported routers even if you disabled switch changes. With UPnP on, you can also open it beside the UPnP switch in **Router controls**. Each entry shows the protocol, WAN port, LAN port and client address. FengSui also shows the connected device’s name when its address matches. Use the eye button to reveal the address and application description.
+Open **Router settings → Ports & LAN**: the **UPnP mappings** card is right under the UPnP switch. The list is read-only and available on supported routers even if you disabled switch changes. Each entry shows the protocol, WAN port, LAN port and client address. FengSui also shows the connected device’s name when its address matches. Use the eye button to reveal the address and application description.
 
 The list is read-only. Refreshing it neither creates nor deletes a mapping. A missing list or a failed read gives no information about open ports. A listed port may still be unreachable from the internet.
 
@@ -87,11 +87,11 @@ If FengSui shows no list, check the router's own page.
 
 ## Configure SIP calls
 
-Open Connected devices → LAN & security → SIP ALG. Changing address translation or the signalling port can drop calls. Record the original settings and wait until calls finish. Turning the helper off keeps the port. Bridge mode, an Ethernet uplink or an unconfirmed IP mode makes this panel read-only. FengSui checks only the switch and port. Make a test call after saving. On the H168-383, turning it off and on is verified. No call has been tried.
+Open the SIP ALG card under **Router settings → Ports & LAN**. Changing address translation or the signalling port can drop calls. Record the original settings and wait until calls finish. Turning the helper off keeps the port. Bridge mode, an Ethernet uplink or an unconfirmed IP mode makes this panel read-only. FengSui checks only the switch and port. Make a test call after saving. On the H168-383, turning it off and on is verified. No call has been tried.
 
 ## Read the router log
 
-Open Connected devices → LAN & security → Router log. When the log is the only section, use Router log under Connected devices. FengSui signs in and out on each poll, every 5 seconds by default. This can produce regular pairs of login and logout events. Check other sources and unusual activity.
+Open **Router settings → System** and press **Read** to see the router log. The log is read only when you ask; it does not update by itself. FengSui signs in and out on each poll, every 5 seconds by default. This can produce regular pairs of login and logout events. Check other sources and unusual activity.
 
 Log entries can reveal accounts, device names and addresses. Use the eye button to reveal the text in privacy mode. Closing the panel discards it. FengSui keeps no copy in history or audit records. Remove private details before sharing a screenshot.
 
@@ -101,15 +101,15 @@ Choose **Block internet** in Connected devices. By default, only the firewall li
 
 For a wireless device, you can also check **Also block Wi-Fi**. FengSui updates and checks the firewall first, then Wi-Fi. Each list keeps its own mode. Blocking adds the device to a deny list or removes it from an allow list. The device row shows which list is blocking it, with both labels when both apply. If the router changes between updates, FengSui stops before the Wi-Fi change. If only one update succeeds, switch back to the original router and refresh **Access control** to check each list.
 
-**Restore** restores internet access by default. Choose **Also restore Wi-Fi** to let the device join again, or edit the lists separately in **Access control**. Restoring removes the device from a deny list or adds it back to an allow list. Time rules still apply.
+**Restore** restores internet access by default. Choose **Also restore Wi-Fi** to let the device join again, or edit the lists separately under **Router settings → Devices**. Restoring removes the device from a deny list or adds it back to an allow list. Time rules still apply.
 
 Once the Wi-Fi list is restored, the device usually reconnects. That can take a few minutes, and it may join a different Mesh node. If it stays offline, connect it to Wi-Fi by hand.
 
-**Recent changes** in Access control keeps the list, whether the device is online and its internet access apart. It covers only changes made on this page, until you reload it. The Wi-Fi list, Internet time, firewall list and device list each show when they were read, or that they were not.
+**Recent changes** under Router settings → Devices keeps the list, whether the device is online and its internet access apart. It covers only changes made on this page, until you reload it. The Wi-Fi list, Internet time, firewall list and device list each show when they were read, or that they were not.
 
 In MCP, specify a device by either MAC address or IPv4 address. If you use IPv4, exactly one online device must use that address. FengSui checks again before writing. Use the MAC address for an offline device.
 
-Open **Access control → Block internet (firewall MAC filter)** to see the list.
+Open **Router settings → Devices** and see the list under **Block internet (firewall MAC filter)**.
 
 - Both the firewall and its [MAC filter](router-switches.md#fw-mac) must be on. Editing the list leaves both switches alone.
 - Deny mode blocks active entries. Allow mode lets only active entries through. Switching modes replaces the entire list, so check the selection before confirming.
@@ -125,13 +125,13 @@ Whether the Wi-Fi list reaches a device on a Mesh node's Wi-Fi has not been chec
 
 Every network adapter has a MAC address. With **MAC filtering**, the router decides whether to let a device connect to Wi-Fi based on this address [[Huawei: Setting a Wi-Fi blocklist or allowlist on a CPE](https://consumer.huawei.com/en/support/content/en-us00761358/)]. Note that smartphones can change their MAC addresses easily (many use randomized addresses for each Wi-Fi network by default), so MAC filtering is useful for home device management rather than security.
 
-You can switch the Wi-Fi MAC filtering mode in the Access control drawer:
+You can switch the Wi-Fi MAC filtering mode under Router settings → Devices:
 
 - **Disabled**: all devices can connect.
 - **Blocklist**: devices on the list cannot connect.
 - **Allowlist**: only devices on the list can connect. Use the selector to choose permitted devices before enabling.
 
-The router stores up to 64 entries. The drawer shows how many slots are currently used.
+The router stores up to 64 entries. The card shows how many slots are currently used.
 
 The list only works on wireless devices, so:
 
@@ -147,7 +147,7 @@ This uses the router's parental control feature [[Huawei: Setting parental contr
 
 ## Pause for an hour, grant temporary access or set a bedtime
 
-Open **Connected devices → Access control → Access schedules**. Pick a device and check who will run the schedule. You can also find existing schedules in **Settings → Device**, even after turning off writes.
+Open the **Access schedules** card under **Router settings → Devices**. Pick a device and check who will run the schedule. The card lists the schedules FengSui runs and the internet time windows the router enforces itself. After you turn off the access-control writes, this group keeps one **Access schedules** button, so existing schedules stay in reach.
 
 - **Router.** When the router can express a schedule, FengSui saves an Internet time rule. A daily bedtime from 22:00 to 07:00 becomes an allowed window from 07:00 to 22:00 every day. Edit or remove it under Internet time. It uses the router's clock.
 - **FengSui.** A pause or grant lasts 1 to 1,440 minutes. Once the original setting is restored, the plan ends even if the clock moves back or FengSui restarts. FengSui also handles bedtimes on selected days and schedules on routers with no native time rules. It uses the host's local time. Overnight periods start on the selected days. Online hours block access outside the window, including on unselected days. Bedtime blocks access only during the selected periods.

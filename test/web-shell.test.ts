@@ -5,7 +5,7 @@ import path from "node:path";
 import type { SmsStatusSnapshot } from "../src/api-contract.ts";
 import { historyPreset } from "../src/history-retention.ts";
 import { ApiClient, ApiError, classifyApiError, isApiErrorEnvelope } from "../web/src/core/api.ts";
-import { createEndpoints } from "../web/src/core/endpoints.ts";
+import { createEndpoints, writing } from "../web/src/core/endpoints.ts";
 import {
   DASH,
   formatAgo,
@@ -184,6 +184,47 @@ describe("web core: API client", () => {
     assert.equal(calls[1]?.init?.body, '{"confirm":true}');
     // A write carries confirm: true, as every write on REST must
     assert.equal(calls[5]?.init?.body, '{"mode":"external","confirm":true}');
+  });
+});
+
+describe("web core: writes on their way", () => {
+  it("says a write is on its way until the daemon has answered, whatever the answer, and never for a read or a refresh", async () => {
+    const waiting: Array<(res: Response) => void> = [];
+    const { fetchImpl } = fakeFetch(() => new Promise<Response>((resolve) => waiting.push(resolve)));
+    const ep = createEndpoints(new ApiClient({ fetchImpl }));
+    const answer = async (res: Response): Promise<void> => {
+      // The request has reached the fake by the next turn of the loop
+      await new Promise((resolve) => setImmediate(resolve));
+      waiting.shift()?.(res);
+    };
+    assert.equal(writing(), false);
+
+    // Reading, and asking the router again, change nothing: they may go on beside each other
+    const read = ep.settings();
+    const refresh = ep.refreshSettings();
+    assert.equal(writing(), false);
+    await answer(json(200, { ok: true }));
+    await answer(json(200, { ok: true }));
+    await Promise.all([read, refresh]);
+
+    // Two writes at once: on their way until the second one is answered
+    const first = ep.antenna("external");
+    const second = ep.reboot();
+    assert.equal(writing(), true);
+    await answer(json(200, { ok: true }));
+    await first;
+    assert.equal(writing(), true);
+    // Refused is answered too
+    await answer(json(409, { error: { code: "ROUTER_PAUSED", message: "paused" } }));
+    await assert.rejects(second);
+    assert.equal(writing(), false);
+
+    // A plan made in the console is carried out on the router at once: a write like the others
+    const plan = ep.changeAccessSchedule({ action: "cancel", id: "job-1" });
+    assert.equal(writing(), true);
+    await answer(json(200, { ok: true, jobs: [] }));
+    await plan;
+    assert.equal(writing(), false);
   });
 });
 

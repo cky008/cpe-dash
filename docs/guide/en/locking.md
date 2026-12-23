@@ -29,7 +29,7 @@ The trade-off is that the router can no longer switch to other bands or cells on
 
 ## Lock a band
 
-1. Open the Controls drawer in the top right corner.
+1. Open **Router settings** in the top right corner and choose **Mobile**.
 2. Under 4G (LTE) and 5G (NR), select the bands you want to keep. You can only choose bands supported by this router.
 3. Click "Lock". The confirmation dialog lists the changes and explains whether automatic rollback will trigger if the connection drops. 4G and 5G are written together, a network you did not change included.
 
@@ -43,7 +43,7 @@ On the H168-383, the confirmation also says which settings are written and which
 
 Cell locking fixes the router to a specific base station sector. A cell is identified by its band, [frequency](bands-and-cells.md#arfcn), and [PCI](bands-and-cells.md#pci).
 
-1. In the **Nearby cells** table on the Dashboard, find a cell with good signal and click "Lock to this cell", or fill in the details manually in the Controls drawer.
+1. In the **Nearby cells** table on the Dashboard, find a cell with good signal and click "Lock to this cell", or fill in the details manually under **Router settings → Mobile**.
 2. FengSui only allows locking to cells that have **already been observed**: the current serving cell, carrier aggregation cells, or cells seen in the latest scan of "Nearby cells". This prevents connection drops caused by mistyped numbers.
 3. You can also select "Frequency only (no PCI)" to lock only the frequency.
 4. Some routers lock several **candidate cells** at once and pick one of them to connect to: OpenWrt routers with a Quectel module (4G only) and the FiberHome LG6151M (4G or 5G). On those, the cell lock dialog has "Add a candidate cell": same network, a PCI for each, at most 10 with the first. Every other router locks one cell at a time, and the API refuses further cells there too.
@@ -75,7 +75,7 @@ Some ZTE zWRT recovery commands reset all bands. If that could erase a separate 
 
 On OpenWrt, a rollback tries to restore the previous settings for a combined change. If you later release a restriction separately and the router confirms the full change, it stays released. For example, lock both 4G and 5G bands, then release 4G. A subsequent 5G rollback leaves 4G unrestricted. Check the router admin page if a reading is incomplete or a release fails.
 
-On OpenWrt, a serving cell without a QModem data status counts as missing WAN information. Only during a lock watch, a fresh router reading with missing or negative WAN status triggers a check from the machine running FengSui. If there are no fresh readings at all, FengSui will not write on that basis. The Controls drawer shows the check under **WAN self-healing**.
+On OpenWrt, a serving cell without a QModem data status counts as missing WAN information. Only during a lock watch, a fresh router reading with missing or negative WAN status triggers a check from the machine running FengSui. If there are no fresh readings at all, FengSui will not write on that basis. **WAN self-healing**, at the bottom of **Router settings → Mobile**, shows the check.
 
 - At most once every 30 seconds, FengSui sends HTTPS `HEAD` requests to Cloudflare (`1.1.1.1`), Apple (`captive.apple.com`) and Google (`www.google.com`). Each round lasts at most 5 seconds. Any reply ends the round and defers rollback. Two minutes online ends the watch and keeps the lock.
 - Rollback requires both the deadline and three consecutive rounds with no reply from any target. A restart preserves the deadline but collects fresh evidence. The actual change may be later than the countdown. If the router reports recovery inside the session, the failure count starts over. Mobile data being off, a different lock or an expired check before the first write stops that rollback. FengSui leaves a replacement lock in place when the router reports the change. A different serving band alone does not establish a change. Turning off experimental band writes blocks automatic restoration of the previous band selection even if cell locking stays on.
@@ -94,7 +94,7 @@ For disconnections unrelated to locking (such as operator network issues), FengS
 
 If the router reports a connection when nothing gets through, you can separately set `WAN_PROBE_URL` to an address such as `https://connectivitycheck.gstatic.com/generate_204`. FengSui sends one `HEAD` request per minute. After 3 consecutive failures self-healing treats the WAN as down. This continuous check is off by default and independent of the lock check.
 
-Ordinary lock rollback and automatic redial are off by default. The **WAN self-healing** section in Controls shows the following details.
+Ordinary lock rollback and automatic redial are off by default. The **WAN self-healing** card under **Router settings → Mobile** shows the following details.
 
 - Whether each option is enabled.
 - When the lock observation period expires and when WAN recovered.

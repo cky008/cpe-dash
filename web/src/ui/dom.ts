@@ -189,6 +189,13 @@ export function holdBusy(button: HTMLElement): () => void {
   };
 }
 
+/** Whether the cursor is in a field of one of these boxes: text being typed or a choice being made, not a button or a switch last pressed. */
+export function typingIn(...boxes: Element[]): boolean {
+  const active = document.activeElement;
+  if (!boxes.some((box) => box.contains(active))) return false;
+  return active instanceof HTMLSelectElement || active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(active.type));
+}
+
 /**
  * Replace all children (old nodes become unreachable and are collected with their listeners).
  *

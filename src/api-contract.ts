@@ -548,7 +548,17 @@ export interface TelemetryEndpointResponse {
   recentAlerts: ReadonlyArray<AlertEventRecord>;
 }
 
-export interface TelemetryRefreshResponse {
+/**
+ * On the routes that read the router now (`.../refresh`, the neighbour scan). `fresh` is false when it
+ * could not be read just then (someone is on the router's own page, the connection is paused, the
+ * breaker is open): the answer then carries the reading FengSui already had. A telemetry reading taken
+ * less than two seconds before the request counts as fresh.
+ */
+export interface ReadNow {
+  fresh: boolean;
+}
+
+export interface TelemetryRefreshResponse extends ReadNow {
   ok: true;
   schedulerStatus: SchedulerStatusSnapshot;
   telemetry: GlobalTelemetrySnapshot | null;
@@ -586,7 +596,7 @@ export interface SettingsEndpointResponse {
   settings: RouterSettingsSnapshot | null;
 }
 
-export interface SettingsRefreshResponse {
+export interface SettingsRefreshResponse extends ReadNow {
   ok: true;
   schedulerStatus: SchedulerStatusSnapshot;
   settings: RouterSettingsSnapshot | null;

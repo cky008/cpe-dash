@@ -478,9 +478,10 @@ describe("the live demo in a browser", () => {
     await page.waitUntil(`${table}.includes('Studio & Desk') && !document.querySelector('${form}')`, "fresh nickname");
     await page.waitUntil("document.querySelector('#toasts .toast-item')", "rename result");
     assert.equal(await page.evaluate("document.querySelectorAll('#toasts .toast-item[data-tone=success]').length"), 1, "one confirmation, even with live updates");
-    await page.clickText("#topologyCard button", "Access control");
-    await page.waitUntil("document.querySelector('#accessDialog[open]')?.textContent.includes('Studio & Desk')", "access control uses this name");
-    await page.evaluate("document.querySelector('#accessDialog').close()");
+    await page.clickText("#topologyCard button", "Device access");
+    await page.waitUntil("document.querySelector('#controlsDialog[open] [data-section=access]')?.textContent.includes('Studio & Desk')", "access control uses this name");
+    await page.evaluate("document.getElementById('controlsDialog').close()");
+    await page.waitUntil("!document.getElementById('controlsDialog').open", "the router settings closed");
     // The row may have moved when sorted by its new name.
     await page.click(edit + '[aria-label*="Studio & Desk"]');
     await page.waitUntil("document.querySelector('#nicknameDialog [data-name=restore]')", "name restore");

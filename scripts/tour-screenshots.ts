@@ -5,7 +5,9 @@ import { serveDemoAssets } from "./demo-assets.ts";
 
 /** npm run screenshots:tour. Drive the same local build as test/ui/demo.test.ts,
  * using an isolated Chrome profile and only the fictional demo routers.
- * No daemon URL, credentials, imported snapshots or external media. */
+ * No daemon URL, credentials, imported snapshots or external media.
+ * With names after it (`npm run screenshots:tour -- lan schedule`), only those shots are written. */
+const only = new Set(process.argv.slice(2));
 const out = path.resolve(import.meta.dirname, "..", "docs", "screenshots");
 const viewport = { width: 390, height: 844, mobile: true, scale: 1.5 };
 
@@ -38,6 +40,7 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
     await script("document.querySelectorAll('.toast-close').forEach(b => b.click())");
     await sleep(420);
     if (page.exceptions.length) throw new Error(`Page error before ${name}: ${page.exceptions[0]}`);
+    if (only.size > 0 && !only.has(name)) return;
     const file = path.join(out, `tour-${lang}-${name}.webp`);
     await page.capture(file, false, viewport);
     console.log(path.basename(file));
@@ -48,8 +51,9 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
     await page.waitUntil("!document.querySelector('#confirmDialog[open]')", "confirmed");
   };
   const access = async () => {
-    await page.clickText("#topologyCard button", en ? "Access control" : "访问控制");
-    await wait("#accessDialog[open]");
+    // The router's settings, at the group of the devices: a sheet over the page on a phone
+    await page.clickText("#topologyCard button", en ? "Device access" : "设备上网");
+    await wait("#controlsDialog[open] [data-section=access]");
   };
   const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(t=>t.textContent.includes('living-room-tv'))";
   const openRow = async () => {
@@ -63,7 +67,7 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
   const prepare = async (introduce = false) => {
     await reset();
     await access();
-    const filter = "#accessDialog [data-section=firewall] [data-enable=macFilterSwitch]";
+    const filter = "#controlsDialog [data-section=access] [data-section=firewall] [data-enable=macFilterSwitch]";
     await wait(filter);
     if (introduce) {
       await scroll(filter);
@@ -71,7 +75,7 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
     }
     await click(filter);
     await accept();
-    await page.waitUntil(`!document.querySelector('#accessDialog [data-enable=macFilterSwitch]')`, "filter enabled");
+    await page.waitUntil(`!document.querySelector('#controlsDialog [data-section=access] [data-enable=macFilterSwitch]')`, "filter enabled");
   };
 
   await prepare(true);
@@ -92,8 +96,8 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
 
   await prepare();
   for (const [action, list] of [["[data-policy=allow]", "allow"], ["[data-section=wifi] .join button:nth-of-type(3)", "wifi"]] as const) {
-    await click("#accessDialog " + action);
-    const apply = `#accessDialog [data-apply=${list}]`;
+    await click("#controlsDialog [data-section=access] " + action);
+    const apply = `#controlsDialog [data-section=access] [data-apply=${list}]`;
     await wait(apply);
     await script(`document.querySelector('${apply}').parentElement.parentElement.querySelector('button').click()`);
     await scroll(apply);
@@ -135,17 +139,20 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
   await shot("local");
 
   await prepare();
-  await click("#accessDialog [data-action=open-schedules]");
+  await click("#controlsDialog [data-section=access] [data-action=open-schedules]");
   await wait("[data-schedule=device]");
   await script(`{const field=document.querySelector('[data-schedule=device]');field.selectedIndex=1;field.dispatchEvent(new Event('change',{bubbles:true}))}`);
   await shot("schedule");
   await close();
+  // The address pool and its reservations: a card of the group the devices card opens
   await click("#topologyCard [data-action=lan]");
-  await wait("#lanDialog [data-action=ipFilter]");
+  await wait("#controlsDialog[open] [data-section=dhcp] [data-lan]");
+  await scroll("#controlsDialog [data-section=dhcp]");
   await shot("lan");
   await close();
   await click("#topologyCard [data-action=reserve-ip]");
-  await wait("#lanDialog [data-action=reserve]");
+  await wait("#controlsDialog[open] [data-section=dhcp] [data-action=reserve]");
+  await scroll("#controlsDialog [data-section=dhcp] [data-action=reserve]");
   await shot("reservation");
   await close();
   const tab = async (name: string) => {

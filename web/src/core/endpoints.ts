@@ -72,6 +72,7 @@ import type {
   RebootResponse,
   ReconnectResponse,
   PauseConnectionResponse,
+  ReadNow,
   ResetBreakerResponse,
   SecurityControlRequest,
   SecurityControlResponse,
@@ -141,6 +142,21 @@ export interface ConnectionInput {
   certFingerprint?: string;
 }
 
+/** The writes this page has sent that the daemon has not answered yet. */
+let unanswered = 0;
+/**
+ * Whether a write of this page is on its way. Nothing is read by itself meanwhile: a reading asked for
+ * right behind a write reaches the router before the write's own readings do, and the lists that hang on
+ * the switches it changed are then still being read when the write is answered.
+ */
+export const writing = (): boolean => unanswered > 0;
+const sent = <T>(answer: Promise<T>): Promise<T> => {
+  unanswered++;
+  return answer.finally(() => {
+    unanswered--;
+  });
+};
+
 export function createEndpoints(api: ApiClient) {
   const control = { timeoutMs: CONTROL_TIMEOUT_MS };
   const slow = { timeoutMs: SLOW_CONTROL_TIMEOUT_MS };
@@ -153,7 +169,8 @@ export function createEndpoints(api: ApiClient) {
     const { method, path, write } = REST_ROUTES[op];
     const url = request.query === undefined ? path : `${path}?${request.query}`;
     if (method === "GET") return api.get<T>(url, request.options);
-    return api.post<T>(url, write ? { ...request.body, confirm: true } : (request.body ?? {}), request.options);
+    if (!write) return api.post<T>(url, request.body ?? {}, request.options);
+    return sent(api.post<T>(url, { ...request.body, confirm: true }, request.options));
   };
   return {
     // Only the version label reads it
@@ -206,7 +223,7 @@ export function createEndpoints(api: ApiClient) {
       const fields = change.action === "create"
         ? { action: change.action, layer: change.layer, macAddress: change.macAddress, policy: change.policy, expectedRouter: change.expectedRouter, ...change.timing }
         : change;
-      return api.post<AccessScheduleResponse>("/api/console/access-schedules", { ...fields, confirm: true });
+      return sent(api.post<AccessScheduleResponse>("/api/console/access-schedules", { ...fields, confirm: true }));
     },
     yearReports: (choice?: string | number) => call<YearReportResponse>("yearReports", choice === undefined ? undefined : {
       query: typeof choice === "number" || choice === "auto" ? `year=${choice}` : `id=${encodeURIComponent(choice)}`,
@@ -217,9 +234,9 @@ export function createEndpoints(api: ApiClient) {
     deleteYearReport: (id: string) => api.post<{ ok: true }>("/api/console/year-reports", { action: "delete", id, confirm: true }),
     timeseries: (query: string, options?: RequestOptions) => call<TimeSeriesEndpointResponse>("timeseries", { query, options }),
     neighbors: () => call<NeighborsEndpointResponse>("neighbors"),
-    scanNeighbors: () => call<NeighborsEndpointResponse>("neighborsScan", { body: {}, options: control }),
+    scanNeighbors: () => call<NeighborsEndpointResponse & ReadNow>("neighborsScan", { body: {}, options: control }),
     topology: () => call<TopologyEndpointResponse>("topology"),
-    refreshTopology: () => call<TopologyEndpointResponse>("topologyRefresh", { body: {}, options: control }),
+    refreshTopology: () => call<TopologyEndpointResponse & ReadNow>("topologyRefresh", { body: {}, options: control }),
     settings: () => call<SettingsEndpointResponse>("settings"),
     refreshSettings: () => call<SettingsRefreshResponse>("settingsRefresh", { body: {}, options: control }),
     alerts: () => call<AlertsResponse>("alerts"),
@@ -239,7 +256,7 @@ export function createEndpoints(api: ApiClient) {
 
     // Cellular settings. A search for networks and a registration take the router minutes
     cellular: () => call<CellularEndpointResponse>("cellular"),
-    refreshCellular: () => call<CellularEndpointResponse>("cellularRefresh", { body: {}, options: control }),
+    refreshCellular: () => call<CellularEndpointResponse & ReadNow>("cellularRefresh", { body: {}, options: control }),
     networkMode: (mode: NetworkMode, fiveGMode?: FiveGMode) =>
       call<NetworkModeControlResponse>("networkMode", { body: { mode, ...(fiveGMode ? { fiveGMode } : {}) } satisfies Omit<NetworkModeRequest, "confirm">, options: control }),
     operatorScan: () => call<OperatorScanResponse>("operatorScan", { options: slow }),
@@ -254,7 +271,7 @@ export function createEndpoints(api: ApiClient) {
     ussd: (body: Omit<Extract<UssdSendRequest, { code: string }>, "confirm"> | { action: "cancel" }) => call<UssdResponse>("ussd", { body, options: control }),
 
     accessControl: () => call<AccessControlEndpointResponse>("accessControlView"),
-    refreshAccessControl: () => call<AccessControlEndpointResponse>("accessControlRefresh", { body: {}, options: control }),
+    refreshAccessControl: () => call<AccessControlEndpointResponse & ReadNow>("accessControlRefresh", { body: {}, options: control }),
     lanSettings: (section: LanSection) => call<LanSettingsResponse>("lanSettings", { body: { section }, options: control }),
     ipFilter: (body: Omit<IpChange, "section"> & { confirm: true }) => call<LanChangeResponse>("ipFilter", { body, options: control }),
     domainFilter: (body: Omit<DomainChange, "section"> & { confirm: true }) => call<LanChangeResponse>("domainFilter", { body, options: control }),

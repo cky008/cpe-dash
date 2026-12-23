@@ -332,7 +332,7 @@ export interface AuthLoginRequest {
   - `issues`：英文，每个不一致一条
 - **`TelemetryEndpointResponse`**
   - `recentAlerts`：最多保留最近 100 条，按时间升序
-- **`TelemetryRefreshResponse`**：POST /api/telemetry/refresh（不含 lockState / recentAlerts）
+- **`TelemetryRefreshResponse`**：POST /api/telemetry/refresh（不含 lockState / recentAlerts；带 `fresh`，见下面「刷新被跳过时的语义」）
 - **`SessionStatusResponse`**：GET /api/session/status
   - `lockState` 和 `lockVerification` 与 `GET /api/telemetry` 取自同一份缓存。用户在路由器上改过频段，烽燧核对后可能直接结束观察。控制台通过这两个字段更新当前设置和核对提示，不需要再登录路由器。
   - `selfHeal`：WAN 自愈接下来会做什么（两部分都关闭时 afterMin 为 null）
@@ -406,9 +406,9 @@ export type AlertCode =
   | "STORAGE_WRITE_FAILED";    // critical：加密数据文件保存失败（数据卷满、只读或属主不对）：更改只在内存里，重启前若仍不能保存即丢失；同一文件同一原因（如 EACCES / ENOSPC）每小时一次，消息只含文件名与错误码
 ```
 
-> **自愈状态**：`selfHeal` 只读、来自守护进程内存，查询不访问路由器；MCP `get_cpe_session_status` 返回同一对象。控制台控制抽屉的「WAN 自愈」一节与锁频 / 锁小区确认据此说明锁定若导致断网会不会被自动回滚、正在观察的锁定何时到期，以及当天的重拨次数。
+> **自愈状态**：`selfHeal` 只读、来自守护进程内存，查询不访问路由器；MCP `get_cpe_session_status` 返回同一对象。控制台「路由器设置 → 移动网络」的「WAN 自愈」卡片与锁频 / 锁小区确认据此说明锁定若导致断网会不会被自动回滚、正在观察的锁定何时到期，以及当天的重拨次数。
 
-> **刷新被跳过时的语义**：当真人在线让位、处于 Layer-2 退避冷却期或熔断器已熔断时，`POST /api/*/refresh` 与 `POST /api/neighbors/scan` 不会登录 CPE，而是返回 `200` 与缓存快照。请对比快照的 `capturedAtIso`，并查看 `schedulerStatus.mode` / `schedulerStatus.avoidance` 判断是否拿到了新数据。只有 CPE 通信失败时才返回 `502`；恰好触发熔断的那一次刷新返回 `423 CIRCUIT_BREAKER_OPEN`，此后的刷新返回 `200` 与缓存。
+> **刷新被跳过时的语义**：当真人在线让位、处于 Layer-2 退避冷却期或熔断器已熔断时，`POST /api/*/refresh` 与 `POST /api/neighbors/scan` 不会登录 CPE，而是返回 `200` 与缓存快照。这六个接口（`telemetry` / `topology` / `settings` / `access-control` / `cellular` 的 `refresh` 和 `neighbors/scan`）的应答都带 `fresh`（`ReadNow`，`src/api-contract.ts`）：`true` 表示这一次真的读了路由器（`telemetry/refresh` 在 2 秒内直接返回刚读到的那份，也算 `true`），`false` 表示返回的是烽燧原来就有的那份，原因看 `schedulerStatus.mode` / `schedulerStatus.avoidance`。控制台在改动之前的核对只认 `fresh: true` 的读数，读不到就不改。`POST /api/lan-settings/refresh` 没有缓存，读不到时 `settings` 为 `null`。只有 CPE 通信失败时才返回 `502`；恰好触发熔断的那一次刷新返回 `423 CIRCUIT_BREAKER_OPEN`，此后的刷新返回 `200` 与缓存。
 >
 > **采集失败的语义（Phase 2.5）**：快照绝不由失败的读取拼凑。遥测的核心接口（`/api/device/signal`、`/api/monitoring/status`、`traffic-statistics`、`month_statistics`）必须成功；其余接口仅在 CPE 返回错误码（如 `100002` 不支持）时降级为空字段，任何传输层失败（超时、连接重置）都会让整次刷新失败（`502`），缓存快照与时序数据保持不变。路由器配置（2.3 节）为全有或全无。
 >

@@ -154,6 +154,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       },
     },
     confirm: (options) => confirmDialog(tr, options),
+    routerSettings: (target) => void loadControls().then((controls) => controls.open(target), () => undefined),
     describeError: (error) => describeError(tr, error),
     now: () => Date.now(),
     demo: transport.demo === true,
@@ -687,6 +688,9 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         return;
       case "open-device":
         openSettings("device");
+        return;
+      case "open-general":
+        openSettings("general");
         return;
       case "toggle-privacy":
         privacy.setGlobal(!privacy.globalMasked);

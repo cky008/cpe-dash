@@ -16,18 +16,21 @@ import {
 } from "../../../src/access-plan.ts";
 import { accessHosts, routerLabel, firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
 import { canWrite, firewallEditor, unconfirmedWrite, writeReason } from "../core/device-access-view.ts";
-import type { TerminalHostEntry } from "../../../src/api-contract.ts";
+import type { AccessScheduleResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, sameScheduleTarget, scheduleTargets, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
 import { DASH } from "../core/format.ts";
 import { applied, finishFirewallChange, firewallStatus, settingsReply, texts } from "./access-result.ts";
 import { readTimes, recentChanges } from "./access-progress.ts";
 import { accessTrail, restrictsMore } from "../core/access-evidence.ts";
+import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { maskValue } from "../core/privacy.ts";
 import type { AccessTextKey } from "../i18n/access.ts";
 import { scheduleButton } from "./schedule-button.ts";
 import { sameRouter, type AppContext } from "./context.ts";
-import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
-import { deviceLabel, revealButton, sensitive, visibleDeviceName } from "./sensitive.ts";
+import { tellNotRead } from "./not-read.ts";
+import { FRESH_READ_MS, sameReading } from "../core/router-groups.ts";
+import { byId, h, icon, mount } from "./dom.ts";
+import { deviceLabel, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { runBusy } from "./widgets.ts";
 import { helpMark } from "./help.ts";
 
@@ -72,10 +75,42 @@ function changedMacs(change: WifiAccessChange | FirewallChange): string[] {
   return change.kind === "entries" ? [...(change.add ?? []).map(e => e.macAddress), ...(change.remove ?? [])] : [change.macAddress];
 }
 
+/** When this page last had the lists from the router itself, by its own clock: the daemon's may differ. */
+let listsSeenMs = 0;
+/**
+ * Before a change to the lists: read them once more, unless they were just read. False when they differ
+ * from what was on screen (which shows the new ones by then) or could not be read: nothing is changed
+ * until their owner has looked again.
+ */
+async function listsCurrent(ctx: AppContext): Promise<boolean> {
+  const before = ctx.store.state;
+  const shown = before.accessControl;
+  if (!shown || ctx.now() - listsSeenMs < FRESH_READ_MS) return true;
+  const currentRouter = sameRouter(ctx, "accessControl");
+  try {
+    const res = await ctx.api.refreshAccessControl();
+    if (res.accessControl && !currentRouter(res.accessControl)) return false;
+    // The daemon answers with the lists it had when it could not read (someone on the router's own page, a pause): no change rests on those
+    if (!res.fresh || !res.accessControl) {
+      tellNotRead(ctx, res.schedulerStatus);
+      return false;
+    }
+    ctx.store.loadAccess(before, res);
+    listsSeenMs = ctx.now();
+    if (sameReading(res.accessControl, shown, ["capturedAtIso", "capturedAtMs", "readAtMs"])) return true;
+  } catch (err) {
+    ctx.toast(describe(ctx, err), "error");
+    return false;
+  }
+  ctx.toast(ctx.t("ctl.changed_since"), "warning");
+  return false;
+}
+
 /**
  * Preview, confirm and send one Wi-Fi change. Resolves `true` when the router accepted it.
  */
 async function runWifiChange(ctx: AppContext, change: WifiAccessChange, title: string, body: ReadonlyArray<string>, confirmLabel: string): Promise<boolean> {
+  if (!(await listsCurrent(ctx))) return false;
   const t = texts(ctx);
   const state = ctx.store.state.accessControl?.wifiMacFilter;
   const currentRouter = sameRouter(ctx, "accessReply");
@@ -168,6 +203,7 @@ function wifiOption(ctx: AppContext, host: TerminalHostEntry, action: "block" | 
 }
 
 async function runFirewallChange(ctx: AppContext, change: FirewallChange, title: string, label: string, detail?: string, host?: TerminalHostEntry): Promise<boolean> {
+  if (!(await listsCurrent(ctx))) return false;
   const t = texts(ctx);
   const f = ctx.store.state.accessControl?.firewallMacFilter;
   const currentRouter = sameRouter(ctx, "accessReply");
@@ -312,8 +348,13 @@ interface RuleDraft {
   enabled: boolean;
 }
 
-export function mountAccessPanel(ctx: AppContext): { open(): void } {
-  const dialog = byId<HTMLDialogElement>("accessDialog");
+/** The access panel in a host of the router's settings: drawn while shown, its drafts dropped when hidden. */
+export function mountAccessPanel(ctx: AppContext, host: HTMLElement): { show(): void; hide(keep?: boolean): void; redraw(): void; refresh(quiet?: boolean): Promise<void> } {
+  let shown = false;
+  /** Whether the list of earlier changes is unfolded: a redraw leaves it as its reader had it. */
+  let historyOpen = false;
+  /** What the panel was last drawn from. */
+  let drawn: Pick<AppContext["store"]["state"], "accessControl" | "accessGuard" | "topology"> | null = null;
   let generation = 0;
   let previous = ctx.store.state.accessControl;
   const newEditor = () => ({ allowed: null as Set<string> | null, mac: "", name: "", autoName: false, key: ++generation });
@@ -321,18 +362,21 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
   let internet = newEditor();
   let draft: RuleDraft | null = null;
 
-  const refresh = (button: HTMLButtonElement): void =>
-    runBusy(button, async () => {
-      try {
-        const currentRouter = sameRouter(ctx, "accessControl");
-        const before = ctx.store.state;
-        const res = await ctx.api.refreshAccessControl();
-        if (!currentRouter(res.accessControl)) return;
-        ctx.store.loadAccess(before, res);
-      } catch (err) {
-        ctx.toast(describe(ctx, err), "error");
-      }
-    });
+  const refresh = async (quiet = false): Promise<void> => {
+    // Unasked, lists read a moment ago are not read again
+    if (quiet && ctx.store.state.accessControl && ctx.now() - listsSeenMs < FRESH_READ_MS) return;
+    try {
+      const currentRouter = sameRouter(ctx, "accessControl");
+      const before = ctx.store.state;
+      const res = await ctx.api.refreshAccessControl();
+      if (!currentRouter(res.accessControl)) return;
+      ctx.store.loadAccess(before, res);
+      if (res.fresh && res.accessControl) listsSeenMs = ctx.now();
+    } catch (err) {
+      // A read nobody asked for says nothing when it fails
+      if (!quiet) ctx.toast(describe(ctx, err), "error");
+    }
+  };
 
   const deviceTag = (mac: string): HTMLElement | null => {
     const t = texts(ctx);
@@ -558,6 +602,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
       const title = t(key === "mainSwitch" ? "fw_enable" : "fw_switch");
       const button = h("button", { class: "btn btn-sm rounded-lg", attrs: { type: "button" }, data: { enable: key } }, title);
       button.addEventListener("click", () => runBusy(button, async () => {
+        if (!(await listsCurrent(ctx))) return;
         const accept = settingsReply(ctx);
         const body = [t("fw_switch_note"), ...firewallImpact(ctx, f), t("fw_warn")];
         if (unconfirmedWrite(ctx.store.state.scheduler, ["securitySwitches"])) body.push(ctx.t("ctl.experimental_note"));
@@ -601,7 +646,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
           h("div", { class: "text-[0.6875rem] faint" }, sensitive(ctx, "mac", mac, "topology"), " · ", t(entry.active ? "fw_active" : "fw_inactive")),
           event?.action === "add" ? h("div", { class: "text-[0.6875rem] faint break-words" }, note && note !== name ? note + " · " : null, new Date(event.atIso).toLocaleString(ctx.tr.locale), " · ", visibleDeviceName(ctx, event.actor || event.channel)) : null), remove);
     });
-    const details = history.length ? h("details", { class: "text-xs" },
+    const details = history.length ? h("details", { class: "text-xs", attrs: historyOpen ? { open: "" } : {}, on: { toggle: (event: Event) => { historyOpen = (event.currentTarget as HTMLDetailsElement).open; } } },
       h("summary", { class: "cursor-pointer py-1 font-medium" }, t("fw_history")),
       h("ol", { class: "max-h-64 overflow-auto divide-y divide-base-content/10" }, ...history.map(e =>
         h("li", { class: "py-2" }, h("div", { class: "truncate" }, [t(e.action === "add" ? "fw_added" : "fw_removed"), t(e.policy === "deny" ? "fw_deny" : "fw_allow"), visibleDeviceName(ctx, e.name, e.macAddress) || labelFor(ctx, e.macAddress)].join(" · ")),
@@ -674,6 +719,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
 
   const candidates = () => scheduleTargets(hosts(ctx), ctx.store.state.accessGuard);
   const sendRule = async (body: Parameters<AppContext["api"]["timeRule"]>[0], title: string, lines: ReadonlyArray<string>, label: string, editor?: RuleDraft): Promise<void> => {
+    if (!(await listsCurrent(ctx))) return;
     const selected = body.action === "create" && body.rule ? candidates().get(body.rule.macAddress) : undefined;
     const expectedRouter = ctx.store.state.accessControl?.routerRevision;
     const currentRouter = sameRouter(ctx, "accessReply");
@@ -702,7 +748,7 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     } finally {
       if (editor) {
         editor.saving = false;
-        if (dialog.open && (!draft || draft === editor)) render();
+        if (shown && (!draft || draft === editor)) render();
       }
     }
   };
@@ -789,13 +835,58 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     );
   };
 
-  const rulesSection = (): HTMLElement => {
+  // FengSui's own plans, from the daemon's records: reading them is never a login to the router
+  let plans: AccessScheduleResponse["jobs"] | null = null;
+  const readPlans = (): void => {
+    const currentRouter = sameRouter(ctx);
+    void ctx.api.accessSchedules().then((res) => {
+      if (!shown || !currentRouter() || JSON.stringify(res.jobs) === JSON.stringify(plans)) return;
+      plans = res.jobs;
+      render();
+    }, () => undefined);
+  };
+  /** The plans FengSui carries out, one line each. Ending one is done where they are made. */
+  const plansBlock = (): HTMLElement | null => {
+    if (!plans) return null;
+    const w = ctx.words.schedule;
+    const say = (key: keyof typeof w, params?: MessageParams): string => interpolate(ctx.tr.template(w, key, params), params);
+    return h("div", { class: "space-y-1", data: { role: "plans" } },
+      h("div", { class: "flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold" }, say("saved"), h("span", { class: "fs-badge" }, texts(ctx)("by_fengsui")),
+        plans.length ? h("span", { class: "ml-auto" }, scheduleButton(ctx, texts(ctx)("manage"))) : null),
+      plans.length === 0 ? h("div", { class: "text-sm faint py-1" }, say("empty")) : h("ul", { class: "space-y-1" }, ...plans.map((job) => {
+        const { timing, issue } = job;
+        const when = "minutes" in timing ? say("duration", { n: timing.minutes }) : `${formatWeekMask(timing.weekMask, ctx.tr.locale)} · ${ruleRange(timing)}`;
+        const status = issue ? `${say("review")} · ${say(issue)}` : say(job.ending ? "ending" : job.pending ? "pending" : job.applied ? "running" : "waiting");
+        return h("li", { class: "flex items-center gap-2 text-sm", data: { plan: job.id } },
+          h("div", { class: "min-w-0 flex-1" },
+            h("div", { class: "font-medium truncate" }, labelFor(ctx, job.macAddress, job.name)),
+            h("div", { class: "text-xs muted" }, `${say(timing.kind)} · ${when}`)),
+          h("span", { class: issue ? "fs-badge text-warning" : "fs-badge" }, status));
+      })));
+  };
+
+  /** Everything timed in one card: the plans FengSui carries out, and the windows the router enforces itself. */
+  const schedulesSection = (): HTMLElement => {
     const t = texts(ctx);
     const ac = ctx.store.state.accessControl;
     const tr = ac?.timeRules;
-    const head = h("div", { class: "flex items-center gap-2" }, icon("history", "text-primary"), h("h4", { class: "font-semibold" }, t("rules_title")), helpMark(ctx, "time-rule"), tr?.supported ? h("span", { class: "text-xs faint" }, t("rules_count", { count: tr.rules.length, max: tr.maxRules })) : null);
-    if (!ac || !tr) return h("section", { class: "space-y-3" }, head, h("div", { class: "text-sm muted" }, t("loading")));
-    if (!tr.supported) return h("section", { class: "space-y-3" }, head, h("div", { class: "text-sm muted" }, t(tr.knownAbsent ? "rules_unsupported" : "rules_unread")));
+    const section = h("section", { class: "space-y-3", data: { section: "schedules" } },
+      h("div", { class: "flex flex-wrap items-center gap-x-2 gap-y-1" }, icon("history", "text-primary"), h("h4", { class: "font-semibold" }, ctx.t("topo.schedules")), h("span", { class: "ml-auto" }, scheduleButton(ctx, ctx.words.schedule.new_plan))),
+      h("p", { class: "text-xs muted" }, t("timed_desc")),
+      plansBlock());
+    if (!canWrite(ctx.store.state.scheduler, "accessControl")) return section;
+    const head = h("div", { class: "flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold" }, t("rules_title"), helpMark(ctx, "time-rule"), h("span", { class: "fs-badge" }, t("by_router")),
+      tr?.supported ? h("span", { class: "font-normal faint" }, t("rules_count", { count: tr.rules.length, max: tr.maxRules })) : null);
+    const rules = h("div", { class: "space-y-2 border-t border-dashed border-base-content/10 pt-3", data: { role: "rules" } }, head);
+    section.append(rules);
+    if (!ac || !tr) {
+      rules.append(h("div", { class: "text-sm muted" }, t("loading")));
+      return section;
+    }
+    if (!tr.supported) {
+      rules.append(h("div", { class: "text-sm muted" }, t(tr.knownAbsent ? "rules_unsupported" : "rules_unread")));
+      return section;
+    }
     const addBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1 ml-auto", attrs: { type: "button" } }, icon("plus"), t("add_rule"));
     addBtn.disabled = tr.rules.length >= tr.maxRules || draft !== null;
     addBtn.addEventListener("click", () => {
@@ -855,17 +946,15 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
         )
       )
     );
-    return h(
-      "section",
-      { class: "space-y-2" },
-      head,
+    rules.append(
       h("p", { class: "text-xs muted" }, t("rules_desc")),
-      ruleEditor(tr.rules),
+      ruleEditor(tr.rules) ?? "",
       groups.length === 0 && !draft ? h("div", { class: "text-sm faint py-2" }, t("rules_empty")) : h("div", { class: "space-y-1" }, ...groups)
     );
+    return section;
   };
 
-  const render = (): HTMLButtonElement => {
+  const render = (): void => {
     // Drop a draft before drawing a different table, including after a router switch.
     // A new focus key prevents mount from copying an old focused input back into it.
     const ac = ctx.store.state.accessControl;
@@ -874,59 +963,72 @@ export function mountAccessPanel(ctx: AppContext): { open(): void } {
     if (switched || previous?.wifiMacFilter.revision !== ac?.wifiMacFilter.revision) wifi = newEditor();
     if (switched || previous?.timeRules.revision !== ac?.timeRules.revision) draft = null;
     previous = ac;
-    const t = texts(ctx);
-    const refreshBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("refresh"), t("refresh"));
-    refreshBtn.addEventListener("click", () => refresh(refreshBtn));
+    const { accessGuard, topology } = ctx.store.state;
+    drawn = { accessControl: ac, accessGuard, topology };
+    // Drawn anew inside the drawer's one scrolling box: its reader stays where they had scrolled to
+    const scroller = host.closest<HTMLElement>("[data-scroll]");
+    const scrolledTo = scroller?.scrollTop ?? 0;
     mount(
-      dialog,
-      h(
-        "div",
-        { class: "modal-box h-full max-h-dvh w-full sm:max-w-md rounded-none sm:rounded-l-2xl p-0 flex flex-col" },
-        h(
-          "div",
-          { class: "flex items-center gap-2 px-5 pt-5 pb-3 border-b border-base-content/[0.06]" },
-          icon("shield", "text-primary text-lg"),
-          h("h3", { class: "text-lg font-bold serif" }, t("title")),
-          h("span", { class: "ml-auto" }, revealButton(ctx, "topology")), refreshBtn,
-          h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": ctx.t("common.close") } }, icon("x", "text-base")))
-        ),
-        h(
-          "div",
-          { class: "flex-1 overflow-y-auto px-5 py-4 space-y-6" },
-          readTimes(ctx),
-          recentChanges(ctx),
-          scheduleButton(ctx),
-          firewallSection(),
-          canWrite(ctx.store.state.scheduler, "accessControl") && !ctx.store.state.accessControl?.wifiUnavailable ? wifiSection() : null,
-          canWrite(ctx.store.state.scheduler, "accessControl") ? rulesSection() : null
-        )
-      ),
-      modalBackdrop(ctx.t("common.close"))
+      host,
+      // One read of all the lists is in the drawer's head. They are told apart once a write has read one of them back by itself
+      ctx.store.state.accessControl?.readAtMs ? readTimes(ctx) : null,
+      recentChanges(ctx),
+      firewallSection(),
+      canWrite(ctx.store.state.scheduler, "accessControl") && !ctx.store.state.accessControl?.wifiUnavailable ? wifiSection() : null,
+      schedulesSection()
     );
-    return refreshBtn;
+    if (scroller && scrolledTo > 0) scroller.scrollTop = scrolledTo;
   };
 
   ctx.store.subscribe(["accessControl", "topology"], () => {
-    if (dialog.open) render();
+    if (!shown) return;
+    const { accessControl: lists, accessGuard, topology } = ctx.store.state;
+    // The same lists and devices read again (the drawer reads the lists every quarter of a minute): what is drawn stays as it is, with whatever is open or being filled in
+    const same = (now: object | null, then: object | null): boolean => now === then || (now !== null && then !== null && sameReading(now, then, ["capturedAtIso", "capturedAtMs"]));
+    if (drawn?.accessControl && same(lists, drawn.accessControl) && same(topology, drawn.topology) && same(accessGuard, drawn.accessGuard)) return;
+    render();
   });
   ctx.privacy.onChange(() => {
-    if (dialog.open) render();
+    if (shown) render();
   });
   ctx.tr.onChange(() => {
-    if (dialog.open) render();
+    if (shown) render();
   });
-  dialog.addEventListener("close", () => {
-    wifi = newEditor();
-    internet = newEditor();
-    draft = null;
+  // A plan is made and ended in its dialog; one that runs out does so by itself, a quarter of a minute at most before it shows here
+  byId<HTMLDialogElement>("scheduleDialog").addEventListener("close", () => {
+    if (shown) readPlans();
   });
   return {
-    open: () => {
-      const button = render();
-      dialog.showModal();
+    show: () => {
+      if (shown) return;
+      shown = true;
+      render();
       // A scan can invalidate the last table before the next slow sweep.
-      // Refresh once when opened instead of re-reading the empty cache.
-      if (!ctx.store.state.accessControl) refresh(button);
+      // Refresh once when shown instead of re-reading the empty cache.
+      if (!ctx.store.state.accessControl) void refresh();
+      readPlans();
+    },
+    // `keep`: another group of the drawer is shown for now, and what was being chosen here is still here on the way back
+    hide: (keep = false) => {
+      if (!keep) {
+        wifi = newEditor();
+        internet = newEditor();
+        draft = null;
+        historyOpen = false;
+      }
+      if (!shown) return;
+      shown = false;
+      drawn = null;
+      host.replaceChildren();
+    },
+    // What is offered changed (a write turned off or on elsewhere)
+    redraw: () => {
+      if (shown) render();
+    },
+    // The lists and the plans, for the drawer's one read button and its read every quarter of a minute
+    refresh: (quiet = false) => {
+      readPlans();
+      return refresh(quiet);
     },
   };
 }

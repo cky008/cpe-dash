@@ -116,8 +116,8 @@ const SHOTS: ReadonlyArray<Shot> = [
     scenario: "normal",
     theme: "fengsui-sujian",
     prepare: async (page) => {
-      await page.clickText("#topologyCard button", "访问控制");
-      await page.waitUntil("document.querySelector('#accessDialog')?.open === true && document.querySelector('#accessDialog')?.textContent?.length > 80", "the access drawer");
+      await page.clickText("#topologyCard button", "设备上网");
+      await page.waitUntil("document.querySelector('#controlsDialog')?.open === true && document.querySelector('#controlsDialog [data-section=access]')?.textContent?.length > 80", "the router's settings, at the devices");
     },
   },
   { name: "mobile", scenario: "normal", theme: "fengsui-sujian", viewport: PHONE },

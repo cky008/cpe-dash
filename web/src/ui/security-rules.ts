@@ -11,15 +11,19 @@ import { deviceLabel } from "./sensitive.ts";
 interface Draft<T> {
   mode?: ListMode;
   rows?: T[];
+  /** Something is staged here that the router does not have yet. */
+  dirty?: boolean;
   // A redraw can happen before the user finishes entering a valid rule.
   editing?: { index: number; value: () => T };
 }
 
 export interface LanPanel {
-  drafts: { ip: Draft<IpRule>; domain: Draft<DomainRule>; port: Draft<Forward>; sip?: { enabled: boolean; port: string } };
+  drafts: { ip: Draft<IpRule>; domain: Draft<DomainRule>; port: Draft<Forward>; sip?: { enabled: boolean; port: string; dirty: boolean } };
   ctx: AppContext;
   action: (id: string, label: string, send: () => Promise<void>, style?: string) => HTMLButtonElement;
   write: (feature: WriteFeature, label: string, body: string[], send: () => Promise<LanChangeResponse>) => Promise<void>;
+  /** What a list that is not in force says in place of the plain line. */
+  inactive?: () => HTMLElement | undefined;
 }
 
 const muted = (text: string) => h("p", { class: "text-xs muted leading-relaxed" }, text);
@@ -88,6 +92,7 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
     draft.rows = rows;
     const dirty = JSON.stringify(rows) !== JSON.stringify(opts[mode]);
     const switching = mode !== opts.mode;
+    draft.dirty = dirty || switching;
     const saveLabel = t(switching ? "lan.saveMode" : "lan.save");
     const risk = opts.risk?.(mode, rows) ?? t(mode === "allow" ? "lan.allowRisk" : "lan.denyRisk");
     const details = `${rows.length} / ${opts.limit} ${t("lan.count")}`;
@@ -97,7 +102,7 @@ function editor<T extends { enabled: boolean }>(panel: LanPanel, draft: Draft<T>
       b.disabled = dirty;
       return b;
     };
-    mount(root, muted(opts.note), opts.active === true ? null : h("p", { class: "text-xs text-warning" }, t(opts.active === false ? "lan.inactive" : "lan.unknown")),
+    mount(root, muted(opts.note), opts.active === true ? null : (opts.active === false && panel.inactive?.()) || h("p", { class: "text-xs text-warning" }, t(opts.active === false ? "lan.inactive" : "lan.unknown")),
       opts.allow && line(tab("deny"), tab("allow")), muted((opts.heading ?? t("lan.current") + " · " + label(opts.mode)) + " · " + details), muted(risk),
       switching && muted(t("lan.switchRisk")), !rows.length && muted(t("lan.empty")));
     rows.forEach((row, i) => {

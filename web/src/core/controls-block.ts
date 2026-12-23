@@ -20,6 +20,24 @@ export function controlsBlock(scheduler: SchedulerStatusSnapshot | null, avoidan
   return null;
 }
 
+/** What the drawer says above its controls when the daemon would refuse every write. */
+export const BLOCK_TEXT: Record<ControlsBlock, MessageKey> = {
+  breaker: "err.breaker",
+  peer_standby: "err.peer_standby",
+  paused: "ctl.blocked_paused",
+  yielded: "err.yielded",
+  unreachable: "ctl.blocked_unreachable",
+};
+
+/**
+ * What to say when a change was not made because the router could not be read first: the daemon answered
+ * with the reading it had. The reason it stands back for, where its status names one.
+ */
+export function notReadText(scheduler: SchedulerStatusSnapshot | null, avoidance: AvoidanceBroadcastPayload | null): MessageKey {
+  const block = controlsBlock(scheduler, avoidance);
+  return block ? BLOCK_TEXT[block] : "ctl.not_read";
+}
+
 /** One line under a control: what is known of its last write. `atMs`: the text names the time of a reading. */
 export interface EffectNote {
   key: MessageKey;
@@ -36,8 +54,9 @@ const WRITE_TEXT = {
 
 /**
  * What the drawer says of a setting's last write, by the readings since. `check`: a reading now could
- * still say more, so one is offered (never taken without a click). `otherSession`: someone else was
- * logged in before the reading the note goes by.
+ * still say more, so one is offered (none is taken right behind the write; the open drawer's own read
+ * every quarter of a minute settles it as well). `otherSession`: someone else was logged in before the
+ * reading the note goes by.
  */
 export function settingWriteNote(write: SettingWrite): EffectNote & { check: boolean; otherSession: boolean } {
   if (write.state === "unread") {

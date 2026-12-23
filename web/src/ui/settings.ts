@@ -84,7 +84,6 @@ import { type RiskyChange, type Unsaved, fewAttemptsLeft, riskyChange, saveQueue
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import type { SettingsDictionary, SettingsTextKey } from "../i18n/settings.ts";
 import { historyEditor } from "./history-settings.ts";
-import { scheduleButton } from "./schedule-button.ts";
 import { emptyState, loadingState } from "./widgets.ts";
 import { copyText } from "./clipboard.ts";
 import type { AppContext } from "./context.ts";
@@ -637,7 +636,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         h("div", { class: "space-y-1" }, h("div", { class: "fs-label" }, t("endpoints_title")), h("ul", { class: "divide-y divide-base-content/[0.06]" }, ...endpoints), h("p", { class: "text-xs faint" }, t("endpoints_note")))
       );
     }
-    return h("div", { class: "space-y-4" }, notice(t(verdict.key, verdict.params), verdict.tone), supportBlock(), accessBlock(), scheduleButton(ctx), experimentalBlock(), agentBlock(), h("p", { class: "muted" }, t("device_intro")), details, h("p", { class: "text-xs muted", data: { role: "build" } }, t("build_line", { build: build ? buildText(build, t) : DASH })), reportBlock());
+    return h("div", { class: "space-y-4" }, notice(t(verdict.key, verdict.params), verdict.tone), supportBlock(), accessBlock(), experimentalBlock(), agentBlock(), h("p", { class: "muted" }, t("device_intro")), details, h("p", { class: "text-xs muted", data: { role: "build" } }, t("build_line", { build: build ? buildText(build, t) : DASH })), reportBlock());
   };
 
   const loadBuild = (): void => {

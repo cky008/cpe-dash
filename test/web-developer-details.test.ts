@@ -11,7 +11,7 @@ describe("web: developer details stay out of the way", () => {
     // The settings page's "follows .env" is the one place those names belong
     for (const text of [zhCN["heal.hint"], en["heal.hint"]]) {
       assert.doesNotMatch(text, ENV_NAME);
-      assert.match(text, /设置 → 常规|Settings → General/);
+      assert.match(text, /烽燧设置 → 常规|FengSui settings → General/);
     }
   });
 

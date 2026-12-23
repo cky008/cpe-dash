@@ -2,13 +2,15 @@ import type { ApnView, CellularSettingsSnapshot, DataLimitSetting, FiveGMode, Ne
 import { sameSimSlot } from "../../../src/cellular.ts";
 import type { WriteFeature, CellularWriteFeature } from "../../../src/features.ts";
 import { FIVE_G_KEYS, type LimitUnit, MODE_KEYS, type SwitchWrite, VERDICT_KEYS, type WriteVerdict, alertPercent, apnForm, apnInUse, apnTakesCredentials, apnUsesProfile, apnVerdict, forgetWritten, isPin, isUssdCode, keepReadBack, limitBytes, limitFields, limitVerdict, modeChoices, modeVerdict, operatorLine, operatorVerdict, pinOffer, roamingReading, roamingWrite, slotChoices, switchView } from "../core/cellular-view.ts";
-import { formatClock } from "../core/format.ts";
+
 import { type MessageParams, interpolate } from "../core/i18n.ts";
 import { driverFamilyOf } from "../core/lock-form.ts";
 import { reportsConnection } from "../core/self-heal-view.ts";
 import type { CellularTextKey } from "../i18n/cellular.ts";
 import type { AppContext, ConfirmOptions } from "./context.ts";
-import { type Child, h, icon, isBusy } from "./dom.ts";
+import { tellNotRead } from "./not-read.ts";
+import { FRESH_READ_MS, sameReading } from "../core/router-groups.ts";
+import { type Child, h, isBusy, typingIn } from "./dom.ts";
 import { withHelp } from "./help.ts";
 import { runBusy } from "./widgets.ts";
 
@@ -36,7 +38,15 @@ const choice = <V extends string>(options: ReadonlyArray<readonly [V, string]>, 
   return select;
 };
 
-export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confirm): { render(open: ReadonlyArray<CellularWriteFeature>): void } {
+export function mountCellular(ctx: AppContext, host: HTMLElement, counters: HTMLElement, confirm: Confirm): {
+  render(open: ReadonlyArray<CellularWriteFeature>): void;
+  /** Read the settings from the router again (the drawer's one read button). */
+  read(): Promise<void>;
+  /** The same without a word: drawn anew only when the router shows something else. */
+  refresh(): Promise<void>;
+  /** When what is shown was read, or null with nothing read. */
+  readAt(): number | null;
+} {
   const t = (key: CellularTextKey, params?: MessageParams): string => interpolate(ctx.tr.template(ctx.words.cellular, key, params), params);
   // What happens if a change cuts the internet: put back after 3 minutes, unless the router does not say whether it is connected
   const rollback = (): string => t(reportsConnection(ctx.store.state.telemetry) ? "rollback" : "rollback_blind");
@@ -87,40 +97,84 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     draw();
   };
   /** One confirmed write: asked, sent once, and the section redrawn with what the router reports afterwards. */
+  /**
+   * Before a change: read the settings once more, unless they were just read. False when they differ from
+   * what was on screen (which now shows the new ones) or could not be read: the change is not offered
+   * until its owner has looked again.
+   */
+  const current = async (quiet = false): Promise<boolean> => {
+    const before = cellular;
+    // Read a moment ago: not again, asked for or not
+    if (!before || ctx.now() - seenMs < FRESH_READ_MS) return true;
+    const of = epoch;
+    try {
+      const res = await ctx.api.refreshCellular();
+      if (of !== epoch) return false;
+      // The daemon answers with the settings it had when it could not read (someone on the router's own page, a pause): no change rests on those
+      if (!res.fresh || !res.cellular) {
+        if (!quiet) tellNotRead(ctx, res.schedulerStatus);
+        return false;
+      }
+      cellular = res.cellular;
+      seenMs = ctx.now();
+      if (sameReading(res.cellular, before, ["capturedAtIso", "capturedAtMs", "readAtMs"])) return true;
+    } catch (err) {
+      if (!quiet) fail(err);
+      return false;
+    }
+    // Unasked, the new settings are simply shown, unless something was being filled in here
+    const typing = typingIn(host, counters);
+    unread.clear();
+    draw();
+    if (!quiet || typing) ctx.toast(ctx.t("ctl.changed_since"), "warning");
+    return false;
+  };
   const write = (feature: CellularWriteFeature, trigger: HTMLButtonElement, options: ConfirmOptions, send: () => Promise<Taken>, undo?: () => void): void => {
-    void confirm([feature], options).then((ok) => {
-      if (!ok) return undo?.();
-      const asked = epoch;
-      runBusy(trigger, () =>
-        send().then(
-          (res) => {
-            if (asked === epoch) took(feature, res);
-          },
-          (err: unknown) => {
-            undo?.();
-            fail(err);
-          }
-        )
-      );
+    // Clearing the router's counters changes nothing that is shown here
+    void (feature === "trafficReset" ? Promise.resolve(true) : current()).then((same) => {
+      if (!same) return undo?.();
+      void confirm([feature], options).then((ok) => {
+        if (!ok) return undo?.();
+        const asked = epoch;
+        runBusy(trigger, () =>
+          send().then(
+            (res) => {
+              if (asked === epoch) took(feature, res);
+            },
+            (err: unknown) => {
+              undo?.();
+              fail(err);
+            }
+          )
+        );
+      });
     });
   };
-  const read = (trigger?: HTMLButtonElement): void => {
+  /** When this page last had the settings from the router itself, by its own clock: the daemon's may differ. */
+  let seenMs = 0;
+  /** The last read ended in an error: the read nobody asked for tries again. */
+  let failed = false;
+  const read = (quiet = false): Promise<void> => {
     // The first time the daemon's last read will do; with none yet (it reads these when asked), read now
     const of = epoch;
-    const run = (): Promise<void> =>
-      (asked ? ctx.api.refreshCellular() : ctx.api.cellular().then((res) => (res.cellular === null ? ctx.api.refreshCellular() : res)))
-        .then((res) => {
-          if (of !== epoch || !res.cellular) return;
-          cellular = res.cellular;
-          unread.clear();
-        }, fail)
-        .finally(() => {
-          if (of !== epoch) return;
-          asked = true;
-          draw();
-        });
-    if (trigger) runBusy(trigger, run);
-    else void run();
+    const now = (): ReturnType<AppContext["api"]["refreshCellular"]> => ctx.api.refreshCellular();
+    return (asked ? now() : ctx.api.cellular().then((res) => (res.cellular === null ? now() : res)))
+      .then((res) => {
+        failed = false;
+        if (of !== epoch || !res.cellular) return;
+        cellular = res.cellular;
+        // Read from the router for this request, not the daemon's last read
+        if ("fresh" in res && res.fresh) seenMs = ctx.now();
+        unread.clear();
+      }, (err: unknown) => {
+        failed = true;
+        if (!quiet) fail(err);
+      })
+      .finally(() => {
+        if (of !== epoch) return;
+        asked = true;
+        draw();
+      });
   };
   const modeName = (mode: NetworkMode): string => t(MODE_KEYS[mode]);
   const slotName = (slot: SimSlotRef): string => t(slot.kind === "physical" ? "slot_physical" : "slot_embedded", { index: slot.index });
@@ -485,14 +539,11 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     inputs.clear();
     slotButtons = [];
     const has = (feature: CellularWriteFeature): boolean => shown.includes(feature);
-    const refresh = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { action: "read-cellular" } }, icon("refresh"), t("read"));
-    refresh.addEventListener("click", () => read(refresh));
     const reset = button(t("reset"));
     reset.addEventListener("click", () => write("trafficReset", reset, { title: t("reset_title"), body: [t("reset_body")], confirmLabel: t("reset"), tone: "warning" }, () => ctx.api.trafficReset().then(() => ({}))));
     const rows: Array<HTMLElement | null> = [
-      h("h4", { class: "fs-card-title text-[0.9rem] flex items-center gap-2" }, t("title"), h("span", { class: "ml-auto" }, refresh)),
+      h("h4", { class: "fs-card-title text-[0.9rem] flex items-center gap-2" }, t("title")),
       !asked ? note(t("loading")) : cellular === null && shown.some((f) => f === "networkMode" || f === "simSlot") ? note(t("unread")) : null,
-      cellular ? note(t("read_at", { time: formatClock(cellular.capturedAtMs, new Date(cellular.capturedAtMs).toDateString() !== new Date().toDateString()) })) : null,
       ...[
         has("networkMode") ? modeRow() : null,
         has("operatorSelect") ? operatorRow() : null,
@@ -519,16 +570,24 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
             )
           : null,
         has("apn") ? apnRow() : null,
-        has("dataLimit") ? limitRow() : null,
-        has("trafficReset") ? h("div", { class: "flex justify-end py-2 border-b border-dashed border-base-content/10", data: { cellular: "trafficReset" } }, reset) : null,
         has("ussd") ? ussdRow() : null,
       ],
     ];
+    // The router's own count of traffic is not a cellular setting: it has a card of its own, which says what the count is
+    const counted: Array<HTMLElement | null> = has("dataLimit") || has("trafficReset")
+      ? [
+          h("h4", { class: "fs-card-title text-[0.9rem] flex items-center gap-2" }, t("counters_title")),
+          note(t("counters_note")),
+          has("dataLimit") ? limitRow() : null,
+          has("trafficReset") ? h("div", { class: "flex justify-end py-2", data: { cellular: "trafficReset" } }, reset) : null,
+        ]
+      : [];
     // Whether the settings were read: a row that depends on them is drawn once they are
     host.dataset["loaded"] = asked ? "1" : "0";
     // What is being typed (a PIN, a USSD code, an access point's credentials) moves to the fields drawn in its place
     const typing = new Map([...keptFields()].map((input) => [input.dataset["keep"], input.value]));
     host.replaceChildren(...rows.filter((node): node is HTMLElement => node !== null));
+    counters.replaceChildren(...counted.filter((node): node is HTMLElement => node !== null));
     for (const input of keptFields()) input.value = typing.get(input.dataset["keep"]) ?? "";
   };
 
@@ -541,6 +600,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     cellular = null;
     asked = false;
     reading = false;
+    failed = false;
     scan = null;
     answer = null;
     drawnFor = "";
@@ -549,6 +609,7 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
     pending.clear();
     Object.assign(typed, untyped());
     host.replaceChildren();
+    counters.replaceChildren();
   };
   ctx.store.subscribe("telemetry", syncSwitches);
   return {
@@ -564,8 +625,12 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, confirm: Confi
       }
       if (!asked && !reading) {
         reading = true;
-        read();
+        void read();
       }
     },
+    read: () => read(),
+    // The read nobody asked for: settings on screen are compared with the router's, and a read that failed is tried again
+    refresh: () => (cellular ? current(true).then(() => undefined) : failed ? read(true) : Promise.resolve()),
+    readAt: () => cellular?.capturedAtMs ?? null,
   };
 }

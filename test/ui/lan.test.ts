@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
+import { LAN_SECTIONS, type LanSection } from "../../src/lan-settings.ts";
 import { readIpRule } from "../../src/network-rules.ts";
 import { buildIpRules } from "../../src/protocols/hilink/network-rules.ts";
 import { jsonToXml } from "../../src/protocols/hilink/xml.ts";
-import { PHONE, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
+import { PHONE, accessShown, closeDialogs, isOpen, literal, readGroup, showGroup, showLan, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
 
 // Each test owns a fresh simulated router. Keep this group within the same
@@ -26,6 +27,24 @@ describe("local network and access control in a browser", () => {
     const running = chrome;
     if (running) await step("closing Chrome", () => closeChrome(running));
   });
+
+  /** Where a device's "reserve an address" button lands. */
+  const DHCP = "#controlsDialog [data-section=dhcp]";
+  /** The card of the LAN panel a test works in: the router's settings show a group's cards together. */
+  let card = "#controlsDialog";
+  /**
+   * Show a LAN panel by its name (its group, its card), or read the group again for "refresh".
+   * False for anything else: a button inside the card.
+   */
+  const turnTo = async (id: string): Promise<boolean> => {
+    if (id === "refresh") {
+      await readGroup(page);
+      return true;
+    }
+    if (!(LAN_SECTIONS as ReadonlyArray<string>).includes(id)) return false;
+    card = await showLan(page, id as LanSection);
+    return true;
+  };
 
   it("shows a duplicate device once using the same representative as access control", async () => {
     const d = await world({ scenario: "security" });
@@ -165,18 +184,17 @@ describe("local network and access control in a browser", () => {
       const cpe = d.router.cpe;
       assert.ok(cpe);
       const path = "/api/log/loginfo";
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
-      await page.click("#topologyCard [data-action=lan]");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=routerLog]')?.disabled === false", "log panel", 4000);
+      card = await showLan(page, "routerLog");
+      // The log is read when it is asked for, not by opening its group
       assert.equal(cpe.count(path), 0);
-      await page.click("#lanDialog [data-action=routerLog]");
-      const text = () => page.evaluate<string>("document.querySelector('#lanDialog').textContent");
-      await page.waitUntil("document.querySelector('#lanDialog').textContent.includes('5 seconds')", "login note");
+      await page.click(card + " [data-action=read]");
+      const text = () => page.evaluate<string>(`document.querySelector('${card}').textContent`);
+      await page.waitUntil(`document.querySelector('${card}').textContent.includes('5 seconds')`, "login note");
       assert.doesNotMatch(await text(), /Lab entry|192\.0\.2\.17/);
-      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      const eye = "#controlsDialog button[aria-pressed][aria-label]";
       await page.click(eye);
       assert.match(await text(), /Lab entry.*<em>/);
-      assert.equal(await page.evaluate<boolean>("!!document.querySelector('#lanDialog em')"), false);
+      assert.equal(await page.evaluate<boolean>(`!!document.querySelector('${card} em')`), false);
       assert.equal(await sidewaysOverflow(page), 0);
       await page.click(eye);
       assert.doesNotMatch(await text(), /Lab entry/);
@@ -192,14 +210,12 @@ describe("local network and access control in a browser", () => {
       const cpe = d.router.cpe;
       assert.ok(cpe);
       const path = "/api/ntwk/lan_upnp_portmapping";
-      await page.click('[data-action="open-controls"]');
-      const list = "#controlsDialog [data-action=upnpMappings]";
-      await page.waitUntil(`document.querySelector('${list}')?.disabled === false`, "UPnP mappings button", 5000);
-      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-upnp-unlisted]') === null"), true, "a list to open, so nothing about a missing one");
       assert.equal(cpe.count(path), 0);
-      await page.click(list);
-      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9443')", "UPnP mapping");
-      const text = await page.evaluate<string>("document.querySelector('#lanDialog').textContent");
+      // The list is a card of its own under the switch, read as its group opens
+      card = await showLan(page, "upnpMappings");
+      assert.equal(await page.evaluate("document.querySelector('#controlsDialog [data-upnp-unlisted]') === null"), true, "the list is there, so nothing about a missing one");
+      await page.waitUntil(`document.querySelector('${card}')?.textContent.includes('9443')`, "UPnP mapping");
+      const text = await page.evaluate<string>(`document.querySelector('${card}').textContent`);
       assert.match(text, /studio-mac/);
       assert.match(text, /TCP/);
       assert.doesNotMatch(text, /192\.168\.8\.21|Lab player/);
@@ -213,39 +229,36 @@ describe("local network and access control in a browser", () => {
     const d = await world({ scenario: "security" });
     try {
       await signIn(page, d, PHONE);
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button");
-      await page.click("#topologyCard [data-action=lan]");
-      const tab = "#lanDialog [data-action=upnpMappings]";
-      await page.waitUntil(`document.querySelector('${tab}')?.disabled === false`, "UPnP tab");
+      card = await showLan(page, "upnpMappings");
       const answer = (settings: unknown) => page.evaluate(`(() => {
         const send = window.fetch;
         window.fetch = async (...request) => {
-          if (!String(request[0]).endsWith('/api/lan-settings/refresh')) return send(...request);
+          if (!String(request[0]).endsWith('/api/lan-settings/refresh') || !String(request[1]?.body).includes('upnpMappings')) return send(...request);
           window.fetch = send;
           return Response.json({ ok: true, settings: JSON.parse(${literal(JSON.stringify(settings))}) });
         };
         return true;
       })()`);
-      const text = () => page.evaluate<string>("document.querySelector('#lanDialog fieldset').textContent");
-      const shows = (expected: string) => page.waitUntil(`document.querySelector('#lanDialog fieldset')?.textContent.includes(${literal(expected)})`, expected);
+      const text = () => page.evaluate<string>(`document.querySelector('${card} fieldset').textContent`);
+      const shows = (expected: string) => page.waitUntil(`document.querySelector('${card} fieldset')?.textContent.includes(${literal(expected)})`, expected);
       const none = "No devices have requested ports";
       await answer(null);
-      await page.click(tab);
+      await readGroup(page);
       await shows("Could not read the port mapping list");
       assert.ok(!(await text()).includes(none));
       assert.doesNotMatch(await text(), /does not provide|UPnP is off/);
       await answer({ section: "upnpMappings", enabled: true, entries: [] });
-      await page.click(tab);
+      await readGroup(page);
       await shows(none);
       assert.doesNotMatch(await text(), /Could not read/);
       await answer({ section: "upnpMappings", enabled: false, entries: [] });
-      await page.click(tab);
+      await readGroup(page);
       await shows("UPnP is off");
       assert.ok(!(await text()).includes(none));
     } finally { await d.close(); }
   });
 
-  it("keeps read-only UPnP mappings in the LAN panel when switch writes are disabled", async () => {
+  it("keeps read-only UPnP mappings in the router's settings when switch writes are disabled", async () => {
     const d = await world({ scenario: "security" });
     try {
       const cpe = d.router.cpe;
@@ -256,13 +269,9 @@ describe("local network and access control in a browser", () => {
       const writes = cpe.stats.writes.length;
       await signIn(page, d, PHONE);
       const path = "/api/ntwk/lan_upnp_portmapping";
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button");
-      await page.click("#topologyCard [data-action=lan]");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=refresh]')?.disabled === false", "LAN panel");
       assert.equal(cpe.count(path), 0);
-      assert.equal(await page.evaluate<boolean>("!!document.querySelector('#lanDialog [data-action=upnpMappings]')"), true);
-      await page.click("#lanDialog [data-action=upnpMappings]");
-      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9443')", "UPnP list");
+      card = await showLan(page, "upnpMappings");
+      await page.waitUntil(`document.querySelector('${card}')?.textContent.includes('9443')`, "UPnP list");
       assert.equal(cpe.count(path), 1);
       assert.equal(cpe.count(path, "POST"), 0);
       assert.deepEqual(cpe.stats.writes.slice(writes).map(w => w.path), []);
@@ -281,7 +290,8 @@ describe("local network and access control in a browser", () => {
       for (const host of hosts) { host.displayName = "Studio"; host.ipv6Addresses = []; }
       await signIn(page, d, PHONE);
       const act = async (id: string) => {
-        const selector = "#lanDialog [data-action=" + id + "]";
+        if (await turnTo(id)) return;
+        const selector = `${card} [data-action=` + id + "]";
         await page.waitUntil(`document.querySelector('${selector}')?.disabled === false`, id, 4000);
         await page.click(selector);
       };
@@ -292,7 +302,7 @@ describe("local network and access control in a browser", () => {
         await act(section);
         await act("add");
         const domain = section === "domainFilter";
-        const selector = domain ? "#lanDialog fieldset label" : "#lanDialog select[name=host] option";
+        const selector = domain ? `${card} fieldset label` : `${card} select[name=host] option`;
         const choices = `[...document.querySelectorAll('${selector}')].filter(o=>o.textContent.includes('Studio'))`;
         const labels = await page.evaluate<string[]>(choices + ".map(o=>o.textContent)");
         assert.equal(labels.length, 2);
@@ -302,19 +312,19 @@ describe("local network and access control in a browser", () => {
         selected ||= first;
         assert.equal(first, selected);
         if (domain) {
-          await page.evaluate(choices + "[0].querySelector('input').click(); document.querySelector('#lanDialog input[name=domain]').value = 'library.example.org'; true");
+          await page.evaluate(choices + `[0].querySelector('input').click(); document.querySelector('${card} input[name=domain]').value = 'library.example.org'; true`);
         } else {
           await page.evaluate(`(() => {
             const option = ${choices}[0];
             option.selected = true;
             option.parentElement.dispatchEvent(new Event('change'));
             if (${section === "portForward"}) for (const [key, val] of Object.entries({name:'Lab',wanPorts:'8443',lanPorts:'443'}))
-              document.querySelector('#lanDialog input[name=' + key + ']').value = val;
+              document.querySelector('${card} input[name=' + key + ']').value = val;
             return true;
           })()`);
         }
         await act("stage");
-        const staged = await page.evaluate<string>("document.querySelector('#lanDialog').textContent");
+        const staged = await page.evaluate<string>(`document.querySelector('${card}').textContent`);
         assert.ok(staged.includes(selected), section);
         assert.equal(await sidewaysOverflow(page), 0);
         await act("save");
@@ -342,7 +352,8 @@ describe("local network and access control in a browser", () => {
         { ...host, displayName: "invalid-id", ipv4Address: "192.168.8.90", macAddress: "00:00:00:00:00:00" });
       await signIn(page, d, PHONE);
       const act = async (id: string) => {
-        const button = "#lanDialog [data-action=" + id + "]";
+        if (await turnTo(id)) return;
+        const button = `${card} [data-action=` + id + "]";
         await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
         await page.click(button);
       };
@@ -351,7 +362,7 @@ describe("local network and access control in a browser", () => {
       for (const section of ["ipFilter", "portForward"]) {
         await act(section);
         await act("add");
-        const choices = await page.evaluate<string>("document.querySelector('#lanDialog select[name=host]').textContent");
+        const choices = await page.evaluate<string>(`document.querySelector('${card} select[name=host]').textContent`);
         assert.match(choices, /studio-mac/);
         assert.doesNotMatch(choices, /no-id|invalid-id|no-address/);
       }
@@ -365,30 +376,31 @@ describe("local network and access control in a browser", () => {
       await signIn(page, d, PHONE);
       const cpe = d.router.cpe;
       assert.ok(cpe);
-      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      const btn = (id: string) => `${card} [data-action=` + id + "]";
       const act = async (id: string) => {
+        if (await turnTo(id)) return;
         await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
         await page.click(btn(id));
       };
       await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
       await page.click("#topologyCard [data-action=lan]");
       await act("portForward");
-      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('9910-9915')", "reserved range");
-      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /private|carrier/i);
+      await page.waitUntil(`document.querySelector('${card}')?.textContent.includes('9910-9915')`, "reserved range");
+      assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /private|carrier/i);
       const confirmation = () => page.evaluate<string>("document.querySelector('#confirmBody').textContent");
       await act("add");
-      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /New rules default to disabled.*Check the result after saving/);
+      assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /New rules default to disabled.*Check the result after saving/);
       await page.evaluate(`(() => {
         for (const [key, val] of Object.entries({ name: "Lab", lan: "192.168.8.21", wanPorts: "8443", lanPorts: "443", remote: "198.51.100.10" }))
-          document.querySelector('#lanDialog input[name=' + key + ']').value = val;
+          document.querySelector('${card} input[name=' + key + ']').value = val;
         return true;
       })()`);
       await act("stage");
-      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      const eye = "#controlsDialog button[aria-pressed][aria-label]";
       await page.click(eye);
-      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /Lab · TCP/);
+      assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /Lab · TCP/);
       await page.click(eye);
-      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /Lab · TCP/);
+      assert.doesNotMatch(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /Lab · TCP/);
       assert.equal(await sidewaysOverflow(page), 0);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "add forwarding rule");
@@ -396,7 +408,7 @@ describe("local network and access control in a browser", () => {
       assert.doesNotMatch(await confirmation(), /take effect once saved|no source limit/);
       await page.click("#confirmOk");
       await until(() => cpe.router.lan.forwards.includes("<VirtualServerStatus>0"), "disabled forward");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "verified table");
+      await page.waitUntil(`document.querySelector('${card} [data-action=save]')?.disabled === true`, "verified table");
       await act("toggle");
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "enable forwarding rule");
@@ -424,7 +436,8 @@ describe("local network and access control in a browser", () => {
       };
       await signIn(page, d, PHONE);
       const act = async (id: string) => {
-        const button = "#lanDialog [data-action=" + id + "]";
+        if (await turnTo(id)) return;
+        const button = `${card} [data-action=` + id + "]";
         await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
         await page.click(button);
       };
@@ -439,7 +452,7 @@ describe("local network and access control in a browser", () => {
       await act("add");
       await page.evaluate(`(() => {
         for (const [key, val] of Object.entries({ name: "Lab", lan: "192.168.8.21", wanPorts: "8443", lanPorts: "443" }))
-          document.querySelector('#lanDialog input[name=' + key + ']').value = val;
+          document.querySelector('${card} input[name=' + key + ']').value = val;
         return true;
       })()`);
       await act("stage");
@@ -456,7 +469,7 @@ describe("local network and access control in a browser", () => {
       await review();
       await page.click("#confirmOk");
       await page.waitUntil("[...document.querySelectorAll('.toast-item')].some(e => e.textContent.includes('differ from what you saved'))", "mismatch reported");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=toggle]')?.textContent === 'Disable'", "the rule is shown as enabled");
+      await page.waitUntil(`document.querySelector('${card} [data-action=toggle]')?.textContent === 'Disable'`, "the rule is shown as enabled");
       assert.equal(cpe.count("/api/security/virtual-servers", "POST"), 1);
     } finally { await d.close(); }
   });
@@ -471,7 +484,8 @@ describe("local network and access control in a browser", () => {
       assert.ok(cpe.router.lan.ip.allow);
       await signIn(page, d, PHONE);
       const act = async (id: string) => {
-        const button = "#lanDialog [data-action=" + id + "]";
+        if (await turnTo(id)) return;
+        const button = `${card} [data-action=` + id + "]";
         await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
         await page.click(button);
       };
@@ -495,8 +509,9 @@ describe("local network and access control in a browser", () => {
       await signIn(page, d, PHONE);
       const cpe = d.router.cpe;
       assert.ok(cpe);
-      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      const btn = (id: string) => `${card} [data-action=` + id + "]";
       const act = async (id: string) => {
+        if (await turnTo(id)) return;
         await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
         await page.click(btn(id));
       };
@@ -504,48 +519,48 @@ describe("local network and access control in a browser", () => {
       await page.click("#topologyCard [data-action=lan]");
       await act("domainFilter");
       await act("add");
-      await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'library.example.org'; true");
-      await page.evaluate("[...document.querySelectorAll('#lanDialog label')].find(l => l.textContent.includes('studio-mac')).querySelector('input').click();true");
+      await page.evaluate(`document.querySelector('${card} input[name=domain]').value = 'library.example.org'; true`);
+      await page.evaluate(`[...document.querySelectorAll('${card} label')].find(l => l.textContent.includes('studio-mac')).querySelector('input').click();true`);
       await act("stage");
-      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
-      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      assert.doesNotMatch(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /library\.example\.org/);
+      const eye = "#controlsDialog button[aria-pressed][aria-label]";
       await page.click(eye);
-      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
+      assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /library\.example\.org/);
       await page.click(eye);
-      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /library\.example\.org/);
+      assert.doesNotMatch(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /library\.example\.org/);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "domain confirmation");
       const confirmation = () => page.evaluate<string>("document.querySelector('#confirmBody').textContent");
       assert.match(await confirmation(), /Added or changed · Enabled/);
-      assert.match(await confirmation(), /Filtering is inactive/);
+      assert.match(await confirmation(), /This list is not in force/);
       assert.doesNotMatch(await confirmation(), /take effect once saved|names no device/);
       assert.equal(await sidewaysOverflow(page), 0);
       await page.click("#confirmOk");
       await until(() => /<value>library\.example\.org<\/value>/.test(cpe.router.lan.domains.deny), "submitted domain");
       assert.ok(cpe.router.lan.domains.deny.includes("<devicemac>"));
       assert.equal(cpe.router.firewall.urlFilter, 0);
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "domain list verified");
+      await page.waitUntil(`document.querySelector('${card} [data-action=save]')?.disabled === true`, "domain list verified");
       // With the filter on, a second rule without a device reaches everyone at once.
       cpe.router.firewall.urlFilter = 1;
       await act("refresh");
       await act("add");
-      await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'everyone.example.org'; true");
+      await page.evaluate(`document.querySelector('${card} input[name=domain]').value = 'everyone.example.org'; true`);
       await act("stage");
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "rule for every device");
       for (const expected of [/Unchanged · Enabled/, /Added or changed · Enabled/, /names no device.*every device, including the FengSui host/, /take effect once saved/]) {
         assert.match(await confirmation(), expected);
       }
-      assert.doesNotMatch(await confirmation(), /Filtering is inactive/);
+      assert.doesNotMatch(await confirmation(), /This list is not in force/);
       await page.click("#confirmCancel");
       await act("reset");
       assert.equal(cpe.count("/api/security/url-filter", "POST"), 1);
       await act("allow");
       await page.click(eye);
-      assert.equal(await page.evaluate<string>("document.querySelector('#lanDialog [data-action=allow]').getAttribute('aria-pressed')"), "true");
+      assert.equal(await page.evaluate<string>(`document.querySelector('${card} [data-action=allow]').getAttribute('aria-pressed')`), "true");
       await page.click(eye);
       await act("add");
-      await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'other.example.org'; true");
+      await page.evaluate(`document.querySelector('${card} input[name=domain]').value = 'other.example.org'; true`);
       await act("stage");
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "allow-list confirmation");
@@ -562,8 +577,9 @@ describe("local network and access control in a browser", () => {
       const cpe = d.router.cpe;
       assert.ok(cpe);
       const path = "/api/security/lan-ip-filter";
-      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      const btn = (id: string) => `${card} [data-action=` + id + "]";
       const act = async (id: string) => {
+        if (await turnTo(id)) return;
         await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
         await page.click(btn(id));
       };
@@ -574,18 +590,18 @@ describe("local network and access control in a browser", () => {
       await act("deny");
       assert.equal(cpe.count("/api/security/white-lan-ip-filter", "POST"), 0);
       await act("add");
-      await page.evaluate("document.querySelector('#lanDialog input[name=lan]').value = '192.0.2.35'; true");
+      await page.evaluate(`document.querySelector('${card} input[name=lan]').value = '192.0.2.35'; true`);
       await act("stage");
       assert.equal(await sidewaysOverflow(page), 0);
-      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /192\.0\.2\.35/);
-      const eye = "#lanDialog button[aria-pressed][aria-label]";
+      assert.doesNotMatch(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /192\.0\.2\.35/);
+      const eye = "#controlsDialog button[aria-pressed][aria-label]";
       await page.click(eye);
-      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /192\.0\.2\.35/);
+      assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /192\.0\.2\.35/);
       for (const language of ["zh-CN", "en"]) {
         await page.evaluate("document.querySelector('[data-action=toggle-locale]').click(); true");
         await page.waitUntil(`document.documentElement.lang === '${language}'`, "change language");
-        assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /192\.0\.2\.35/);
-        assert.equal(await page.evaluate<boolean>("document.querySelector('#lanDialog [data-action=save]').disabled"), false);
+        assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /192\.0\.2\.35/);
+        assert.equal(await page.evaluate<boolean>(`document.querySelector('${card} [data-action=save]').disabled`), false);
       }
       await page.click(eye);
       await act("save");
@@ -599,13 +615,13 @@ describe("local network and access control in a browser", () => {
       await page.waitUntil(isOpen("confirmDialog"), "IP filter confirmation again");
       await page.click("#confirmOk");
       await until(() => cpe.count(path, "POST") === 1, "submitted IP rules");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "verified table");
+      await page.waitUntil(`document.querySelector('${card} [data-action=save]')?.disabled === true`, "verified table");
       await act("toggle");
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "disable IP filter");
       await page.click("#confirmOk");
       await until(() => cpe.router.lan.ip.deny.includes("<LanIPFilterStatus>0"), "disabled IP rule");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled === true", "verified change");
+      await page.waitUntil(`document.querySelector('${card} [data-action=save]')?.disabled === true`, "verified change");
       await act("remove");
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "clear IP filter");
@@ -623,8 +639,9 @@ describe("local network and access control in a browser", () => {
       const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(t => t.textContent.includes('studio-mac'))";
       await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control");
       await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=reserve]')", "reserve address");
-      await page.click("#lanDialog [data-action=reserve]");
+      card = DHCP;
+      await page.waitUntil(`document.querySelector('${card} [data-action=reserve]')`, "reserve address");
+      await page.click(`${card} [data-action=reserve]`);
       await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
       d.stack.scheduler.device.forget();
       await d.stack.monitor.identifyDevice();
@@ -645,9 +662,10 @@ describe("local network and access control in a browser", () => {
       const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac'))";
       await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control");
       await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
-      const field = "document.querySelector('#lanDialog input[name=reservedIp]')";
-      const button = "#lanDialog [data-action=reserve]";
-      const eye = "#lanDialog button[aria-pressed]:not([data-action])";
+      card = DHCP;
+      const field = `document.querySelector('${card} input[name=reservedIp]')`;
+      const button = `${card} [data-action=reserve]`;
+      const eye = "#controlsDialog button[aria-pressed][aria-label]";
       await page.waitUntil(field, "editable IPv4 address", 4000);
       assert.equal(await page.evaluate(field + ".value"), "");
       assert.match(await page.evaluate<string>(field + ".placeholder"), /\*/);
@@ -676,15 +694,15 @@ describe("local network and access control in a browser", () => {
       await page.waitUntil(isOpen("confirmDialog"), "masked confirmation");
       assert.doesNotMatch(await message(), /192\.168\.8\.(?:21|85)/);
       await page.click("#confirmOk");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=release]')", "reserved");
+      await page.waitUntil(`document.querySelector('${card} [data-action=release]')`, "reserved");
       assert.equal(cpe.router.reservations[0]?.HostIp, "192.168.8.85");
       await closeDialogs(page);
-      await page.waitUntil("!document.querySelector('#lanDialog')", "previous drawer closed");
-      await page.click("#topologyCard [data-action=lan]");
-      const edit = "#lanDialog [data-action=edit-reservation]";
+      await page.waitUntil("!document.getElementById('controlsDialog').open", "previous drawer closed");
+      card = await showLan(page, "dhcp");
+      const edit = `${card} [data-action=edit-reservation]`;
       await page.waitUntil(`document.querySelector('${edit}')`, "change the still pending address");
       // Saved in the router's table, but the device still uses its old lease. Both are shown.
-      const pending = "document.querySelector('#lanDialog [data-lease-pending]')?.textContent";
+      const pending = `document.querySelector('${card} [data-lease-pending]')?.textContent`;
       assert.match(await page.evaluate<string>(pending), /IP in the device list.*not have renewed or reconnected.*out of date/);
       assert.doesNotMatch(await page.evaluate<string>(pending), /192\.168\.8\.21/);
       await page.click(edit);
@@ -702,8 +720,8 @@ describe("local network and access control in a browser", () => {
       for (const address of ["192.168.8.21", "192.168.8.85", "192.168.8.87"]) assert.ok((await message()).includes(address));
       await page.click("#confirmOk");
       await until(() => cpe.router.reservations[0]?.HostIp === "192.168.8.87", "reservation updated before renewing");
-      await page.waitUntil("document.querySelector('#lanDialog fieldset')?.textContent.includes('192.168.8.87')", "new reservation listed");
-      await page.click("#lanDialog [data-action=release]");
+      await page.waitUntil(`document.querySelector('${card} fieldset')?.textContent.includes('192.168.8.87')`, "new reservation listed");
+      await page.click(`${card} [data-action=release]`);
       await page.waitUntil(isOpen("confirmDialog"), "release a reservation the device does not use yet");
       assert.match(await message(), /Reserved IPv4 192\.168\.8\.87/);
       assert.match(await message(), /IP in the device list 192\.168\.8\.21/);
@@ -722,10 +740,11 @@ describe("local network and access control in a browser", () => {
       const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac'))";
       await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control", 4000);
       await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
-      await page.waitUntil("document.querySelector('#lanDialog')?.textContent.includes('DNS')", "DHCP details");
-      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /24 h|86400/);
+      card = DHCP;
+      await page.waitUntil(`document.querySelector('${card}')?.textContent.includes('DNS')`, "DHCP details");
+      assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /24 h|86400/);
       assert.equal(await sidewaysOverflow(page), 0);
-      await page.click("#lanDialog [data-action=reserve]");
+      await page.click(`${card} [data-action=reserve]`);
       await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
       const badge = (await page.evaluate<string>(row + ".textContent")).match(/#\d+ · [0-9A-F:]+:\*\*:\*\*:\*\*/i)?.[0];
       assert.ok(badge);
@@ -733,15 +752,15 @@ describe("local network and access control in a browser", () => {
       assert.ok((await confirmation()).includes(badge), "the same masked device number follows the selected row");
       await page.click("#confirmCancel");
       assert.equal(cpe.count("/api/dhcp/static-addr-info", "POST"), 0);
-      await page.click("#lanDialog [data-action=reserve]");
+      await page.click(`${card} [data-action=reserve]`);
       await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation again");
       await page.click("#confirmOk");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=release]') !== null", "reservation saved");
-      await page.waitUntil("document.querySelector('#lanDialog > .fs-toasts .toast-item')", "reservation result in the open drawer", 2000);
+      await page.waitUntil(`document.querySelector('${card} [data-action=release]') !== null`, "reservation saved");
+      await page.waitUntil("document.querySelector('#controlsDialog > .fs-toasts .toast-item')", "reservation result in the open drawer", 2000);
       assert.equal(await page.evaluate("document.querySelectorAll('.toast-item[data-tone=success]').length"), 1);
       assert.equal(cpe.router.reservations.length, 1);
-      assert.equal(await page.evaluate("document.querySelector('#lanDialog [data-lease-pending]') === null"), true, "the device already uses the reserved address");
-      await page.click("#lanDialog [data-action=release]");
+      assert.equal(await page.evaluate(`document.querySelector('${card} [data-lease-pending]') === null`), true, "the device already uses the reserved address");
+      await page.click(`${card} [data-action=release]`);
       await page.waitUntil(isOpen("confirmDialog"), "confirm removal");
       assert.ok((await confirmation()).includes(badge));
       assert.match(await confirmation(), /may keep its current address, even after reconnecting/);
@@ -761,7 +780,8 @@ describe("local network and access control in a browser", () => {
         const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac'))";
         await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control");
         await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
-        await page.waitUntil("document.querySelector('#lanDialog [data-action=reserve]')", "reserve address");
+        card = DHCP;
+        await page.waitUntil(`document.querySelector('${card} [data-action=reserve]')`, "reserve address");
         await page.evaluate(`(() => {
           const send = window.fetch;
           window.fetch = async (...request) => {
@@ -773,7 +793,7 @@ describe("local network and access control in a browser", () => {
           };
           return true;
         })()`);
-        await page.click("#lanDialog [data-action=reserve]");
+        await page.click(`${card} [data-action=reserve]`);
         await page.waitUntil(isOpen("confirmDialog"), "reservation confirmation");
         await page.click("#confirmOk");
         const toasts = "[...document.querySelectorAll('.toast-item')].map(e => e.textContent).join(' ')";
@@ -781,7 +801,7 @@ describe("local network and access control in a browser", () => {
         await page.waitUntil(`(${toasts}).includes(${literal(expected)})`, expected);
         const other = readable ? "couldn't read it back" : "differ from what you saved";
         assert.ok(!(await page.evaluate<string>(toasts)).includes(other));
-        const panel = await page.evaluate<string>("document.querySelector('#lanDialog fieldset').textContent");
+        const panel = await page.evaluate<string>(`document.querySelector('${card} fieldset').textContent`);
         assert.match(panel, readable ? /No entries/ : /Could not read all settings/);
         assert.equal(d.router.cpe!.count("/api/dhcp/static-addr-info", "POST"), 1);
       } finally { await d.close(); }
@@ -798,9 +818,9 @@ describe("local network and access control in a browser", () => {
         ending: false, issue: "connection", connection: "b".repeat(64), requesterIp: "192.168.8.20", entryName: "",
       }] } });
       await signIn(page, d, PHONE);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "access panel");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       const get = (k: string) => `document.querySelector('#scheduleDialog [data-schedule="${k}"]')`;
       await page.waitUntil(get("device"), "current device picker");
       assert.match(await page.evaluate<string>("document.getElementById('scheduleDialog').textContent"), /Retired device/);
@@ -822,9 +842,9 @@ describe("local network and access control in a browser", () => {
       await monitor.refreshAccessControl({ ignoreCooldown: true });
       monitor.patchCachedAccessControl({ timeRules: missing });
       await signIn(page, d, PHONE);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      const content = "document.getElementById('accessDialog').textContent";
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "access panel");
+      const content = "document.querySelector('#controlsDialog [data-section=access]').textContent";
       await page.waitUntil(content + ".includes('Internet time')", "time section");
       assert.match(await page.evaluate<string>(content), /could not read internet time/i);
       monitor.patchCachedAccessControl({ timeRules: { ...missing, knownAbsent: true } });
@@ -840,9 +860,9 @@ describe("local network and access control in a browser", () => {
       cpe.router.timeRules.max = cpe.router.timeRules.rules.length;
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "access panel");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       const get = (k: string) => `document.querySelector('#scheduleDialog [data-schedule="${k}"]')`;
       await page.waitUntil(get("device"), "current device picker");
       for (const [k,v] of [["device", "02:00:5E:10:00:03"], ["kind", "bedtime"]] as const) {
@@ -872,9 +892,9 @@ describe("local network and access control in a browser", () => {
           const label = await page.evaluate<string>(`[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes("StudyAlias"))?.textContent ?? ""`);
           assert.match(label, /FengSui nickname/);
         }
-        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-        await page.waitUntil(isOpen("accessDialog"), "access panel");
-        const pick = `[...document.querySelectorAll('#accessDialog section:not([data-section=firewall]) select')].find(el => el.textContent.includes("StudyAlias") && el.parentElement.querySelector('input[aria-label="MAC address"]'))`;
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+        await page.waitUntil(accessShown, "access panel");
+        const pick = `[...document.querySelectorAll('#controlsDialog [data-section=access] section:not([data-section=firewall]) select')].find(el => el.textContent.includes("StudyAlias") && el.parentElement.querySelector('input[aria-label="MAC address"]'))`;
         await page.waitUntil(`!!(${pick})`, "Wi-Fi picker");
         await page.evaluate(`(() => { const el=${pick}; el.value=${literal(mac)}; el.dispatchEvent(new Event('change', { bubbles: true })); return true; })()`);
         await page.evaluate(`(${pick}).parentElement.querySelector('button').click();true`);
@@ -884,7 +904,7 @@ describe("local network and access control in a browser", () => {
         assert.ok(!add.includes(host.displayName));
         await page.click("#confirmCancel");
         await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
-        await page.click("#accessDialog [data-action=open-schedules]");
+        await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
         const field = (key: string) => `#scheduleDialog [data-schedule="${key}"]`;
         await page.waitUntil(`document.querySelector(${literal(field("device"))})?.textContent.includes('StudyAlias')`, "device picker");
         for (const [key, value] of [["device", mac], ["kind", "bedtime"]] as const) {
@@ -919,9 +939,9 @@ describe("local network and access control in a browser", () => {
         await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
       };
       await page.waitUntil("document.querySelector('#topologyCard tbody tr') !== null", "the device table");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "access panel");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       await page.waitUntil(`!!document.querySelector(${literal(field("device"))})`, "device picker");
       const offered = await page.evaluate<string[]>(`[...document.querySelector(${literal(field("device"))}).options].map(o=>o.value)`);
       assert.ok(!offered.includes("02:00:5E:10:00:01"), "host protected");
@@ -972,13 +992,13 @@ describe("local network and access control in a browser", () => {
       assert.equal(ac?.firewallMacFilter?.macFilterSwitch, true);
       await signIn(page, d, PHONE);
       await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Internet blocked by firewall')", "firewall status");
-      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#topologyCard').textContent"), /Access control/);
-      await page.click('[data-action="open-controls"]');
+      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#topologyCard').textContent"), /Device access/);
+      await showGroup(page, "firewall");
       const fw = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))";
       await page.waitUntil(`Boolean(${fw})`, "MAC switch");
       const hint = await page.evaluate<string>(`${fw}.textContent`);
       assert.match(hint, /editing.*disabled.*Settings → Device/i);
-      assert.doesNotMatch(hint, /Connected devices → Access control/);
+      assert.doesNotMatch(hint, /under Devices/);
       assert.equal(cpe.count("/api/security/mac-filter", "POST"), 0);
     } finally { await closeDialogs(page); await d.close(); }
   });
@@ -1000,9 +1020,9 @@ describe("local network and access control in a browser", () => {
       const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('smart-plug'))";
       await page.waitUntil(row + "?.textContent.includes('Internet blocked by firewall')", "firewall effect");
       assert.match(await page.evaluate<string>(row + ".textContent"), /Wi-Fi blocked/);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click();true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click();true");
+      await page.waitUntil(accessShown, "access panel");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       const get = (k: string) => `document.querySelector('#scheduleDialog [data-schedule="${k}"]')`;
       await page.waitUntil(get("device"), "device picker");
       for (const [k,v] of [["device", target], ["kind", "grant"]] as const) {
@@ -1025,9 +1045,9 @@ describe("local network and access control in a browser", () => {
       };
       const target = "02:00:5E:10:00:05";
       await page.waitUntil("document.querySelector('#topologyCard tbody tr') !== null", "the device table");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "access panel");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       await page.waitUntil(`!!${read("device")}`, "device picker");
       await change("device", "02:00:5E:10:00:04");
       assert.ok(await page.evaluate<boolean>(`${read("save")}.disabled`), "router hours take priority");
@@ -1142,13 +1162,13 @@ describe("local network and access control in a browser", () => {
       for (const host of current.hosts) if (addresses.includes(host.macAddress)) host.displayName = "Studio";
       await signIn(page, d, PHONE);
       await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Studio')", "matching devices");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      await page.waitUntil(isOpen("accessDialog"), "device lists");
-      const choose = (text: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(text)}).click();true`);
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      await page.waitUntil(accessShown, "device lists");
+      const choose = (text: string) => page.evaluate(`[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()===${literal(text)}).click();true`);
       await choose("Add window");
       const pairs = (selector: string) => page.evaluate<string[][]>(`[...document.querySelectorAll(${literal(selector)})].map(select =>
         [...select.options].filter(o=>o.textContent.includes("Studio")).map(o=>o.textContent)).filter(a=>a.length)`);
-      const choices = await pairs("#accessDialog select");
+      const choices = await pairs("#controlsDialog [data-section=access] select");
       assert.equal(choices.length, 3, "both lists and the time rule");
       const labels = choices[0]!;
       assert.equal(new Set(labels).size, 2);
@@ -1156,14 +1176,14 @@ describe("local network and access control in a browser", () => {
         assert.deepEqual(pair, labels);
         assert.ok(pair.every(s => s.includes("*") && !addresses.some(m => s.includes(m))));
       }
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       await page.waitUntil("document.querySelector('#scheduleDialog [data-schedule=device]')", "schedule choices");
       assert.deepEqual(await pairs("#scheduleDialog select"), [labels]);
       await page.evaluate("document.getElementById('scheduleDialog').close(); true");
       await choose("Whitelist");
-      await page.click("#accessDialog [data-policy=allow]");
+      await page.click("#controlsDialog [data-section=access] [data-policy=allow]");
       for (const kind of ["wifi", "allow"]) {
-        const apply = `#accessDialog [data-apply=${kind}]`;
+        const apply = `#controlsDialog [data-section=access] [data-apply=${kind}]`;
         const boxes = `[...document.querySelector('${apply}').closest('section').querySelectorAll('label')].filter(l=>l.textContent.includes('Studio'))`;
         const rows = await page.evaluate<string[]>(boxes + ".map(l=>l.textContent)");
         assert.equal(rows.length, 2);
@@ -1177,8 +1197,8 @@ describe("local network and access control in a browser", () => {
         await page.click("#confirmCancel");
         await page.waitUntil("!" + isOpen("confirmDialog"), "cancelled");
       }
-      await page.click("#accessDialog button[aria-pressed][aria-label]");
-      for (const pair of await pairs("#accessDialog select")) {
+      await page.click("#controlsDialog button[aria-pressed][aria-label]");
+      for (const pair of await pairs("#controlsDialog [data-section=access] select")) {
         assert.ok(addresses.every(mac => pair.some(s => s.includes(mac))));
       }
       assert.equal(await sidewaysOverflow(page), 0);
@@ -1197,21 +1217,21 @@ describe("local network and access control in a browser", () => {
         rule.EndTime = "09:00";
         await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
         await signIn(page, d, PHONE);
-        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-        const edit = '#accessDialog button[aria-label="Edit"]';
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+        const edit = '#controlsDialog [data-section=access] button[aria-label="Edit"]';
         await page.waitUntil(`document.querySelector(${literal(edit)})`, "router schedule");
         if (enabled) {
-          await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Add window').click();true");
+          await page.evaluate("[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()==='Add window').click();true");
           await page.evaluate(`(() => {
             for (const [i, value] of ["02:00:5E:10:00:03", "18:00", "19:00"].entries()) {
-              const el = document.querySelector('#accessDialog select[aria-label="Choose a device…"]').closest('section').querySelectorAll('select')[i];
+              const el = document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]').closest('section').querySelectorAll('select')[i];
               el.value = value;
               el.dispatchEvent(new Event('change'));
             }
             return true;
           })()`);
         } else await page.click(edit);
-        await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Save').click();true");
+        await page.evaluate("[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()==='Save').click();true");
         await page.waitUntil(isOpen("confirmDialog"), "time window confirmation", 3000);
         const body = await page.evaluate<string>("document.getElementById('confirmBody').textContent");
         assert.match(body, enabled ? /18:00–19:00.*Enabled/ : /07:00–09:00.*Paused/);
@@ -1234,11 +1254,11 @@ describe("local network and access control in a browser", () => {
         snap.hosts.push({ ...snap.hosts[0]!, macAddress: "02:00:5E:10:00:FB", isLocalDevice: true, displayName: "LocalAdmin" });
         await signIn(page, d, PHONE);
         await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('VisitingTablet')", "extra device");
-        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-        await page.waitUntil(isOpen("accessDialog"), "device lists");
-        const button = (text: string) => `[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(text)})`;
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+        await page.waitUntil(accessShown, "device lists");
+        const button = (text: string) => `[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()===${literal(text)})`;
         await page.evaluate(button("Add window") + ".click(); true");
-        const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+        const pick = `document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]')`;
         const save = button("Save");
         assert.equal(await page.evaluate(pick + ".textContent.includes('LocalAdmin')"), false);
         await page.evaluate(`(() => {
@@ -1284,16 +1304,16 @@ describe("local network and access control in a browser", () => {
       rule.StartTime = "7:00";
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      const button = '#accessDialog button[aria-label="Edit"]';
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      const button = '#controlsDialog [data-section=access] button[aria-label="Edit"]';
       await page.waitUntil(`document.querySelector(${literal(button)})`, "edit saved time rule");
       await page.click(button);
-      const selected = await page.evaluate<string>(`document.querySelector('#accessDialog select[aria-label="Choose a device…"]').selectedOptions[0]?.textContent || ""`);
+      const selected = await page.evaluate<string>(`document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]').selectedOptions[0]?.textContent || ""`);
       assert.match(selected, /Workshop.*[*]/);
-      assert.ok(await page.evaluate<boolean>("document.getElementById('accessDialog').textContent.includes('07:00–21:30')"));
-      assert.ok(await page.evaluate<boolean>("[...document.querySelectorAll('#accessDialog select')].some(s=>s.value==='07:00')"));
+      assert.ok(await page.evaluate<boolean>("document.querySelector('#controlsDialog [data-section=access]').textContent.includes('07:00–21:30')"));
+      assert.ok(await page.evaluate<boolean>("[...document.querySelectorAll('#controlsDialog [data-section=access] select')].some(s=>s.value==='07:00')"));
       assert.ok(!selected.includes(mac));
-      await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Save').click();true");
+      await page.evaluate("[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()==='Save').click();true");
       await page.waitUntil(isOpen("confirmDialog"), "device confirmation");
       assert.ok((await page.evaluate<string>("document.getElementById('confirmBody').textContent")).includes(selected));
       await page.click("#confirmCancel");
@@ -1304,10 +1324,10 @@ describe("local network and access control in a browser", () => {
     const d = await world({ scenario: "security" });
     try {
       await signIn(page, d, PHONE);
-      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Access control'))", "access button");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      const inputs = "[...document.querySelectorAll('#accessDialog input[aria-label=\"MAC address\"]')]";
+      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Device access'))", "access button");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      await page.waitUntil(accessShown, "access panel");
+      const inputs = "[...document.querySelectorAll('#controlsDialog [data-section=access] input[aria-label=\"MAC address\"]')]";
       const macs = () => page.evaluate<string[]>(inputs + ".map(m=>m.value||m.placeholder)");
       const select = (i: number) => page.evaluate<string>(`(() => {
         const select = ${inputs}[${i}].parentElement.querySelector('select');
@@ -1318,7 +1338,7 @@ describe("local network and access control in a browser", () => {
       assert.equal(await select(1), address);
       assert.ok(address);
       assert.ok((await macs()).every(m => m.includes("*") && !m.includes(address)), "both MACs are hidden");
-      const eye = "#accessDialog button[aria-pressed][aria-label]";
+      const eye = "#controlsDialog button[aria-pressed][aria-label]";
       await page.click(eye);
       assert.deepEqual(await macs(), [address, address]);
       await page.evaluate(`${inputs}[1].focus();document.querySelector('${eye}').click();true`);
@@ -1337,13 +1357,13 @@ describe("local network and access control in a browser", () => {
       assert.ok(cpe);
       const { monitor, scheduler } = d.stack;
       await signIn(page, d);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      const button = "#accessDialog [data-policy=allow]";
-      const editor = "document.querySelector('#accessDialog select[aria-label=\"Choose a device…\"]')";
-      const inputs = "[...document.querySelectorAll('#accessDialog input[aria-label=\"MAC address\"]')]";
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      const button = "#controlsDialog [data-section=access] [data-policy=allow]";
+      const editor = "document.querySelector('#controlsDialog [data-section=access] select[aria-label=\"Choose a device…\"]')";
+      const inputs = "[...document.querySelectorAll('#controlsDialog [data-section=access] input[aria-label=\"MAC address\"]')]";
       await page.waitUntil(`document.querySelector('${button}')`, "firewall list");
       await page.click(button);
-      await page.click('#accessDialog button[aria-label="Edit"]');
+      await page.click('#controlsDialog [data-section=access] button[aria-label="Edit"]');
       await page.waitUntil(editor, "edit existing time window");
       await page.evaluate(`for (const el of ${inputs}) { el.value = '02:00:5E:21'; el.dispatchEvent(new Event('input')); } ${inputs}[1].focus(); true`);
       const rule = cpe.router.timeRules.rules[0]!;
@@ -1351,10 +1371,10 @@ describe("local network and access control in a browser", () => {
       rule.macs = ["02:00:5E:10:00:03"];
       rule.names = ["TV"];
       await monitor.refreshAccessControl({ ignoreCooldown: true });
-      const range = (time: string) => `[...document.querySelectorAll('#accessDialog li')].some(li=>li.textContent.includes('${time}'))`;
+      const range = (time: string) => `[...document.querySelectorAll('#controlsDialog [data-section=access] li')].some(li=>li.textContent.includes('${time}'))`;
       await page.waitUntil(range("22:30"), "replaced rule arrived");
       assert.equal(await page.evaluate<boolean>("!!" + editor), false, "same id, changed devices");
-      const picker = "document.querySelector('#accessDialog [data-apply=allow]')";
+      const picker = "document.querySelector('#controlsDialog [data-section=access] [data-apply=allow]')";
       assert.ok(await page.evaluate<boolean>("!!" + picker), "unrelated list is intact");
       cpe.router.firewallList.rows.push({ value: "02:00:5E:10:00:04", status: "1" });
       rule.EndTime = "22:45";
@@ -1368,6 +1388,9 @@ describe("local network and access control in a browser", () => {
       await monitor.identifyDevice();
       rule.EndTime = "23:00";
       await monitor.refreshAccessControl({ ignoreCooldown: true });
+      // The drawer showed the router that is gone, so it is closed; opened again it is the new router's, with nothing typed left over
+      await page.waitUntil("!document.getElementById('controlsDialog').open", "the drawer of the router that is gone, closed");
+      await showGroup(page, "devices");
       await page.waitUntil(range("23:00"), "new router arrived");
       assert.equal(await page.evaluate<boolean>("!!" + picker), false);
       assert.deepEqual(await page.evaluate<string[]>(inputs + ".map(m=>m.value)"), ["", ""]);
@@ -1384,15 +1407,15 @@ describe("local network and access control in a browser", () => {
       list.allow = [["02:00:5E:10:00:21", "Workshop"], ["02:00:5E:10:00:22", "Old tablet"]];
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      const choose = "[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()==='Whitelist')";
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      const choose = "[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()==='Whitelist')";
       await page.waitUntil(choose, "Wi-Fi whitelist");
       await page.evaluate(choose + ".click();true");
-      const pick = (name: string) => `[...document.querySelectorAll('#accessDialog label')].find(l=>l.textContent.includes('${name}'))?.querySelector('input')`;
+      const pick = (name: string) => `[...document.querySelectorAll('#controlsDialog [data-section=access] label')].find(l=>l.textContent.includes('${name}'))?.querySelector('input')`;
       assert.equal(await page.evaluate<boolean>(pick("Workshop") + "?.checked"), true);
       assert.equal(await page.evaluate<boolean>(pick("Old tablet") + "?.checked"), true);
       await page.evaluate(pick("Old tablet") + ".click();true");
-      await page.click("#accessDialog [data-apply=wifi]");
+      await page.click("#controlsDialog [data-section=access] [data-apply=wifi]");
       await page.waitUntil(isOpen("confirmDialog"), "whitelist choices");
       await page.click("#confirmOk");
       await until(() => cpe.router.macFilter.status === "1", "whitelist saved");
@@ -1410,8 +1433,8 @@ describe("local network and access control in a browser", () => {
       rule.names.push("TV");
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      const section = "[...document.querySelectorAll('#accessDialog section')].find(s=>s.querySelector('h4')?.textContent.includes('Internet time'))";
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      const section = "document.querySelector('#controlsDialog [data-section=access] [data-role=rules]')";
       await page.waitUntil(section + "?.textContent.includes('21:30')", "shared rule arrived");
       const text = await page.evaluate<string>(section + ".textContent");
       assert.match(text, /multiple devices/i);
@@ -1433,10 +1456,10 @@ describe("local network and access control in a browser", () => {
     const d = await world({ scenario: "security" });
     try {
       await signIn(page, d, PHONE);
-      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Access control'))", "access button");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      const inputs = "[...document.querySelectorAll('#accessDialog input[aria-label=\"MAC address\"]')]";
+      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Device access'))", "access button");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      await page.waitUntil(accessShown, "access panel");
+      const inputs = "[...document.querySelectorAll('#controlsDialog [data-section=access] input[aria-label=\"MAC address\"]')]";
       const result = await page.evaluate<string[]>(`(() => {
         const [internet, wifi] = ${inputs};
         wifi.focus();
@@ -1458,11 +1481,11 @@ describe("local network and access control in a browser", () => {
       list().push([legacy, legacy]);
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
-      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Access control'))", "access button");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Access control')).click();true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      const inputs = "[...document.querySelectorAll('#accessDialog input[aria-label=\"MAC address\"]')]";
-      const eye = "#accessDialog button[aria-pressed][aria-label]";
+      await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some(b=>b.textContent.includes('Device access'))", "access button");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b=>b.textContent.includes('Device access')).click();true");
+      await page.waitUntil(accessShown, "access panel");
+      const inputs = "[...document.querySelectorAll('#controlsDialog [data-section=access] input[aria-label=\"MAC address\"]')]";
+      const eye = "#controlsDialog button[aria-pressed][aria-label]";
       await page.click(eye);
       for (const index of [0, 1]) {
         const name = await page.evaluate<string>(`(() => {
@@ -1484,9 +1507,9 @@ describe("local network and access control in a browser", () => {
       }
       await until(() => list().some(([address]) => address === mac), "manual Wi-Fi entry");
       assert.deepEqual(list().find(([address]) => address === mac), [mac, ""]);
-      await page.waitUntil(`document.getElementById('accessDialog').textContent.includes('${mac}')`, "new entry visible");
+      await page.waitUntil(`document.querySelector('#controlsDialog [data-section=access]').textContent.includes('${mac}')`, "new entry visible");
       await page.click(eye);
-      const masked = await page.evaluate<string>("document.getElementById('accessDialog').textContent");
+      const masked = await page.evaluate<string>("document.querySelector('#controlsDialog [data-section=access]').textContent");
       assert.ok(!masked.includes(mac) && !masked.includes(legacy));
     } finally { await d.close(); }
   });
@@ -1502,7 +1525,7 @@ describe("local network and access control in a browser", () => {
       assert.ok(cpe);
       const status = "document.querySelector('#topologyCard [data-firewall-status]')";
       await page.waitUntil(`${status}?.textContent.includes("MAC filter is off")`, "device enforcement");
-      await page.click('[data-action="open-controls"]');
+      await showGroup(page, "firewall");
       const toggle = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))?.querySelector('input')";
       await page.waitUntil(`${toggle} && !${toggle}.disabled`, "MAC switch");
       for (const active of [true, false]) {
@@ -1535,7 +1558,7 @@ describe("local network and access control in a browser", () => {
         await monitor.refreshAccessControl({ ignoreCooldown: true });
         await signIn(page, d);
         await page.waitUntil("document.querySelector('#topologyCard [data-firewall-status]') !== null", "the list, read");
-        await page.click('[data-action="open-controls"]');
+        await showGroup(page, "firewall");
         await page.waitUntil(`${toggle}?.disabled === false`, "MAC switch");
         await page.evaluate(toggle + ".click(); true");
         await page.waitUntil(isOpen("confirmDialog"), "confirm MAC filter");
@@ -1547,7 +1570,8 @@ describe("local network and access control in a browser", () => {
       assert.match(said, /already on the router's MAC list: 1\. They take effect at once/);
       assert.doesNotMatch(said, /nas-ds923|02:00:5E/, "no device is named");
       await page.click("#confirmOk");
-      await page.waitUntil("document.querySelector('#controlsDialog > .fs-toasts .toast-item') !== null", "the refusal");
+      // Docked beside the dashboard the drawer is no modal: the page is not inert, and its notices show on the page
+      await page.waitUntil("document.querySelector('#toasts .toast-item') !== null", "the refusal");
       await page.waitUntil(`${toggle}?.disabled === false && !${toggle}.checked`, "the switch back where it was");
       assert.deepEqual([posts(), cpe.router.firewall.macFilter], [0, 0], "nothing written");
       await closeDialogs(page);
@@ -1575,7 +1599,7 @@ describe("local network and access control in a browser", () => {
         await page.click("#confirmOk");
         await page.waitUntil("!" + isOpen("confirmDialog"), "confirmation closed");
       };
-      const panel = "#accessDialog [data-section=firewall]";
+      const panel = "#controlsDialog [data-section=access] [data-section=firewall]";
       await page.waitUntil(row("studio-mac") + "?.lastElementChild.textContent.includes('Block internet')", "wired internet control", 4000);
       assert.equal(await page.evaluate<boolean>(row("nas-ds923") + ".lastElementChild.querySelector('button').disabled"), true);
       const status = "document.querySelector('#topologyCard [data-firewall-status]')";
@@ -1591,13 +1615,13 @@ describe("local network and access control in a browser", () => {
       assert.match(inactive, /On the deny list/i);
       assert.doesNotMatch(inactive, /Restricted by the firewall list/);
       assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#toasts').textContent"), /15 s/);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
       await page.waitUntil("document.querySelector('" + panel + "')?.textContent.includes('studio-mac')", "firewall list");
       const note = d.stack.monitor.getCachedAccessControl()?.firewallNotes?.[0];
       assert.ok(note);
       d.stack.monitor.patchCachedAccessControl({ firewallHistory: [], firewallNotes: [{ ...note, name: "Study tablet", actor: "Example author" }] });
       await page.waitUntil("document.querySelector('" + panel + "')?.textContent.includes('Study tablet') && document.querySelector('" + panel + "')?.textContent.includes('Example author')", "original local note after history rolled over", 2500);
-      const content = await page.evaluate<string>("document.getElementById('accessDialog').textContent");
+      const content = await page.evaluate<string>("document.querySelector('#controlsDialog [data-section=access]').textContent");
       assert.ok(content.indexOf("Block internet") < content.indexOf("Wi-Fi access list"), content);
       await page.click(panel + " [data-enable=macFilterSwitch]");
       await confirm(/firewall/i);
@@ -1615,7 +1639,7 @@ describe("local network and access control in a browser", () => {
       assert.equal(cpe.count("/api/security/mac-filter", "POST"), 3);
       assert.equal(cpe.count("/api/wlan/multi-macfilter-settings", "POST"), 0);
       await page.viewport(PHONE);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
       await page.waitUntil("document.querySelector('" + panel + " details') !== null", "local access history");
       await page.click(panel + " details summary");
       assert.match(await page.evaluate<string>("document.querySelector('" + panel + " details').textContent"), /studio-mac/);
@@ -1787,8 +1811,8 @@ describe("local network and access control in a browser", () => {
       cpe.router.firewallList.rows = ["02:00:5E:10:00:01", "02:00:5E:10:00:03"].map(value => ({ value, status: "1" }));
       await d.stack.monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      const button = "#accessDialog [data-section=firewall] [data-policy=deny]";
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      const button = "#controlsDialog [data-section=access] [data-section=firewall] [data-policy=deny]";
       await page.waitUntil(`document.querySelector('${button}')`, "change to deny list");
       await page.click(button);
       await page.waitUntil(isOpen("confirmDialog"), "replace the list");
@@ -1836,16 +1860,17 @@ describe("local network and access control in a browser", () => {
         if (action === "topology") await press("topologyCard", "Refresh");
         else if (action === "lan") await page.click("#topologyCard [data-action=reserve-ip]");
         else if (action === "security") {
-          await page.click('[data-action="open-controls"]');
+          await showGroup(page, "lan");
           const input = "[...document.querySelectorAll('#controlsDialog label')].find(l => l.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
           await page.waitUntil(`${input} && !${input}.disabled`, "UPnP available");
           await page.evaluate(input + ".click(); true");
         } else if (action === "access" || action === "native") {
-          await press("topologyCard", "Access control");
-          await page.waitUntil(isOpen("accessDialog"), "access panel");
-          if (action === "access") await press("accessDialog", "Refresh");
+          await press("topologyCard", "Device access");
+          await page.waitUntil(accessShown, "access panel");
+          // The lists are read as their group opens; the drawer's one read asks again where that reply is already in
+          if (action === "access") await page.evaluate("typeof window.releaseReply === 'function' || document.querySelector('#controlsDialog [data-action=read-group]').click(); true");
           else {
-            await page.click("#accessDialog [data-action=open-schedules]");
+            await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
             await page.waitUntil("document.querySelector('#scheduleDialog [data-schedule=device]')", "schedule device");
             await page.evaluate(`(() => {
               for (const [field, value] of [["device", "02:00:5E:10:00:03"], ["kind", "bedtime"]]) {
@@ -1874,7 +1899,8 @@ describe("local network and access control in a browser", () => {
         await page.evaluate("window.releaseReply(); true");
         await sleep(250);
         assert.ok(await page.evaluate<boolean>("!!" + row + "?.lastElementChild.querySelector('button')"), "keeps current devices and actions");
-        if (action === "lan") assert.ok(!await page.evaluate<boolean>("document.getElementById('lanDialog')?.open === true"));
+        // The drawer showed the router that is gone: it is closed, not filled with the reply that came late
+        if (action === "lan") assert.equal(await page.evaluate<boolean>("document.getElementById('controlsDialog').open"), false);
         else assert.match(await page.evaluate<string>("[...document.querySelectorAll('.toast-item')].map(n => n.textContent).join(' ')"), /router changed/i);
         assert.equal(await page.evaluate("document.querySelector('.toast-item[data-tone=success]') === null"), true);
         assert.deepEqual(page.exceptions, []);
@@ -1890,9 +1916,9 @@ describe("local network and access control in a browser", () => {
       await signIn(page, d);
       const rows = "document.querySelectorAll('#topologyCard tbody tr').length";
       await page.waitUntil(rows + "> 1", "visible devices before switching");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "access panel");
-      await page.click("#accessDialog [data-action=open-schedules]");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "access panel");
+      await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
       const picker = "document.querySelector('#scheduleDialog [data-schedule=device]')";
       await page.waitUntil(picker + "?.options.length > 1", "devices available before switching");
       // A tab returning from the background can have a snapshot of the old
@@ -1943,8 +1969,8 @@ describe("local network and access control in a browser", () => {
       assert.ok(cpe);
       const { scheduler, monitor } = d.stack;
       await signIn(page, d);
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      const button = "#accessDialog [data-section=firewall] [data-enable=macFilterSwitch]";
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      const button = "#controlsDialog [data-section=access] [data-section=firewall] [data-enable=macFilterSwitch]";
       await page.waitUntil(`document.querySelector('${button}')`, "dormant firewall list");
       await page.click(button);
       await page.waitUntil(isOpen("confirmDialog"), "firewall switch");

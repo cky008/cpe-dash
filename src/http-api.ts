@@ -11,6 +11,7 @@ import type {
   HealthResponse,
   NeighborsEndpointResponse,
   PauseConnectionResponse,
+  ReadNow,
   ResetBreakerResponse,
   SessionStatusResponse,
   SettingsEndpointResponse,
@@ -380,27 +381,27 @@ export class FengSuiApi {
       // Read sessions now
       telemetryRefresh: async (_input, call) => {
         const telemetry = await core.monitor.refreshTelemetry({ reuseWithinMs: ON_DEMAND_REFRESH_MIN_GAP_MS });
-        return { ok: true, schedulerStatus: core.scheduler.getStatus(), telemetry: telemetryForOutput(telemetry ?? core.monitor.getCachedTelemetry(), call.redact) } satisfies TelemetryRefreshResponse;
+        return { ok: true, fresh: telemetry !== null, schedulerStatus: core.scheduler.getStatus(), telemetry: telemetryForOutput(telemetry ?? core.monitor.getCachedTelemetry(), call.redact) } satisfies TelemetryRefreshResponse;
       },
       neighborsScan: async () => {
         const neighbors = await core.monitor.refreshNeighbors();
-        return { ok: true, schedulerStatus: core.scheduler.getStatus(), neighbors: neighbors ?? core.monitor.getCachedNeighbors() } satisfies NeighborsEndpointResponse;
+        return { ok: true, fresh: neighbors !== null, schedulerStatus: core.scheduler.getStatus(), neighbors: neighbors ?? core.monitor.getCachedNeighbors() } satisfies NeighborsEndpointResponse & ReadNow;
       },
       topologyRefresh: async (_input, call) => {
         const topology = await core.monitor.refreshTopology();
-        return { ok: true, schedulerStatus: core.scheduler.getStatus(), topology: topologyForOutput(topology ?? core.monitor.getCachedTopology(), call.redact) } satisfies TopologyEndpointResponse;
+        return { ok: true, fresh: topology !== null, schedulerStatus: core.scheduler.getStatus(), topology: topologyForOutput(topology ?? core.monitor.getCachedTopology(), call.redact) } satisfies TopologyEndpointResponse & ReadNow;
       },
       settingsRefresh: async () => {
         const settings = await core.monitor.refreshSettings();
-        return { ok: true, schedulerStatus: core.scheduler.getStatus(), settings: settings ?? core.monitor.getCachedSettings() } satisfies SettingsRefreshResponse;
+        return { ok: true, fresh: settings !== null, schedulerStatus: core.scheduler.getStatus(), settings: settings ?? core.monitor.getCachedSettings() } satisfies SettingsRefreshResponse;
       },
       accessControlRefresh: async (_input, call) => {
         const fresh = await core.monitor.refreshAccessControl();
-        return this.#accessControlView(fresh ?? core.monitor.getCachedAccessControl(), call) satisfies AccessControlEndpointResponse;
+        return { ...this.#accessControlView(fresh ?? core.monitor.getCachedAccessControl(), call), fresh: fresh !== null } satisfies AccessControlEndpointResponse & ReadNow;
       },
       cellularRefresh: async () => {
         const cellular = await core.monitor.refreshCellular();
-        return { ok: true, schedulerStatus: core.scheduler.getStatus(), cellular: cellular ?? core.monitor.getCachedCellular() } satisfies CellularEndpointResponse;
+        return { ok: true, fresh: cellular !== null, schedulerStatus: core.scheduler.getStatus(), cellular: cellular ?? core.monitor.getCachedCellular() } satisfies CellularEndpointResponse & ReadNow;
       },
 
       // The router's controls, and the cellular settings (network mode, operator, SIM slot and PIN, airplane mode, roaming, APN, data limit, USSD)

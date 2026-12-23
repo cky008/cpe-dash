@@ -24,7 +24,7 @@ describe("web core: WAN self-healing in the controls drawer", () => {
       ["Lock rollback", "Off", "muted"],
       ["Auto redial", "Off", "muted"],
     ]);
-    assert.match(lockRollbackNote(SELF_HEAL_OFF, tEn) ?? "", /off[\s\S]*by hand[\s\S]*Settings → General → Self-healing/);
+    assert.match(lockRollbackNote(SELF_HEAL_OFF, tEn) ?? "", /off[\s\S]*by hand[\s\S]*FengSui settings → General → Self-healing/);
   });
 
   it("warns about manual recovery without a router WAN reading or host checks", () => {

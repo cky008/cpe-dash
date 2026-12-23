@@ -1,8 +1,11 @@
+import type { TerminalHostEntry } from "../../../src/api-contract.ts";
+import type { LanSection } from "../../../src/lan-settings.ts";
 import type { Endpoints } from "../core/endpoints.ts";
 import type { ToastTone } from "../core/feedback.ts";
 import type { MessageParams, Translator } from "../core/i18n.ts";
 import type { KeyValueStorage, Preferences } from "../core/prefs.ts";
 import type { PrivacyState } from "../core/privacy.ts";
+import type { RouterGroup } from "../core/router-groups.ts";
 import type { SeasonChoice, SeasonView } from "../core/seasonal.ts";
 import type { Store } from "../core/store.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
@@ -27,6 +30,17 @@ export interface ToastAction {
   run: () => void;
 }
 
+export type { RouterGroup };
+
+/** Where to open the router's settings: a group, and in it a LAN panel to read at once, for one device where it is about one. */
+export interface RouterTarget {
+  group: RouterGroup;
+  lan?: LanSection;
+  host?: TerminalHostEntry;
+  /** The connection the device was listed under: a router changed since has no such device. */
+  routerEpoch?: number;
+}
+
 /** Services every view receives; views never reach for globals. */
 export interface AppContext {
   /** Load a panel and its language together before mounting. */
@@ -44,6 +58,8 @@ export interface AppContext {
   /** The seasonal themes (core/seasonal.ts): what is on today, and switching them off or on again for this season. */
   season: { view(): SeasonView; choose(choice: SeasonChoice): void };
   confirm(options: ConfirmOptions): Promise<boolean>;
+  /** Open the router's settings, at a group when one is named. A card's own button goes straight to its group. */
+  routerSettings(target?: RouterTarget): void;
   /** Localized description of any thrown value (ApiError kinds first). */
   describeError(error: unknown): string;
   now(): number;

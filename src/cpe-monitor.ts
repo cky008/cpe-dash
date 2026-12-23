@@ -142,6 +142,8 @@ export class CpeMonitor extends EventEmitter {
   #inflightNeighbors: Promise<NeighborScanSnapshot | null> | null = null;
   #inflightTopology: Promise<TerminalTopologySnapshot | null> | null = null;
   #inflightSettings: Promise<RouterSettingsSnapshot | null> | null = null;
+  /** The firewall list being read again after a settings read found its switches changed; null once it is in. */
+  #listAfterSwitch: Promise<AccessControlSnapshot | null> | null = null;
   #inflightAccessControl: Promise<AccessControlSnapshot | null> | null = null;
   #inflightCellular: Promise<CellularSettingsSnapshot | null> | null = null;
   /** The cellular settings last read, for the brand they were read on (kept in memory: read when the console asks). */
@@ -621,7 +623,14 @@ export class CpeMonitor extends EventEmitter {
         const changed = cached && (cached.mainSwitch !== snap.firewall.mainSwitch || cached.macFilterSwitch !== snap.firewall.macFilterSwitch);
         if (changed) this.patchCachedAccessControl({ firewallMacFilter: null });
         this.#safeEmit("settings", snap);
-        if (changed) await this.refreshAccessControl({ ignoreCooldown: true }).catch(() => null);
+        // A reading just before this one may have retired the list and be reading it again (a switch write
+        // re-reads the settings itself, and somebody else's read can come in ahead of that): these settings
+        // are answered with that list too, not with a list still unknown
+        const again = changed ? this.refreshAccessControl({ ignoreCooldown: true }).catch(() => null) : this.#listAfterSwitch;
+        if (!again) return;
+        this.#listAfterSwitch = again;
+        await again;
+        if (this.#listAfterSwitch === again) this.#listAfterSwitch = null;
       }
     );
   }

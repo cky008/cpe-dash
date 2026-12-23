@@ -72,7 +72,8 @@ export function mountOperatorCards(ctx: AppContext): void {
     const totalBw = rf?.totalAggregatedBandwidthMhz ?? 0;
     mount(
       caRoot,
-      cardHead(withHelp(ctx, ctx.t("ca.title"), "ca"), icon("layers", "muted")),
+      // Where the bands in use are read is where a band lock is reached from
+      cardHead(withHelp(ctx, ctx.t("ca.title"), "ca"), h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { action: "router-cellular" }, on: { click: () => ctx.routerSettings({ group: "cellular" }) } }, icon("sliders"), ctx.t("rs.cellular"))),
       h(
         "div",
         { class: "fs-card-body space-y-3" },

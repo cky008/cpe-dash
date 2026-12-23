@@ -10,8 +10,9 @@ import { BRAND_SCENARIOS, DEMO_CERT_FINGERPRINT, type DemoDaemon, type DemoDaemo
 import { TimeSeriesRingBuffer } from "../../src/timeseries.ts";
 import { calendarDate, dayStart, hourStart, track } from "../../src/history-period.ts";
 import { FEATURE_COLUMNS } from "../../src/features.ts";
+import type { RouterGroup } from "../../web/src/core/router-groups.ts";
 import { THEME_META, type ThemeId } from "../../web/src/core/prefs.ts";
-import { DESKTOP, PHONE, TOKEN, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, until, visible, world } from "./console-helpers.ts";
+import { DESKTOP, PHONE, TOKEN, closeDialogs, isOpen, literal, readGroup, showGroup, showLan, sidewaysOverflow, signIn, until, visible, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
 import { withoutRegistrations } from "../helpers/registrations.ts";
 
@@ -191,7 +192,7 @@ describe("the console in a browser", () => {
 
   it("says in its place that the cellular section did not load, keeps the rest of the control drawer, and loads it when the drawer is opened again", async () => {
     const assets = path.join(ROOT, "dist", "web", "public", "assets");
-    const chunk = fs.readdirSync(assets).filter((name) => name.endsWith(".js") && fs.readFileSync(path.join(assets, name), "utf8").includes("read-cellular"));
+    const chunk = fs.readdirSync(assets).filter((name) => name.endsWith(".js") && fs.readFileSync(path.join(assets, name), "utf8").includes('cellular:"trafficReset"'));
     assert.equal(chunk.length, 1, "the cellular section is one chunk");
     await signIn(page, live());
     await page.send("Network.enable");
@@ -208,7 +209,7 @@ describe("the console in a browser", () => {
       await page.send("Network.setBlockedURLs", { urls: [] });
       await page.click('[data-action="open-controls"]');
       await page.waitUntil(isOpen("controlsDialog"), "the control drawer again");
-      await page.waitUntil(`${note} === null && document.querySelector('#controlsDialog [data-action="read-cellular"]') !== null`, "the cellular section");
+      await page.waitUntil(`${note} === null && document.querySelector('#controlsDialog [data-section="cellular"] [data-cellular]') !== null`, "the cellular section");
     } finally {
       await page.send("Network.setBlockedURLs", { urls: [] });
       await page.send("Network.disable");
@@ -597,7 +598,7 @@ describe("the console in a browser", () => {
 
   it("tells wired devices, Wi-Fi devices and devices on a Mesh node's Wi-Fi apart, with the firewall list open to edits and with it turned off", async () => {
     const d = live();
-    const { scheduler, settings } = d.stack;
+    const { scheduler, settings, monitor } = d.stack;
     const row = (name: string): string => `[...document.querySelectorAll('#topologyCard tbody tr')].find((tr) => tr.textContent.includes(${literal(name)}))`;
     const cell = (name: string): string => `${row(name)}?.lastElementChild`;
     const writes = (): number => (d.router.cpe?.stats.writes ?? []).length;
@@ -611,10 +612,10 @@ describe("the console in a browser", () => {
       await page.waitUntil(`!${isOpen("confirmDialog")}`, "the confirmation to close");
       return said;
     };
-    const wifi = "#accessDialog [data-section=wifi]";
+    const wifi = "#controlsDialog [data-section=access] [data-section=wifi]";
     const openAccess = async (): Promise<void> => {
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(`document.getElementById('accessDialog').open && document.querySelector('${wifi} select') !== null`, "the access control panel");
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(`document.querySelector('#controlsDialog[open] [data-section=access]') !== null && document.querySelector('${wifi} select') !== null`, "the access control panel");
     };
     const hint = `document.querySelector('${wifi} [data-list-note]')`;
     const addButton = `[...document.querySelectorAll('${wifi} button')].find((b) => b.textContent.trim() === 'Add')`;
@@ -657,11 +658,11 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
 
     // The firewall's own MAC switch says where its list is edited
-    await page.click('[data-action="open-controls"]');
+    await showGroup(page, "firewall");
     await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
     const fw = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('Firewall MAC filter'))";
     await page.waitUntil(`Boolean(${fw})`, "the firewall MAC switch");
-    assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices under Connected devices → Access control/);
+    assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices under Devices/);
     await closeDialogs(page);
 
     // Turned off, only the Wi-Fi list is left: a wired device's cell says why it has no button. The list is verified
@@ -669,6 +670,8 @@ describe("the console in a browser", () => {
     const fileAgain = withoutRegistrations("H168-383", ["firewallMacFilter"]);
     try {
       scheduler.device.setDisabledWrites([{ model: "H168-383", feature: "firewallMacFilter" }]);
+      // The lists as the daemon reads them from here on: a change is checked against a fresh read, and stops when that differs from the page
+      await monitor.refreshAccessControl({ ignoreCooldown: true });
       await signIn(page, d);
       await page.waitUntil(`${cell("tablet-upstairs")}?.textContent.trim() === 'Block'`, "the Wi-Fi list's button");
       assert.match(await page.evaluate<string>(`${cell("studio-mac")}.textContent`), /Wired: the Wi-Fi list can't block it/);
@@ -850,8 +853,9 @@ describe("the console in a browser", () => {
 
   it("asks before a router write: a cancel leaves the router alone, a confirmation writes", async () => {
     const d = live();
-    await signIn(page, d);
-    await page.click('[data-action="open-controls"]');
+    // Narrower than the width from which the drawer docks: a modal sheet, with the page behind it inert
+    await signIn(page, d, { ...DESKTOP, width: 1100 });
+    await showGroup(page, "lan");
     const upnp = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
     await page.waitUntil(`${upnp} && !${upnp}.disabled`, "the UPnP switch");
     const wasOn = await page.evaluate<boolean>(`${upnp}.checked`);
@@ -897,7 +901,9 @@ describe("the console in a browser", () => {
     const rows = `[...document.querySelectorAll('#controlsDialog [data-section="cellular"] [data-cellular]')].map((el) => el.dataset.cellular)`;
     await page.waitUntil(`document.querySelector('#controlsDialog [data-section="cellular"][data-loaded="1"] [data-cellular="roaming"]') !== null`, "the cellular settings, once they are read");
     // Roaming, the network mode, the operator and clearing the counters (VERIFIED_FEATURES); USSD is switched off on it
-    assert.deepEqual(await page.evaluate<string[]>(rows), ["networkMode", "operatorSelect", "roaming", "trafficReset"]);
+    assert.deepEqual(await page.evaluate<string[]>(rows), ["networkMode", "operatorSelect", "roaming"]);
+    // Clearing the router's traffic counters has a card of its own: it is no setting of the connection
+    assert.deepEqual(await page.evaluate<string[]>(`[...document.querySelectorAll('#controlsDialog [data-section="counters"] [data-cellular]')].map((el) => el.dataset.cellular)`), ["trafficReset"]);
     // Read from the router, not drawn empty: the mode it is in now
     const section = await page.evaluate<string>(`document.querySelector('#controlsDialog [data-section="cellular"]').textContent`);
     assert.match(section, /Now: /);
@@ -957,7 +963,7 @@ describe("the console in a browser", () => {
     assert.match(await page.evaluate<string>(`${line}.textContent`), /the result was not read yet/);
     assert.equal(await page.evaluate<boolean>(described), true, "the line is the switch's description now");
     // Reading the router settles it: this write never got there, so the switch is where it was, and the line says so
-    await page.click('[data-action="read-cellular"]');
+    await readGroup(page);
     await page.waitUntil(`${input}.indeterminate === false`, "the switch as the router reports it");
     assert.equal(await page.evaluate<boolean>(`${input}.checked`), was);
     assert.match(await page.evaluate<string>(`${line}.textContent`), /does not report the new value/);
@@ -1021,7 +1027,7 @@ describe("the console in a browser", () => {
       const upnp = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
       const open = async (on: boolean): Promise<void> => {
         await signIn(page, d);
-        await page.click('[data-action="open-controls"]');
+        await showGroup(page, "lan");
         await page.waitUntil(`${upnp}?.disabled === false && ${upnp}.checked === ${on}`, "the UPnP switch as read");
       };
       await open(true);
@@ -1042,14 +1048,18 @@ describe("the console in a browser", () => {
     }
   });
 
-  it("keeps an accepted Wi-Fi 7 write and a redial apart from their effect, and reads only when asked (H168-383)", async () => {
+  it("keeps an accepted Wi-Fi 7 write and a redial apart from their effect, and reads nothing right behind them (H168-383)", async () => {
     const d = live();
     const cpe = d.router.cpe;
     assert.ok(cpe);
     await signIn(page, d);
-    await page.click('[data-action="open-controls"]');
+    const reads = (): number => cpe.count("/api/wlan/wlandbho", "GET");
+    const opened = reads();
+    await showGroup(page, "wifi");
     const mlo = `document.querySelector('#controlsDialog input[aria-label="Wi-Fi 7 multi-link (MLO)"]')`;
     await page.waitUntil(`${mlo}?.disabled === false`, "the MLO switch, once the settings are read");
+    // The open drawer reads its group by itself, the first time within a second: the next such read is a quarter of a minute away
+    await until(() => reads() > opened, "the drawer's own first read");
     const was = await page.evaluate<boolean>(`${mlo}.checked`);
     const status = `document.querySelector('#controlsDialog [data-write="mloEnable"]')`;
     const flip = async (): Promise<void> => {
@@ -1058,20 +1068,22 @@ describe("the console in a browser", () => {
       await page.click("#confirmOk");
       await page.waitUntil(`${status}?.dataset.state === 'unread'`, "the write, submitted and not checked");
     };
-    const reads = (): number => cpe.count("/api/wlan/wlandbho", "GET");
     await flip();
     // The write itself reads the other half of the setting first; nothing after it does
     const before = reads();
     await sleep(1_000);
     assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), was, "the switch stays at the value read last");
     assert.match(await page.evaluate<string>(`${status}.textContent`), /not checked yet/);
-    assert.equal(reads(), before, "nothing is read on its own");
+    assert.equal(reads(), before, "nothing is read right behind the write");
     await page.evaluate(`${status}.querySelector('[data-action=check-write]').click(); true`);
     await page.waitUntil(`${status}?.dataset.state === 'confirmed'`, "the reading asked for");
     assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), !was);
     await flip();
 
+    // The redial is with the mobile network's settings
+    await showGroup(page, "cellular");
     const line = "document.querySelector('#controlsDialog [data-role=redial]')";
+    await page.waitUntil(`${line} !== null`, "the mobile group");
     assert.equal(await page.evaluate<string>(`${line}.textContent`), "");
     await page.evaluate("[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.trim() === 'Redial cellular').click(); true");
     await page.waitUntil(isOpen("confirmDialog"), "the redial confirmation");
@@ -1190,9 +1202,12 @@ describe("the console in a browser", () => {
     const notice = "document.querySelector('#controlsDialog [data-block=paused]')";
     await page.waitUntil(`${notice} !== null`, "the paused notice");
     assert.match(await page.evaluate<string>(`${notice}.textContent`), /nothing here can be sent until it resumes/);
+    // Said above every group, and every group's writes are off
     const upnp = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
-    assert.equal(await page.evaluate<boolean>(`${upnp}.disabled`), true, "a write the daemon would refuse is not offered");
+    await showGroup(page, "system");
     assert.equal(await page.evaluate<boolean>("[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.includes('Reboot router'))?.disabled ?? null"), true);
+    await showGroup(page, "lan");
+    assert.equal(await page.evaluate<boolean>(`${upnp}.disabled`), true, "a write the daemon would refuse is not offered");
     const resume = `${notice}.querySelector('[data-action="resume-connection"]')`;
     assert.equal(await page.evaluate<boolean>(`${resume}.disabled`), false, "the way out stays on");
 
@@ -1215,14 +1230,14 @@ describe("the console in a browser", () => {
     assert.ok(current?.routerRevision);
     assert.notEqual(current.routerRevision, before.routerRevision);
     await signIn(page, d, DESKTOP);
-    await page.click('[data-action="open-controls"]');
+    await showGroup(page, "lan");
     await page.waitUntil(isOpen("controlsDialog"), "the controls");
     await until(() => d.stack.monitor.getCachedSettings()?.routerRevision === current.routerRevision, "current switches");
     await page.waitUntil(`[...document.querySelectorAll('#controlsDialog label')].some(l => l.textContent.trim().startsWith('UPnP') && l.querySelector('input:enabled'))`, "a usable UPnP switch");
     await closeDialogs(page);
-    await page.clickText("#topologyCard button", "Access control");
+    await page.clickText("#topologyCard button", "Device access");
     await until(() => d.stack.monitor.getCachedAccessControl()?.routerRevision === current.routerRevision, "current device lists");
-    await page.waitUntil(`document.querySelector('#accessDialog select, #accessDialog input') !== null`, "device pickers");
+    await page.waitUntil(`document.querySelector('#controlsDialog [data-section=access] select, #controlsDialog [data-section=access] input') !== null`, "device pickers");
     await closeDialogs(page);
   });
 
@@ -1975,6 +1990,9 @@ describe("the console in a browser", () => {
       assert.equal(await page.evaluate<number>('document.querySelectorAll("#yearDialog [data-chart=months] [data-slot]").length'), 12);
       assert.ok(!await page.evaluate<boolean>('!!document.querySelector("#yearDialog .yr-land")'));
       assert.deepEqual(await page.evaluate<string[]>(`(() => {
+        // The other time zone above can turn the page's date over, and the console then fades its theme in
+        // for a moment. A colour read inside that fade is still the old one, so the fade ends here first.
+        document.documentElement.classList.remove("theme-transition");
         const node = document.getElementById("yearDialog");
         const bar = node.querySelector(".yr-stack");
         node.style.setProperty("--dl", "#276651");
@@ -2223,7 +2241,11 @@ describe("the console in a browser", () => {
     /** Hover the leftmost visible "?" under `scope` and return where its tip landed. */
     const hoverLeftmost = (scope: string): Promise<{ text: string; left: number; right: number; top: number; bottom: number; vw: number; vh: number; inDialog: boolean } | null> =>
       page.evaluate(`(() => {
-        const marks = [...document.querySelectorAll(${JSON.stringify(scope + " .fs-help")})].filter((m) => m.getBoundingClientRect().width > 0);
+        // Only a mark on screen can be pointed at: the drawer's cards go on below the fold
+        const marks = [...document.querySelectorAll(${JSON.stringify(scope + " .fs-help")})].filter((m) => {
+          const r = m.getBoundingClientRect();
+          return r.width > 0 && r.top >= 0 && r.bottom <= innerHeight;
+        });
         marks.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left);
         const mark = marks[0];
         if (!mark) return null;
@@ -2641,10 +2663,10 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
     // Wi-Fi access control: the device pickers and the MAC and label fields
     await page.click('[data-view="dashboard"]');
-    await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some((b) => b.textContent.includes('Access control'))", "the access control button");
-    await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Access control')).click(); true");
-    await page.waitUntil("document.getElementById('accessDialog').open && document.querySelector('#accessDialog select, #accessDialog input') !== null", "the access control panel");
-    assert.deepEqual(await unnamed("#accessDialog input, #accessDialog textarea, #accessDialog select"), []);
+    await page.waitUntil("[...document.querySelectorAll('#topologyCard button')].some((b) => b.textContent.includes('Device access'))", "the access control button");
+    await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find((b) => b.textContent.includes('Device access')).click(); true");
+    await page.waitUntil("document.querySelector('#controlsDialog[open] [data-section=access]') !== null && document.querySelector('#controlsDialog [data-section=access] select, #controlsDialog [data-section=access] input') !== null", "the access control panel");
+    assert.deepEqual(await unnamed("#controlsDialog [data-section=access] input, #controlsDialog [data-section=access] textarea, #controlsDialog [data-section=access] select"), []);
     await closeDialogs(page);
   });
 
@@ -2706,7 +2728,9 @@ describe("the console in a browser", () => {
       await closeDialogs(page);
     }
     assert.equal(seen["appearanceDialog"], "Appearance");
-    assert.equal(seen["settingsDialog"], "Settings");
+    // Two settings, told apart by whose they are: the router's own, and FengSui's
+    assert.equal(seen["controlsDialog"], "Router settings");
+    assert.equal(seen["settingsDialog"], "FengSui settings");
     await page.click('[data-view="sms"]');
     await page.waitUntil("[...document.querySelectorAll('#smsView .nav-item')].some((b) => b.textContent.includes('Contacts'))", "the contacts button");
     await page.evaluate("[...document.querySelectorAll('#smsView .nav-item')].find((b) => b.textContent.includes('Contacts')).click(); true");
@@ -2936,7 +2960,7 @@ describe("the console in a browser", () => {
       };
     })()`);
     // The language button is named in the language it switches to, and spoken in it
-    assert.deepEqual(header, { controls: "Controls", views: "Views", locales: "切换到中文 @zh-CN | 切换到中文 @zh-CN" });
+    assert.deepEqual(header, { controls: "Router settings", views: "Views", locales: "切换到中文 @zh-CN | 切换到中文 @zh-CN" });
     await page.waitUntil("document.querySelectorAll('#neighborsCard tbody button').length > 0", "the nearby cells' lock buttons");
     const locks = await page.evaluate<{ names: string[]; disabled: number; unexplained: number }>(`(() => {
       const buttons = [...document.querySelectorAll('#neighborsCard tbody button')];
@@ -2986,7 +3010,7 @@ describe("the console in a browser", () => {
 
   it("makes its on/off toggles switches named by their words alone", async () => {
     await signIn(page, live(), DESKTOP);
-    await page.click('[data-action="open-controls"]');
+    await showGroup(page, "lan");
     const upnp = "[...document.querySelectorAll('#controlsDialog label')].find((label) => label.textContent.trim().startsWith('UPnP'))?.querySelector('input')";
     await page.waitUntil(`${upnp} && !${upnp}.disabled`, "the UPnP switch");
     const shape = await page.evaluate<{ notSwitch: string[]; upnp: string | null; helpInLabel: boolean; hintless: number }>(`(() => {
@@ -3717,7 +3741,8 @@ describe("the console in a browser", () => {
 
   it("keeps the page still behind a modal dialog: the drawer and the settings contain their scroll", async () => {
     const d = live();
-    await signIn(page, d);
+    // Narrower than the width from which the drawer docks beside the dashboard: here it is a modal sheet
+    await signIn(page, d, { ...DESKTOP, width: 1100 });
     // overflow: hidden makes the dialog a scroll container (daisyUI's clip makes none), so its overscroll-behavior applies
     const contained = (id: string) =>
       page.evaluate<string[]>(
@@ -3726,6 +3751,15 @@ describe("the console in a browser", () => {
     await page.click('[data-action="open-controls"]');
     await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
     assert.deepEqual(await contained("controlsDialog"), ["hidden", "contain", "contain", "hidden", "contain"]);
+    await closeDialogs(page);
+    // Docked on a wide screen it is no modal and the dashboard beside it scrolls by itself: the drawer's own list still ends where it ends
+    await page.viewport(DESKTOP);
+    await page.click('[data-action="open-controls"]');
+    await page.waitUntil(isOpen("controlsDialog"), "the docked drawer");
+    assert.deepEqual(
+      await page.evaluate<string[]>("(() => { const dialog = document.getElementById('controlsDialog'); return [String(dialog.matches(':modal')), getComputedStyle(dialog.querySelector('.fs-rs-body')).overscrollBehaviorY]; })()"),
+      ["false", "contain"]
+    );
     await closeDialogs(page);
     await openSettings(page, "Device");
     assert.deepEqual(await contained("settingsDialog"), ["hidden", "contain", "contain", "hidden", "contain"]);
@@ -3820,15 +3854,12 @@ describe("the console in a browser", () => {
       assert.deepEqual(shown, [], "each verified, without a switch or an experimental mark");
       await closeDialogs(page);
 
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]') !== null", "the LAN button");
-      await page.click("#topologyCard [data-action=lan]");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=sipAlg]')?.disabled === false", "the LAN panel");
-      await page.click("#lanDialog [data-action=sipAlg]");
-      const port = "document.querySelector('#lanDialog input[name=port]')";
+      await showLan(page, "sipAlg");
+      const port = "document.querySelector('#controlsDialog [data-section=sipAlg] input[name=port]')";
       await page.waitUntil(`${port} !== null`, "the port to edit");
       const writes = (): number => (d.router.cpe?.stats.writes ?? []).filter((write) => write.path === "/api/security/sip").length;
       await page.evaluate(`${port}.value = "5062"; ${port}.dispatchEvent(new Event("input", { bubbles: true })); true`);
-      await page.click("#lanDialog [data-action=save]");
+      await page.click("#controlsDialog [data-section=sipAlg] [data-action=save]");
       await page.waitUntil(isOpen("confirmDialog"), "the write's own confirmation");
       assert.doesNotMatch(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /never checked on a real router/);
       assert.equal(writes(), 0, "nothing sent before the confirmation");
@@ -3854,13 +3885,9 @@ describe("the console in a browser", () => {
         await page.waitUntil(`${row("sipAlg", `[data-state=${state}] input`)} !== null`, `SIP ALG ${state}`);
       };
       const openSip = async (): Promise<void> => {
-        await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]') !== null", "the LAN button");
-        await page.click("#topologyCard [data-action=lan]");
-        await page.waitUntil("document.querySelector('#lanDialog [data-action=sipAlg]')?.disabled === false", "the LAN panel");
-        await page.click("#lanDialog [data-action=sipAlg]");
-        await page.waitUntil("document.querySelector('#lanDialog [data-action=sipAlg]')?.getAttribute('aria-pressed') === 'true' && document.querySelector('#lanDialog fieldset .loading') === null", "the SIP settings");
+        await showLan(page, "sipAlg");
       };
-      const port = "document.querySelector('#lanDialog input[name=port]')";
+      const port = "document.querySelector('#controlsDialog [data-section=sipAlg] input[name=port]')";
 
       await signIn(page, d);
       await openDevice("enabled");
@@ -3878,7 +3905,7 @@ describe("the console in a browser", () => {
       assert.equal(await page.evaluate<string>(`${row("ipFilter")}.dataset.state`), "enabled", "the others stay on");
       await closeDialogs(page);
       await openSip();
-      assert.match(await page.evaluate<string>("document.querySelector('#lanDialog [data-role=write-off]').textContent"), /This write is turned off/);
+      assert.match(await page.evaluate<string>("document.querySelector('#controlsDialog [data-section=sipAlg] [data-role=write-off]').textContent"), /This write is turned off/);
       assert.equal(await page.evaluate<boolean>(`${port} === null`), true);
       const refused = await page.evaluate<[number, string]>(`fetch('/api/control/sip-alg', { method: 'POST', headers: { 'X-Requested-With': 'XMLHttpRequest', 'Content-Type': 'application/json' }, body: ${JSON.stringify(JSON.stringify({ revision: "a".repeat(64), enabled: true, port: 5061, confirm: true }))} }).then(async (res) => [res.status, (await res.json()).errorCode])`);
       assert.deepEqual(refused, [409, "DEVICE_WRITE_DISABLED"], "the daemon refuses it too, whoever asks");
@@ -3895,10 +3922,10 @@ describe("the console in a browser", () => {
       await closeDialogs(page);
       await openSip();
       await page.waitUntil(`${port} !== null`, "the port to edit");
-      assert.equal(await page.evaluate<boolean>("document.querySelector('#lanDialog [data-role=write-off]') === null"), true);
+      assert.equal(await page.evaluate<boolean>("document.querySelector('#controlsDialog [data-section=sipAlg] [data-role=write-off]') === null"), true);
       const writes = (): number => (d.router.cpe?.stats.writes ?? []).filter((write) => write.path === "/api/security/sip").length;
       await page.evaluate(`${port}.value = "5062"; ${port}.dispatchEvent(new Event("input", { bubbles: true })); true`);
-      await page.click("#lanDialog [data-action=save]");
+      await page.click("#controlsDialog [data-section=sipAlg] [data-action=save]");
       await page.waitUntil(isOpen("confirmDialog"), "the write's own confirmation");
       assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /never checked on a real router/);
       assert.equal(writes(), 0, "nothing sent before the confirmation");
@@ -4087,11 +4114,15 @@ describe("the console in a browser", () => {
     await signIn(page, d, { width: 1280, height: 800, scale: 1, mobile: false });
     await page.waitUntil("document.querySelector('#ssePill [data-role=text]').textContent === 'Live updates'", "the live stream");
     assert.equal((await pill()).display, "none");
+    const named = "getComputedStyle(document.querySelector('#controlsBtn > span')).display !== 'none'";
+    assert.equal(await page.evaluate<boolean>(named), true, "the router settings button has its name");
     // Not receiving updates is said there, in words
     await page.evaluate("(() => { const el = document.getElementById('ssePill'); el.classList.remove('2xl:inline-flex'); el.classList.add('lg:inline-flex'); el.querySelector('[data-role=text]').textContent = 'Live updates: reconnecting'; return true; })()");
     const stale = await pill();
     assert.notEqual(stale.display, "none");
-    assert.ok(stale.labelWidth > 40, `the label is drawn (${stale.labelWidth}px)`);
+    // The button beside it is its icon for as long: its name would leave the words a few letters
+    assert.equal(await page.evaluate<boolean>(named), false);
+    assert.ok(stale.labelWidth > 80, `the label is drawn (${stale.labelWidth}px)`);
     assert.deepEqual(page.exceptions, []);
   });
 
@@ -4609,7 +4640,10 @@ describe("the console on routers of other brands", () => {
       const drawer = await page.evaluate<string>("document.getElementById('controlsDialog').textContent");
       assert.doesNotMatch(drawer, /Band lock|Unlock all|Cell lock/, "nothing to lock, and nothing to unlock");
       assert.match(drawer, /Turn mobile data on/);
-      assert.match(drawer, /Reboot router/);
+      // The groups this brand has something in: no Wi-Fi switch, no firewall, no ports
+      assert.deepEqual(await page.evaluate<string[]>("[...document.querySelectorAll('#controlsDialog .fs-rs-nav [data-group]')].map((b) => b.dataset.group)"), ["cellular", "devices", "system"]);
+      await showGroup(page, "system");
+      await page.waitUntil(`/Reboot router/.test(document.getElementById('controlsDialog').textContent)`, "the reboot, under System");
       const features = demo.stack.scheduler.getStatus().device.features;
       assert.deepEqual([features.bandLock, features.cellLock, features.mobileData], ["not_implemented", "not_implemented", "enabled"]);
       await closeDialogs(page);
@@ -4730,8 +4764,9 @@ describe("the console on routers of other brands", () => {
     try {
       await signIn(page, demo);
       await openCellular("ussd");
-      // What ZTE's goform pages have: no airplane switch, no counters to clear
-      assert.deepEqual(await page.evaluate<string[]>(cellularRows), ["networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit", "ussd"]);
+      // What ZTE's goform pages have: no airplane switch, no counters to clear; the data limit is in the card of the router's own traffic counters
+      assert.deepEqual(await page.evaluate<string[]>(cellularRows), ["networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "ussd"]);
+      assert.deepEqual(await page.evaluate<string[]>(`[...document.querySelectorAll('#controlsDialog [data-section="counters"] [data-cellular]')].map((el) => el.dataset.cellular)`), ["dataLimit"]);
       // The data limit is saved with its button: a tick, not a switch like roaming's, and said so
       assert.deepEqual(
         await page.evaluate<boolean[]>(`[document.querySelector('[data-cellular="dataLimit"] input[type="checkbox"]').classList.contains('checkbox'), document.querySelector('[data-cellular="roaming"] input[type="checkbox"]').classList.contains('toggle')]`),
@@ -4838,7 +4873,7 @@ describe("the console on routers of other brands", () => {
     const demo = await brand("openwrt");
     try {
       await signIn(page, demo);
-      await page.click('[data-action="open-controls"]');
+      await showGroup(page, "system");
       await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
       const reboot = "[...document.querySelectorAll('#controlsDialog button')].find((b) => b.textContent.includes('Reboot router'))";
       await page.waitUntil(`${reboot} && !${reboot}.disabled`, "the reboot button");
@@ -4933,13 +4968,24 @@ describe("the console on routers of other brands", () => {
   });
 
   it("offers another HiLink model the H168-383's switches, Wi-Fi 7, antenna and 5G bands where it found their endpoints, and locks an NR cell", async () => {
+    /** Every group of the drawer this router has, one after the other: the cards' titles, the 5G band field, the words. */
     const drawer = async (): Promise<{ titles: string[]; nrField: boolean; text: string }> => {
       await page.click('[data-action="open-controls"]');
       await page.waitUntil(isOpen("controlsDialog"), "the controls drawer");
-      await page.waitUntil("!document.querySelector('#controlsDialog .loading')", "the drawer's sections");
-      return await page.evaluate<{ titles: string[]; nrField: boolean; text: string }>(
-        `({ titles: [...document.querySelectorAll('#controlsDialog section > h4')].map((h) => h.textContent.trim().replace(/\\?$/, "")), nrField: document.querySelector('#controlsDialog input[data-bands="nr"]') !== null, text: document.getElementById('controlsDialog').textContent })`
-      );
+      const groups = await page.evaluate<RouterGroup[]>("[...document.querySelectorAll('#controlsDialog .fs-rs-nav [data-group]')].map((b) => b.dataset.group)");
+      const seen = { titles: [] as string[], nrField: false, text: "" };
+      // A router with one group has no tabs to pick from
+      for (const group of groups.length > 0 ? groups : [null]) {
+        if (group !== null) await showGroup(page, group);
+        await page.waitUntil("!document.querySelector('#controlsDialog .loading')", "the group's cards");
+        const part = await page.evaluate<{ titles: string[]; nrField: boolean; text: string }>(
+          `({ titles: [...document.querySelectorAll('#controlsDialog section > h4')].map((h) => h.textContent.trim().replace(/\\?$/, "")), nrField: document.querySelector('#controlsDialog input[data-bands="nr"]') !== null, text: document.getElementById('controlsDialog').textContent })`
+        );
+        seen.titles.push(...part.titles);
+        seen.nrField ||= part.nrField;
+        seen.text += part.text;
+      }
+      return seen;
     };
     const demo = await brand("hilink-shared");
     try {
@@ -4950,7 +4996,8 @@ describe("the console on routers of other brands", () => {
       assert.equal(shown.nrField, true, "the 5G band field");
       assert.match(shown.text, /5G: type the bands/);
       // The switches read the settings this router reports, so they can be used
-      await page.waitUntil(`[...document.querySelectorAll('#controlsDialog section')].find((s) => s.querySelector('h4')?.textContent.trim().startsWith('Security'))?.querySelector('input[type=checkbox]:not([disabled])') !== null`, "a switch to use");
+      await showGroup(page, "firewall");
+      await page.waitUntil(`Boolean([...document.querySelectorAll('#controlsDialog section')].find((s) => s.querySelector('h4')?.textContent.trim().startsWith('Security'))?.querySelector('input[type=checkbox]:not([disabled])'))`, "a switch to use");
       await closeDialogs(page);
 
       // An NR cell, by hand: the dialog offers the 3GPP NR bands and takes a cell on n78

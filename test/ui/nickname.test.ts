@@ -70,7 +70,7 @@ describe("where a device nickname is kept, said in a browser", () => {
       await monitor.refreshTopology({ ignoreCooldown: true });
       await signIn(page, d, PHONE);
       await page.waitUntil("document.querySelector('#topologyCard [data-role=rename-off]') !== null", "the reason");
-      assert.match(await text("#topologyCard [data-role=rename-off]"), /Device nickname writes are turned off.*does not save them locally instead.*Settings → Device/);
+      assert.match(await text("#topologyCard [data-role=rename-off]"), /Device nickname writes are turned off.*does not save them locally instead.*FengSui settings → Device/);
       assert.equal(await page.evaluate(`document.querySelector(${literal(EDIT)}) === null`), true, "no editor to open");
       assert.equal(await sidewaysOverflow(page), 0);
       assert.deepEqual(page.exceptions, []);

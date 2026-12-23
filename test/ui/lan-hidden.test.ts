@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
-import { PHONE, isOpen, sidewaysOverflow, signIn, world } from "./console-helpers.ts";
+import { PHONE, isOpen, readGroup, showLan, sidewaysOverflow, signIn, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
 
 /** A real H168-383 refuses to show its domain list while the filter is off: the panel says so, it does not call the list empty. */
@@ -27,16 +27,14 @@ describe("a filter list the router hides, in a browser", () => {
       cpe.router.lan.hidesDormant = ["domains"];
       Object.assign(cpe.router.firewall, { main: 1, urlFilter: 1 });
       await signIn(page, d, PHONE);
+      const card = await showLan(page, "domainFilter");
       const act = async (id: string) => {
-        const button = `#lanDialog [data-action=${id}]`;
+        const button = `${card} [data-action=${id}]`;
         await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
         await page.click(button);
       };
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
-      await page.click("#topologyCard [data-action=lan]");
-      await act("domainFilter");
       await act("add");
-      await page.evaluate("document.querySelector('#lanDialog input[name=domain]').value = 'media.example.org'; true");
+      await page.evaluate(`document.querySelector('${card} input[name=domain]').value = 'media.example.org'; true`);
       await act("stage");
       const post = cpe.router.lan.post.bind(cpe.router.lan);
       cpe.router.lan.post = (path, xml) => {
@@ -63,22 +61,16 @@ describe("a filter list the router hides, in a browser", () => {
       cpe.router.lan.hidesDormant = ["domains"];
       Object.assign(cpe.router.firewall, { main: 1, urlFilter: 0 });
       await signIn(page, d, PHONE);
-      const act = async (id: string) => {
-        const button = `#lanDialog [data-action=${id}]`;
-        await page.waitUntil(`document.querySelector('${button}')?.disabled === false`, "action " + id, 4000);
-        await page.click(button);
-      };
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
-      await page.click("#topologyCard [data-action=lan]");
-      await act("domainFilter");
-      await page.waitUntil("document.querySelector('#lanDialog').textContent.includes('does not show this list')", "the explanation", 4000);
-      assert.equal(await page.evaluate<number>("document.querySelectorAll('#lanDialog [data-action=add], #lanDialog [data-action=save], #lanDialog [data-action=allow]').length"), 0);
+      const card = await showLan(page, "domainFilter");
+      await page.waitUntil(`document.querySelector('${card}').textContent.includes('does not show this list')`, "the explanation", 4000);
+      assert.equal(await page.evaluate<number>(`document.querySelectorAll('${card} [data-action=add], ${card} [data-action=save], ${card} [data-action=allow]').length`), 0);
       assert.equal(await sidewaysOverflow(page), 0);
 
       cpe.router.firewall.urlFilter = 1;
-      await act("refresh");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=add]')?.disabled === false", "the editor", 4000);
-      assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /does not show this list/);
+      // The one read of the group: the switches and both lists
+      await readGroup(page);
+      await page.waitUntil(`document.querySelector('${card} [data-action=add]')?.disabled === false`, "the editor", 4000);
+      assert.doesNotMatch(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /does not show this list/);
     } finally {
       await d.close();
     }

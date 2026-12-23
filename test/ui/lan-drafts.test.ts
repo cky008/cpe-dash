@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
-import { PHONE, isOpen, literal, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
+import type { LanSection } from "../../src/lan-settings.ts";
+import { PHONE, accessShown, isOpen, literal, readGroup, showLan, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
 
 describe("local network drafts on a phone", () => {
@@ -21,8 +22,11 @@ describe("local network drafts on a phone", () => {
     if (running) await step("closing Chrome", () => closeChrome(running));
   });
 
-  const lan = (action: string) => "#lanDialog [data-action=" + action + "]";
-  const eye = "#lanDialog button[aria-pressed][aria-label]";
+  /** The card of the LAN panel a test works in: the router's settings show a group's cards together. */
+  let card = "#controlsDialog";
+  const lan = (action: string) => card + " [data-action=" + action + "]";
+  // One eye for the whole drawer, in its head
+  const eye = "#controlsDialog button[aria-pressed][aria-label]";
   const holdReply = (path: string) => page.evaluate(`(() => {
     const send = window.fetch;
     window.fetch = async (...request) => {
@@ -35,11 +39,8 @@ describe("local network drafts on a phone", () => {
     };
     return true;
   })()`);
-  const openSection = async (section: string) => {
-    await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button");
-    await page.click("#topologyCard [data-action=lan]");
-    await page.waitUntil(`document.querySelector('${lan(section)}')?.disabled === false`, section);
-    await page.click(lan(section));
+  const openSection = async (section: LanSection) => {
+    card = await showLan(page, section);
     await page.waitUntil(`document.querySelector('${lan("save")}')`, "read settings");
   };
   it("completes caller protection from cache after a newer list beats the first topology", async () => {
@@ -69,14 +70,14 @@ describe("local network drafts on a phone", () => {
       await page.waitUntil(target + "?.lastElementChild.querySelector('button')", "initial topology and access list");
       assert.ok(await page.evaluate(target + ".lastElementChild.querySelector('button').disabled"), "no blocking while protection is unknown");
       await page.evaluate("window.ready = true; window.releaseGuard?.(); true");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "device lists");
-      await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window').click(); true");
-      const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "device lists");
+      await page.evaluate("[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Add window').click(); true");
+      const pick = `document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]')`;
       await page.waitUntil(pick + "?.options.length > 1", "eligible devices without another push", 2500);
       assert.ok(await page.evaluate(target + ".lastElementChild.querySelector('button').disabled"));
       assert.ok(!await page.evaluate(pick + ".textContent.includes('living-room-tv')"));
-      assert.ok(await page.evaluate("document.querySelector('#accessDialog').textContent.includes('23:45')"), "keeps the newer list");
+      assert.ok(await page.evaluate("document.querySelector('#controlsDialog [data-section=access]').textContent.includes('23:45')"), "keeps the newer list");
       assert.ok(await page.evaluate<number>("window.listReads") <= 2);
     } finally {
       await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
@@ -118,13 +119,13 @@ describe("local network drafts on a phone", () => {
         const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes('living-room-tv'))?.lastElementChild.querySelector('button')";
         await page.waitUntil(row, "initial guest");
         assert.equal(await page.evaluate(row + ".disabled"), false);
-        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-        await page.waitUntil(isOpen("accessDialog"), "lists");
-        await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Refresh').click();true");
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+        await page.waitUntil(accessShown, "lists");
+        await page.click("#controlsDialog [data-action=read-group]");
         await page.waitUntil("!!window.finishList", "reading both lists");
         await page.evaluate("window.push.dispatchEvent(new MessageEvent('topology', { data: JSON.stringify(window.devices) }))");
         await page.waitUntil("!!window.finishCaller", "reading new protection");
-        const hasWindow = (kind: string) => `document.querySelector('#accessDialog').textContent.includes('${kind === "list" ? "23:46" : "23:47"}')`;
+        const hasWindow = (kind: string) => `document.querySelector('#controlsDialog [data-section=access]').textContent.includes('${kind === "list" ? "23:46" : "23:47"}')`;
         for (const kind of first === "list" ? ["list", "caller"] : ["caller", "list"]) {
           if (kind === "list") {
             await page.evaluate("window.finishList(); true");
@@ -191,11 +192,11 @@ describe("local network drafts on a phone", () => {
       try {
         await signIn(page, d, PHONE);
         await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "initial devices");
-        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-        await page.waitUntil(isOpen("accessDialog"), "device lists");
-        if (layer === "wifi") await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Whitelist').click(); true");
-        else await page.click("#accessDialog [data-policy=allow]");
-        const apply = `#accessDialog [data-apply=${layer}]`;
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+        await page.waitUntil(accessShown, "device lists");
+        if (layer === "wifi") await page.evaluate("[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Whitelist').click(); true");
+        else await page.click("#controlsDialog [data-section=access] [data-policy=allow]");
+        const apply = `#controlsDialog [data-section=access] [data-apply=${layer}]`;
         const choice = (name: string) => `[...document.querySelector('${apply}').closest('section').querySelectorAll('label')].find(l => l.textContent.includes('${name}'))?.querySelector('input[type=checkbox]')`;
         const manual = choice("phone-wifi7"), guest = choice("living-room-tv");
         await page.waitUntil(manual + " && " + guest, "devices offered");
@@ -269,7 +270,7 @@ describe("local network drafts on a phone", () => {
       });
       try {
         await signIn(page, d, PHONE);
-        const open = "[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control'))";
+        const open = "[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access'))";
         await page.waitUntil("window.devices && " + open, "initial load");
         if (priorDevices) await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "previous device list");
         await page.evaluate(open + ".click(); true");
@@ -277,10 +278,10 @@ describe("local network drafts on a phone", () => {
         await page.evaluate("window.newDevices = true; window.push.dispatchEvent(new MessageEvent('topology', { data: JSON.stringify(window.devices) }))");
         await page.waitUntil("window.seen", "caller identified before list arrival");
         await page.evaluate("window.published = true; window.push.dispatchEvent(new MessageEvent('access-control', { data: JSON.stringify(window.table) }));window.complete();true");
-        const add = "[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window')";
+        const add = "[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Add window')";
         await page.waitUntil(add + " && !" + add + ".disabled", "first list");
         await page.evaluate(add + ".click();true");
-        const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+        const pick = `document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]')`;
         await page.waitUntil(pick + "?.options.length > 1", "other devices are eligible", 2500);
         assert.equal(await page.evaluate(pick + ".textContent.includes('living-room-tv')"), false);
         assert.equal(await page.evaluate("[...document.querySelectorAll('#topologyCard tbody tr')].find(row => row.textContent.includes('living-room-tv')).lastElementChild.querySelector('button').disabled"), true);
@@ -323,12 +324,12 @@ describe("local network drafts on a phone", () => {
       assert.equal(!!monitor.getCachedAccessControl(), false);
       await page.waitUntil("window.missingLists", "no access list for new router yet", 3500);
       await refresh({ ignoreCooldown: true });
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "device lists");
-      const add = "[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window')";
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "device lists");
+      const add = "[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Add window')";
       await page.waitUntil(add + " && !" + add + ".disabled", "new router has time windows", 3000);
       await page.evaluate(add + ".click(); true");
-      const pick = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      const pick = `document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]')`;
       await page.waitUntil(pick + "?.options.length > 1", "eligible devices without another refresh", 2500);
       const choices = await page.evaluate<string[]>(`[...${pick}.options].map(o => o.value)`);
       assert.ok(choices.includes("02:00:5E:10:00:03"));
@@ -350,19 +351,19 @@ describe("local network drafts on a phone", () => {
         else host.displayName = "VisitingTablet";
         await signIn(page, d, PHONE);
         await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('VisitingTablet')", "initial device");
-        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-        await page.waitUntil(isOpen("accessDialog"), "device lists");
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+        await page.waitUntil(accessShown, "device lists");
         const native = kind === "window";
-        const select = native ? '#accessDialog select[aria-label="Choose a device…"]' : '#scheduleDialog [data-schedule=device]';
+        const select = native ? '#controlsDialog [data-section=access] select[aria-label="Choose a device…"]' : '#scheduleDialog [data-schedule=device]';
         const choose = (key: string, value: string) => page.evaluate(`(() => {
           const field = document.querySelector(${literal(key)});
           field.value = ${literal(value)};
           field.dispatchEvent(new Event('change'));
           return true;
         })()`);
-        const click = (key: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
+        const click = (key: string) => page.evaluate(`[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
         if (native) await click("Add window");
-        else await page.click("#accessDialog [data-action=open-schedules]");
+        else await page.click("#controlsDialog [data-section=access] [data-action=open-schedules]");
         await page.waitUntil(`document.querySelector(${literal(select)})?.textContent.includes('VisitingTablet')`, "device picker populated");
         await choose(select, mac);
         if (!native) await choose("#scheduleDialog [data-schedule=kind]", kind);
@@ -410,10 +411,10 @@ describe("local network drafts on a phone", () => {
     try {
       await signIn(page, d, PHONE);
       await page.waitUntil("window.list && document.querySelector('#topologyCard tbody tr')", "initial list");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "lists");
-      await page.evaluate("[...document.querySelectorAll('#accessDialog button')].find(b => b.textContent.trim() === 'Add window').click();true");
-      const device = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "lists");
+      await page.evaluate("[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Add window').click();true");
+      const device = `document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]')`;
       const chosen = "02:00:5E:10:00:03";
       await page.evaluate(`(() => {
         const s = ${device}; s.value = ${literal(chosen)}; s.dispatchEvent(new Event('change'));
@@ -434,10 +435,10 @@ describe("local network drafts on a phone", () => {
       try {
         await signIn(page, d, PHONE);
         await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "device list");
-        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-        await page.waitUntil(isOpen("accessDialog"), "device lists");
-        const choose = (key: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
-        const device = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+        await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+        await page.waitUntil(accessShown, "device lists");
+        const choose = (key: string) => page.evaluate(`[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
+        const device = `document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]')`;
         const pick = (mac: string) => page.evaluate(`(() => {
           const s = ${device}; s.value = ${literal(mac)}; s.dispatchEvent(new Event('change'));
           return true;
@@ -446,7 +447,7 @@ describe("local network drafts on a phone", () => {
           await choose("Add window");
           await pick("02:00:5E:10:00:03");
         } else {
-          await page.click('#accessDialog button[aria-label="Edit"]');
+          await page.click('#controlsDialog [data-section=access] button[aria-label="Edit"]');
           await page.evaluate(`(() => {
             const s = ${device}.closest('section').querySelectorAll('select')[1];
             s.selectedIndex = s.selectedIndex === 4 ? 5 : 4;
@@ -476,10 +477,10 @@ describe("local network drafts on a phone", () => {
     try {
       await signIn(page, d, PHONE);
       await page.waitUntil("document.querySelector('#topologyCard tbody tr')", "device list");
-      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Access control')).click(); true");
-      await page.waitUntil(isOpen("accessDialog"), "device lists");
-      const choose = (key: string) => page.evaluate(`[...document.querySelectorAll('#accessDialog button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
-      const device = `document.querySelector('#accessDialog select[aria-label="Choose a device…"]')`;
+      await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
+      await page.waitUntil(accessShown, "device lists");
+      const choose = (key: string) => page.evaluate(`[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b=>b.textContent.trim()===${literal(key)}).click(); true`);
+      const device = `document.querySelector('#controlsDialog [data-section=access] select[aria-label="Choose a device…"]')`;
       await choose("Add window");
       await page.evaluate(`(() => {
         const s = ${device};
@@ -510,7 +511,7 @@ describe("local network drafts on a phone", () => {
     } finally { await d.close(); }
   });
 
-  for (const section of ["ipFilter", "domainFilter", "portForward"]) {
+  for (const section of ["ipFilter", "domainFilter", "portForward"] as const) {
     it(`preserves an unfinished ${section} form and its target while changing privacy`, async () => {
       const d = await world({ scenario: "security" });
       try {
@@ -520,12 +521,12 @@ describe("local network drafts on a phone", () => {
         const domain = section === "domainFilter";
         const field = domain ? "domain" : section === "portForward" ? "name" : "wan";
         const value = domain ? "books.example.org" : section === "portForward" ? "Movie" : "198.51.100.10";
-        const get = (name: string) => `document.querySelector('#lanDialog input[name=${name}]')`;
+        const get = (name: string) => `document.querySelector('${card} input[name=${name}]')`;
         await page.evaluate(`(() => {
           ${get(field)}.value = ${literal(value)};
           if (${domain}) ${get("target")}.click();
           else {
-            const pick = document.querySelector('#lanDialog select[name=host]');
+            const pick = document.querySelector('${card} select[name=host]');
             pick.selectedIndex = 1;
             pick.dispatchEvent(new Event('change'));
             ${get("wanPorts")}.value = '38080';
@@ -540,13 +541,13 @@ describe("local network drafts on a phone", () => {
         assert.ok(target);
         if (!domain) assert.match(String(target), /^\d+\./);
         await page.click(eye);
-        assert.equal(await page.evaluate(`document.querySelector('#lanDialog').innerHTML.includes(${literal(value)}) || !!${get(field)}`), false);
+        assert.equal(await page.evaluate(`document.querySelector('${card}').innerHTML.includes(${literal(value)}) || !!${get(field)}`), false);
         await page.click(eye);
         assert.equal(await page.evaluate(selected), target);
         assert.equal(await page.evaluate(get(field) + ".value"), value);
         await page.click(lan("stage"));
-        const text = () => page.evaluate<string>("document.querySelector('#lanDialog').textContent");
-        const matches = () => page.evaluate<number>(`[...document.querySelectorAll('#lanDialog p.num')]
+        const text = () => page.evaluate<string>(`document.querySelector('${card}').textContent`);
+        const matches = () => page.evaluate<number>(`[...document.querySelectorAll('${card} p.num')]
           .filter(row => row.textContent.split(/\\s+/).some(word => word === ${literal(value)})).length`);
         assert.equal(await matches(), 1);
         if (!domain) assert.match(await text(), /38080/);
@@ -560,7 +561,7 @@ describe("local network drafts on a phone", () => {
         await page.click(lan("cancel"));
         assert.equal(await matches(), 1);
         await page.click(lan("edit"));
-        await page.click(lan("refresh"));
+        await readGroup(page);
         await page.waitUntil(`document.querySelector('${lan("save")}')`, "reset form after refresh");
         assert.equal(await page.evaluate("!!" + get(field)), false);
         assert.equal(await matches(), 0);
@@ -569,20 +570,20 @@ describe("local network drafts on a phone", () => {
     });
   }
 
-  for (const section of ["sipAlg", "portForward"]) {
+  for (const section of ["sipAlg", "portForward"] as const) {
     it(`pauses ${section} editing until the confirmed save finishes, even through a redraw`, async () => {
       const d = await world({ scenario: "security" });
       try {
         await signIn(page, d, PHONE);
         await openSection(section);
         const sip = section === "sipAlg";
-        const control = sip ? "#lanDialog input[name=port]" : lan("toggle");
+        const control = sip ? `${card} input[name=port]` : lan("toggle");
         const disabled = `document.querySelector('${control}')?.matches(':disabled')`;
         if (!sip) await page.click(lan("add"));
         await page.evaluate(`(() => {
           const values = ${sip ? "{port:'5061'}" : "{name:'Movie',lan:'192.168.8.21',wanPorts:'38080',lanPorts:'8080'}"};
           for (const [k,v] of Object.entries(values)) {
-            const e = document.querySelector('#lanDialog input[name='+k+']');
+            const e = document.querySelector('${card} input[name='+k+']');
             e.value = v; e.dispatchEvent(new Event('input'));
           }
           return true;
@@ -600,7 +601,7 @@ describe("local network drafts on a phone", () => {
         await page.evaluate("window.releaseReply(); true");
         await page.waitUntil(disabled + " === false", "editable again");
         if (sip) assert.equal(await page.evaluate("document.querySelector('" + control + "').value"), "5061");
-        else assert.match(await page.evaluate<string>("document.querySelector('#lanDialog').textContent"), /Movie/);
+        else assert.match(await page.evaluate<string>(`document.querySelector('${card}').textContent`), /Movie/);
       } finally { await d.close(); }
     });
   }
@@ -611,16 +612,12 @@ describe("local network drafts on a phone", () => {
       await signIn(page, d, PHONE);
       const cpe = d.router.cpe;
       assert.ok(cpe);
-      const btn = (id: string) => "#lanDialog [data-action=" + id + "]";
+      card = await showLan(page, "sipAlg");
       const act = async (id: string) => {
-        await page.waitUntil(`document.querySelector('${btn(id)}')?.disabled === false`, "action " + id, 4000);
-        await page.click(btn(id));
+        await page.waitUntil(`document.querySelector('${lan(id)}')?.disabled === false`, "action " + id, 4000);
+        await page.click(lan(id));
       };
-      await page.waitUntil("document.querySelector('#topologyCard [data-action=lan]')", "LAN button", 4000);
-      await page.click("#topologyCard [data-action=lan]");
-
-      await act("sipAlg");
-      const port = "#lanDialog input[name=port]";
+      const port = `${card} input[name=port]`;
       await page.waitUntil("document.querySelector('" + port + "')?.value === '5060'", "SIP settings");
       await page.evaluate("(() => { const el = document.querySelector('" + port + "'); el.value = '6080'; el.dispatchEvent(new Event('input')); return true; })()");
       await page.click(eye);
@@ -629,8 +626,8 @@ describe("local network drafts on a phone", () => {
       await page.waitUntil(isOpen("confirmDialog"), "change SIP port");
       assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /6080/);
       await page.click("#confirmOk");
-      await page.waitUntil("document.querySelector('#lanDialog [data-action=save]')?.disabled && document.querySelector('" + port + "')?.value === '6080'", "new SIP port");
-      await page.click("#lanDialog input[name=enabled]");
+      await page.waitUntil(`document.querySelector('${card} [data-action=save]')?.disabled && document.querySelector('` + port + "')?.value === '6080'", "new SIP port");
+      await page.click(`${card} input[name=enabled]`);
       await act("save");
       await page.waitUntil(isOpen("confirmDialog"), "turn SIP off");
       await page.click("#confirmOk");
@@ -644,7 +641,7 @@ describe("local network drafts on a phone", () => {
     try {
       await signIn(page, d, PHONE);
       await openSection("sipAlg");
-      const field = "document.querySelector('#lanDialog input[name=port]')";
+      const field = `document.querySelector('${card} input[name=port]')`;
       await page.evaluate(`(() => {
         const input = ${field};
         input.value = '5062';
@@ -667,7 +664,7 @@ describe("local network drafts on a phone", () => {
       await page.click(eye);
       assert.equal(await page.evaluate(field + ".value"), "5062");
       assert.equal(await page.evaluate(`document.querySelector('${lan("save")}').matches(':disabled')`), false);
-      await page.click(lan("refresh"));
+      await readGroup(page);
       await page.waitUntil(field + "?.value === '5060'", "discard changes explicitly");
     } finally { await d.close(); }
   });
@@ -679,7 +676,8 @@ describe("local network drafts on a phone", () => {
       const row = "[...document.querySelectorAll('#topologyCard tbody tr')].find(tr => tr.textContent.includes('studio-mac'))";
       await page.waitUntil(row + "?.querySelector('[data-action=reserve-ip]')", "reserve control");
       await page.evaluate(row + ".querySelector('[data-action=reserve-ip]').click(); true");
-      const field = "document.querySelector('#lanDialog input[name=reservedIp]')";
+      card = "#controlsDialog [data-section=dhcp]";
+      const field = `document.querySelector('${card} input[name=reservedIp]')`;
       await page.waitUntil(field, "chosen address");
       await page.click(eye);
       await page.evaluate(`${field}.value = '192.168.8.119'; ${field}.dispatchEvent(new Event('input')); true`);

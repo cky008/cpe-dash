@@ -10,7 +10,7 @@ order: 3.5
 
 ### Turn on the filter in the demo
 
-Open the [HiLink Lab demo](https://cky008.github.io/fengsui-demo/?router=security). Go to Connected devices → Access control. Under Block internet, select Turn on MAC filtering and confirm. Practice in the demo only. Reload to reset.
+Open the [HiLink Lab demo](https://cky008.github.io/fengsui-demo/?router=security). On the Connected devices card, select Device access: it opens Router settings → Devices. Under Block internet, select Turn on MAC filtering and confirm. Practice in the demo only. Reload to reset.
 
 ![The firewall list and the button to turn on MAC filtering](../../screenshots/tour-en-filter.webp)
 
@@ -28,7 +28,7 @@ Select the internet block action. By default it changes just the firewall list. 
 
 ### Read both results
 
-After confirming, find the TV again. The firewall and Wi-Fi have separate badges. If only one appears, inspect the other list under Access control before trying anything else.
+After confirming, find the TV again. The firewall and Wi-Fi have separate badges. If only one appears, inspect the other list under Router settings → Devices before trying anything else.
 
 ![Two restriction badges below the same TV](../../screenshots/tour-en-badges.webp)
 
@@ -40,7 +40,7 @@ Select Restore and leave the Wi-Fi box clear. Check which list will change in th
 
 ### Check what is still blocked
 
-Only the Wi-Fi badge remains. To let the TV rejoin, restore Wi-Fi separately in Access control. The device then usually reconnects by itself. That can take a few minutes, and it may join a different Mesh node.
+Only the Wi-Fi badge remains. To let the TV rejoin, restore Wi-Fi separately under Router settings → Devices. The device then usually reconnects by itself. That can take a few minutes, and it may join a different Mesh node.
 
 ![The remaining Wi-Fi badge on the TV](../../screenshots/tour-en-wifi.webp)
 
@@ -86,7 +86,7 @@ Select the pencil next to the mesh node. Enter “Study mesh node”, check the 
 
 ### Find the renamed node
 
-This demo router supports renaming, so FengSui saves the nickname on it. Otherwise the nickname stays in FengSui. The device may move in the list. Access control uses the new name too.
+This demo router supports renaming, so FengSui saves the nickname on it. Otherwise the nickname stays in FengSui. The device may move in the list. The lists under Devices use the new name too.
 
 ![The renamed node in Connected devices](../../screenshots/tour-en-renamed.webp)
 
@@ -106,15 +106,15 @@ The demo’s default router is an H168-383. Renaming is verified on it, and the 
 
 ### Pause one device for an hour
 
-Return to the [HiLink Lab demo](https://cky008.github.io/fengsui-demo/?router=security). Turn on MAC filtering as in the first step. Open schedules under Access control. Pick a device, pause it for 60 minutes and check the end time. Keep FengSui running for schedules it executes.
+Return to the [HiLink Lab demo](https://cky008.github.io/fengsui-demo/?router=security). Turn on MAC filtering as in the first step. Open Access schedules under Router settings → Devices. Pick a device, pause it for 60 minutes and check the end time. Keep FengSui running for schedules it executes.
 
 ![A test device and a 60-minute pause](../../screenshots/tour-en-schedule.webp)
 
 ### Inspect the local network
 
-Open the LAN and security panel on the devices card. Start with the DHCP pool and reservations. Other tabs include filters and port forwarding when the router offers them.
+From the devices card, open **Router settings → Ports & LAN**. Start with the DHCP pool and reservations; port forwarding, UPnP mappings and SIP ALG are in the same group, and the IP and domain filters are under **Firewall**.
 
-![DHCP settings and the available LAN tabs](../../screenshots/tour-en-lan.webp)
+![The DHCP card in Router settings](../../screenshots/tour-en-lan.webp)
 
 ### Check an IP reservation
 

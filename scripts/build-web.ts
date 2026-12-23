@@ -64,9 +64,15 @@ const DEMO_CSP =
 // writes on by default on every model left them at 301.4 KiB and 636.9 KiB.
 // The Christmas themes (four palettes at first paint, their decorations and
 // easter eggs loaded on demand only while one is worn) bring them to 329.0 KiB
-// and 665.4 KiB, so the caps are 332 KiB and 668 KiB.
+// and 665.4 KiB, so the caps were 332 KiB and 668 KiB. The router's settings in
+// one panel (one read for a group, read again every quarter of a minute, and
+// once more before a change, which is not made when the router cannot be read)
+// bring them to 336.3 KiB and 673.0 KiB; the owner allowed the caps to rise
+// where it is needed, so they are 340 KiB and 676 KiB. These are the sizes CI
+// measures, with the zlib a Node from nodejs.org carries. A Node linked against
+// the system's zlib (Homebrew's is) reports about 2 KiB and 4 KiB less.
 // Keep counting all lazy code.
-const GZIP_BUDGET_BYTES = (DEMO ? 668 : 332) * 1024;
+const GZIP_BUDGET_BYTES = (DEMO ? 676 : 340) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

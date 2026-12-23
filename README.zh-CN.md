@@ -67,9 +67,9 @@ until docker compose logs cpe-dash | grep "setup code"; do sleep 2; done
 
 ## 截图
 
-| 短信中心 | 控制抽屉 |
+| 短信中心 | 路由器设置 |
 | :---: | :---: |
-| <img src="docs/screenshots/sms-suzhi.webp" alt="短信中心" /> | <img src="docs/screenshots/controls-chenxi.webp" alt="控制抽屉：锁频、自愈与开关" /> |
+| <img src="docs/screenshots/sms-suzhi.webp" alt="短信中心" /> | <img src="docs/screenshots/controls-chenxi.webp" alt="停在首页右边的「路由器设置」：锁频段、锁小区、移动数据和移动网络的其他设置" /> |
 | **设备与上网管理** | **手机布局** |
 | <img src="docs/screenshots/topology-access.webp" alt="已连接设备与访问控制" /> | <img src="docs/screenshots/mobile.webp" alt="手机上的控制台" width="60%" /> |
 
