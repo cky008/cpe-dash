@@ -2099,6 +2099,9 @@ describe("the console in a browser", () => {
       assert.match(await body(), /data analysis/i);
       assert.equal(await page.evaluate<boolean>("document.getElementById('dashboardView').hidden"), false);
       assert.match(await body(), /32\.00 MiB/);
+      // With the privacy switch on, the dialog still names devices, as the home page does: the device online longest is named
+      assert.match(await body(), /Longest time online\s*Example printer/);
+      assert.doesNotMatch(await body(), /Device 01/);
       assert.deepEqual(d.stack.core.reports?.list(), []);
       await click("create");
       await page.waitUntil(isOpen("confirmDialog"), "new annual snapshot prompt");
@@ -2130,7 +2133,9 @@ describe("the console in a browser", () => {
       for (const part of ["usage", "radio", "devices", "activity"]) {
         await click(part);
         assert.equal(await sidewaysOverflow(page), 0, part);
-        assert.doesNotMatch(await page.evaluate<string>("document.getElementById('yearDialog').textContent"), /Example printer|B1@300/);
+        // Only the cell combinations wait for the switch
+        assert.doesNotMatch(await page.evaluate<string>("document.getElementById('yearDialog').textContent"), /B1@300/);
+        if (part === "devices") assert.match(await body(), /Example printer[\s\S]*Combination 01/);
         if (part === "radio") {
           assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog [data-chart=modes]")'));
           assert.ok(await page.evaluate<boolean>('!!document.querySelector("#yearDialog [data-chart=signal]")'));
@@ -2157,9 +2162,12 @@ describe("the console in a browser", () => {
       }
       await click("devices");
       assert.match(await body(), /only identified devices/i);
+      assert.match(await body(), /Cell combinations follow the main privacy setting/);
+      assert.match(await page.evaluate<string>('document.querySelector("#yearDialog [data-year=reveal]").textContent'), /Show cells and sensor names/);
       await click("reveal");
       assert.match(await body(), /Example printer/);
       assert.match(await body(), /B1@300#211/);
+      assert.match(await page.evaluate<string>('document.querySelector("#yearDialog [data-year=reveal]").textContent'), /Hide cells and sensor names/);
       await closeDialogs(page);
       await open("#dashboardView");
       assert.equal(await page.evaluate("document.querySelector('#yearDialog [data-year=copies]').value"), "");
@@ -2171,7 +2179,9 @@ describe("the console in a browser", () => {
       })()`);
       await page.waitUntil(`!!document.querySelector('#yearDialog [data-year="delete"]')`, "stored report");
       await click("devices");
-      assert.doesNotMatch(await body(), /Example printer|B1@300/);
+      // A saved copy opened again: the cells are hidden once more, the device is still named
+      assert.doesNotMatch(await body(), /B1@300/);
+      assert.match(await body(), /Example printer/);
       await click("delete");
       await page.waitUntil(isOpen("confirmDialog"), "delete confirmation");
       await page.click("#confirmCancel");

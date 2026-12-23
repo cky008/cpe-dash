@@ -267,13 +267,14 @@ describe("the live demo in a browser", () => {
     } finally { await page.evaluate('localStorage.removeItem("fengsui.maskOnOpen");true'); }
   });
 
-  it("follows the top privacy control for analysis rankings and resets only the local reveal on exit", async () => {
+  it("names devices in the analysis dialog whatever the privacy control says, follows it for cells there and for both on the full page, and resets only the local reveal on exit", async () => {
     const page = await open("?router=security");
     const globalEye = async () => { await page.evaluate('document.getElementById("privacyBtn").click();true'); };
     const check = async (target: string, shown: boolean) => {
       const area = `document.querySelector("#${target}")`;
       const text = await page.evaluate<string>(`${area}.querySelector(".yr-split:has(.yr-ranks)").innerText`);
-      assert.equal(text.includes("studio-mac"), shown, "device names");
+      // The dialog names devices as the home page does. The annual report's page keeps them behind the switch
+      assert.equal(text.includes("studio-mac"), shown || target === "yearDialog", "device names");
       assert.equal(text.includes("N78@"), shown, "serving cells");
       assert.equal(await page.evaluate(`${area}.querySelector('[data-year="reveal"]').getAttribute("aria-pressed")`), String(shown));
     };

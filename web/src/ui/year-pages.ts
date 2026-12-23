@@ -60,8 +60,12 @@ export function yearPage(
   };
   const { traffic: u, connection: w, signal: s, devices: d, cells: c, service: f, router: a, messages } = r;
   const content = h("div", { class: "yr-flow", data: { chapter } });
+  // The data analysis dialog names devices as the home page does (the daemon already took what looks like a MAC out of
+  // a name); its switch is for cell combinations and sensor names. The annual report keeps device names behind it too.
   const identity = () => h("button", { class: "yr-reveal", data: { year: "reveal" },
-    attrs: { "aria-pressed": String(reveal) }, on: { click: toggle } }, icon(reveal ? "eye-off" : "eye"), t(reveal ? "hide" : "show"));
+    attrs: { "aria-pressed": String(reveal) }, on: { click: toggle } }, icon(reveal ? "eye-off" : "eye"),
+    t(standalone ? (reveal ? "hide" : "show") : reveal ? "hide_cells" : "show_cells"));
+  const deviceName = (v: { name: string }, i: number) => (reveal || !standalone) && v.name ? v.name : t("rank_device", { i: String(i + 1).padStart(2, "0") });
   const peak = () => stat(t("peak"), d?.peak, d?.at ? time(d.at) : null);
   const measured = (title: string, values: Usage) => stat(title, bytes(values.bytes), duration(values.measuredMs));
   const together = () => stat(t("together"), f?.since ? duration((r.throughMs ?? r.generatedAtMs) - f.since) : DASH,
@@ -118,7 +122,7 @@ export function yearPage(
             jump("usage", "top_day", bytes(u?.busiestDay?.bytes), u?.busiestDay && shorter(u.busiestDay.date), u?.busiestDay?.date),
             jump("usage", "night_title", busy != null ? bytes(hours[busy]) : DASH, busy != null ? hour(busy) + " – " + hour(busy + 1) : null),
             jump("radio", "fiveg_time", fiveG == null ? DASH : percent(fiveG), t("known_modes")),
-            jump("devices", "longest_device", duration(first?.onlineMs), first && t("rank_device", { i: "01" }))))));
+            jump("devices", "longest_device", duration(first?.onlineMs), first && deviceName(first, 0))))));
     if (u && coverage) {
       const byMonth = u.months.filter(m => m.bytes != null).map(m => row(
         new Date(2024, m.month - 1, 1).toLocaleDateString(locale, { month: "long" }), bytes(m.bytes),
@@ -206,10 +210,10 @@ export function yearPage(
     hero("devices", t(deviceLabel), units, info(d?.truncated ? t("limitedClients") :
       d?.peak == null ? t("record_help") : t("peak_story", { count: d.peak, n: d.peak })));
     if (d?.top.length || c?.top.length) {
-      content.append(h("div", { class: "yr-protect" }, t("rank_help"), identity()));
+      if (standalone || c?.top.length) content.append(h("div", { class: "yr-protect" }, t(standalone ? "rank_help" : "rank_help_cells"), identity()));
       const rankings = h("div", { class: "yr-split" });
       if (d?.top.length) rankings.append(ranking(t("device_rank"), d.top.map((v, i) => ({
-        label: reveal && v.name ? v.name : t("rank_device", { i: String(i + 1).padStart(2, "0") }), ms: v.onlineMs,
+        label: deviceName(v, i), ms: v.onlineMs,
         info: `${t("seen", { day: new Date(v.first).toLocaleDateString(locale) })} · ${t("coverage", { count: v.days })}`,
       })), duration));
       if (c?.top.length) rankings.append(ranking(t("cell_rank"), c.top.map((v, i) => ({
