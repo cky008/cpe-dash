@@ -34,6 +34,8 @@ interface Shot {
   locale?: "zh-CN" | "en";
   viewport?: Viewport;
   fullPage?: boolean;
+  /** The edition whose seasonal themes are kept (an easter egg found): one can be picked at any time of the year then. */
+  unlocked?: string;
   /** Brings the page into the state to capture, after the dashboard is ready. */
   prepare?: (page: Page, demo: DemoDaemon) => Promise<void>;
 }
@@ -75,6 +77,8 @@ const SHOTS: ReadonlyArray<Shot> = [
   { name: "dashboard-jiye", scenario: "normal", theme: "fengsui-jiye" },
   { name: "dashboard-dailan", scenario: "normal", theme: "fengsui-dailan" },
   { name: "dashboard-full-jiye", scenario: "normal", theme: "fengsui-jiye", fullPage: true },
+  { name: "christmas-holly", scenario: "normal", theme: "fengsui-dongqing", locale: "en", unlocked: "christmas-2026" },
+  { name: "christmas-snow-letter", scenario: "normal", theme: "fengsui-xuejian", locale: "en", unlocked: "christmas-2026" },
   { name: "sms-suzhi", scenario: "normal", theme: "fengsui-suzhi", prepare: openSms },
   { name: "sms-ziming-en", scenario: "normal", theme: "fengsui-ziming", locale: "en", prepare: openSms },
   { name: "sms-forwarding", scenario: "normal", theme: "fengsui-suzhi", prepare: openForwarding },
@@ -235,7 +239,7 @@ async function signIn(page: Page, demo: DemoDaemon, shot: Shot): Promise<void> {
   await page.goto(`${demo.baseUrl}/`);
   // Preferences live in this origin's localStorage: fix the theme and language, then reload
   await page.evaluate(
-    `localStorage.setItem("fengsui.followSystem", "0"); localStorage.setItem("fengsui.theme", ${JSON.stringify(shot.theme)}); localStorage.setItem("fengsui.locale", ${JSON.stringify(shot.locale ?? "zh-CN")}); true`
+    `localStorage.setItem("fengsui.followSystem", "0"); localStorage.setItem("fengsui.theme", ${JSON.stringify(shot.theme)}); localStorage.setItem("fengsui.locale", ${JSON.stringify(shot.locale ?? "zh-CN")}); ${shot.unlocked ? `localStorage.setItem("fengsui.unlockedThemes", ${JSON.stringify(shot.unlocked)}); ` : ""}true`
   );
   await page.goto(`${demo.baseUrl}/`);
   // Both views start hidden until the auth check answers; decide only once one of them shows

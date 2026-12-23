@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.12.0] — 2026-12-23
+
 ### Highlights
 - **Look back on your year** Open **Data analysis** for monthly and hourly usage, heatmaps, speed, signal and time online by device, then flip through the illustrated **Year in review**. Save a copy to keep the details after history expires.
 - **Keep more than a week of history** Hourly records now stay for 13 months and daily ones for 5 years by default. Pick shorter or longer periods, and what to record, in **Settings → History**.
@@ -100,6 +102,7 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 - **New writes appear on HiLink routers and are on by default, the H168-383 included.** On the H168-383 they are verified and have no switch of their own. On other models, turn off the ones you do not want in **Settings → Device**. To see what the router offers, identification makes a few more read-only requests after its usual ones: 3 on the H168-383. The 5-second polling is unchanged. On other models they show as "not identified yet" until the identification after startup finishes.
 - **Agents and tokens you already allowed can do more.** On HiLink routers that offer these writes, the H168-383 included, a token with **Manage devices' internet access** can now also change device names, IP reservations, the firewall MAC list, IP filters and domain filters. A token with **Change the router** can also change port forwarding and SIP ALG. Nobody has to approve this again. Agents connected through MCP still need their switches on as well: `MCP_ALLOW_MUTATIONS` for all seven, plus `MCP_ALLOW_ACCESS_CONTROL` for the first five. On the H168-383, limit them with the token's permissions or those switches. On other models you can also turn a write off in **Settings → Device**. That stops it for everyone, and it stays off after upgrades and restarts.
 - **If you ran a development build, nicknames saved in FengSui still show.** They are not written to the router on their own. If the router has a different name for a device, its row asks which one to keep.
+- **Reload any console page that was open during the upgrade.** Signing in again is not enough: the old page asks for files the new version no longer has, and some buttons then show an error.
 - **Read the router settings once.** FengSui drops the settings saved by the earlier version, because some may never have taken effect. Open the controls drawer and select **Read router settings**. They are not read automatically.
 - **The internet check after a lock is on by default.** The sites it contacts can see your public IP address. Set `LOCK_WAN_CHECK=false` before upgrading if you do not want these requests.
 
@@ -1519,7 +1522,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.11.7...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.12.0...HEAD
+[1.12.0]: https://github.com/cky008/cpe-dash/compare/v1.11.7...v1.12.0
 [1.11.7]: https://github.com/cky008/cpe-dash/compare/v1.11.6...v1.11.7
 [1.11.6]: https://github.com/cky008/cpe-dash/compare/v1.11.5...v1.11.6
 [1.11.5]: https://github.com/cky008/cpe-dash/compare/v1.11.4...v1.11.5

@@ -1,0 +1,7 @@
+{
+  "__encrypted": "cpe-dash-aes-256-gcm-v1",
+  "salt": "4c00f69ce9bbba37abc9394949912ce1",
+  "iv": "336687e7cbf501af0c603360",
+  "tag": "17bca38cbfec36d41d2bb77db6307b69",
+  "ciphertext": "csLk96zNY3O1KrHujKWI26oVoPueqlrDhkfjk524x7UErT7kIUlEHuuSkA2CdKj1KlRaAOMi9XHqhpCHiQMa89OE5KL27AtEnoZlMLdOD7Zm1ppfaxaui6p9DuLhAy1u4MyOMBIHj9yUBPin91fVqeWU3Bq3OAUIDjWVYo0grYFn2zEcJrPmctz5XXx/gG+++wYr+nfOXUrxNGF90EGCHCjq9UbEv3G4ldTHTSfTea0CtumyrtPGif4OSZDB1nmHvYMEofMuOI83X4uCY5pSjPKqCtdw1DPI+6CzF05ngO5/OgO2zMYXYSDXejtSxzC0JbGfqDAGN4rvGV20+J+cn9Vg4mPW1/8yMKNTdhyvWoGA3X7IeQNDVRkeM9OyJQIoNSE+lBm9GtrJRgfj8/JkTfoTUHG9qS2VEOQgbC+Z5shoy/CQIUsA9iHaOZOYE5luL6arSdFxikLLWMm6y5f+6D1aQTcloMqfbO8hMjwf7wlL2MWDedg5iA97sEX4Ow=="
+}
