@@ -631,7 +631,7 @@ describe("local network and access control in a browser", () => {
     } finally { await d.close(); }
   });
 
-  it("checks the DHCP revision before applying a confirmation left open across a router change", async () => {
+  it("does not apply a confirmation left open across a router change: the page refuses once it has heard, and until then the daemon checks the DHCP revision", async () => {
     const d = await world({ scenario: "security" });
     try {
       await signIn(page, d, PHONE);
@@ -648,7 +648,21 @@ describe("local network and access control in a browser", () => {
       const path = "/api/dhcp/static-addr-info";
       const reads = cpe.count(path, "GET");
       await page.click("#confirmOk");
-      await until(() => cpe.count(path, "GET") > reads && !cpe.isSlotTaken(), "confirmation finished");
+      // Whoever hears of the other router first stops the change. The panel reads its group as it is shown and
+      // again when the daemon drops what it knew, so the page may know by now: it then says the router changed
+      // and sends nothing. Until it knows, the daemon reads the reservations in the write's own session and
+      // finds them another router's. Which of the two comes first is a matter of milliseconds.
+      const refused = "[...document.querySelectorAll('#toasts .toast-item')].some((el) => /The router changed/.test(el.textContent))";
+      const deadline = Date.now() + 10_000;
+      let byPage = false;
+      while (!(byPage = await page.evaluate<boolean>(refused)) && cpe.count(path, "GET") === reads) {
+        assert.ok(Date.now() < deadline, "the confirmation was neither refused by the page nor checked by the daemon");
+        await sleep(100);
+      }
+      // Either way the confirmation is over, and nothing follows it to the router
+      await page.waitUntil(`!(${isOpen("confirmDialog")})`, "the confirmation closing");
+      if (byPage) await sleep(300);
+      await until(() => !cpe.isSlotTaken(), "the router's session ended");
       assert.equal(cpe.count(path, "POST"), 0);
     } finally { await d.close(); }
   });
