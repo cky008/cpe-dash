@@ -59,10 +59,23 @@ export class ChunkLoadError extends Error {
   }
 }
 
-/** A dynamic import (or words loaded with one) whose failure is a `ChunkLoadError`. */
+const failedLoads = new Set<() => void>();
+
+/**
+ * Hear of every part of the console that did not load. The page then asks whether FengSui was upgraded under
+ * it, and reloads if so (core/new-build.ts).
+ */
+export function onFailedLoad(listener: () => void): () => void {
+  failedLoads.add(listener);
+  return () => void failedLoads.delete(listener);
+}
+
+/** A dynamic import (or words loaded with one) whose failure is a `ChunkLoadError`, told to whoever listens for failed loads. */
 export function loaded<T>(module: Promise<T>): Promise<T> {
   return module.catch((error: unknown) => {
-    throw error instanceof ChunkLoadError ? error : new ChunkLoadError(error);
+    if (error instanceof ChunkLoadError) throw error;
+    for (const listener of failedLoads) listener();
+    throw new ChunkLoadError(error);
   });
 }
 

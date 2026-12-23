@@ -7,7 +7,7 @@ import { DASH } from "../../core/format.ts";
 import { LatestRequest, SMS_DELETE_MAX, type SmsActions, formatDayLabel, formatShortTime, parseMsgTime, smsActions, smsActionsKey, threadDeleteUids, threadGroup } from "../../core/sms.ts";
 import type { MessageKey } from "../../i18n/zh-CN.ts";
 import type { AppContext } from "../context.ts";
-import { byId, debounce, h, icon, mount, replay, show } from "../dom.ts";
+import { byId, debounce, h, holdsUnsavedWork, icon, mount, replay, show } from "../dom.ts";
 import { VIEW_EVENT, type ViewName } from "../header.ts";
 import { revealButton } from "../sensitive.ts";
 import { emptyState, loadingState, unavailableState } from "../widgets.ts";
@@ -110,6 +110,8 @@ export function mountSms(ctx: AppContext, initiallyVisible: boolean): void {
   const messagesList = h("div", { class: "flex-1 overflow-y-auto" });
   const noticeSlot = h("div", { class: "px-4 md:px-6" });
   const replyArea = h("textarea", { attrs: { rows: "1" } });
+  // A reply written and not sent yet
+  holdsUnsavedWork(() => replyArea.value.trim() !== "");
   const replyHint = h("span", { class: "text-[0.6875rem] faint truncate" });
   const replyMode = h("span", { class: "ml-auto text-[0.6875rem] faint num whitespace-nowrap" });
   const replySend = h("button", { class: "btn btn-primary btn-circle btn-sm", attrs: { type: "submit" } }, icon("arrow-up", "text-base"));

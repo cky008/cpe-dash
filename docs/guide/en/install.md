@@ -126,6 +126,8 @@ docker compose pull && docker compose up -d && \
 sleep 20 && docker exec cpe-dash node dist/cli.js doctor
 ```
 
+After an upgrade, a console page you left open reloads by itself to the new version. While you are typing, have a dialog open or have something you have not saved or sent (a list, bands you ticked, a text message you wrote), it says that it is waiting and reloads when you are done.
+
 To stay on one version, set `FENGSUI_IMAGE_TAG` to it, such as `1.9.6`, and change that line before the command above; set to `1` it stays on 1.x and never moves to 2.0. Backups are kept in `data/backups/`; see [Backup and restore](backup.md).
 
 In the Synology web UI (edit `.env` first if you pinned a version): "Project → cpe-dash → Action → Stop", then "Start" (Container Manager pulls the version `.env` names).

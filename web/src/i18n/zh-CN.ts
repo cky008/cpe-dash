@@ -829,6 +829,8 @@ export const zhCN = {
   "err.sms_disabled": "短信功能已关闭。在 .env 里把 SMS_ENABLED 设为 true，重启烽燧后就能用",
   "err.unknown": "操作失败：{message}",
   "err.reload_after_update": "这个面板没能载入，烽燧可能刚刚升级过。请刷新页面后再试",
+  "update.reloaded": "烽燧升级了，页面已自动刷新到新版本",
+  "update.waiting": "烽燧升级了。等你关掉弹窗、填完手上的内容，页面会自己刷新到新版本",
 
   "sms.inbox": "收件箱",
   "sms.unread": "未读",

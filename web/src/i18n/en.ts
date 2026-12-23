@@ -831,6 +831,8 @@ export const en: Readonly<Record<MessageKey, string>> = {
   "err.sms_disabled": "SMS is turned off. Set SMS_ENABLED=true in .env and restart FengSui to use it",
   "err.unknown": "Action failed: {message}",
   "err.reload_after_update": "This panel didn't load. FengSui may have just been updated: reload the page and try again",
+  "update.reloaded": "FengSui was updated, so this page reloaded itself to the new version",
+  "update.waiting": "FengSui was updated. This page reloads itself to the new version once you close the dialog and finish what you are filling in",
 
   "sms.inbox": "Inbox",
   "sms.unread": "Unread",

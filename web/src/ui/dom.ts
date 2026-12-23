@@ -189,11 +189,33 @@ export function holdBusy(button: HTMLElement): () => void {
   };
 }
 
+/** A field text is typed into, not a switch, a choice or a button. */
+export function textField(target: EventTarget | null): boolean {
+  return target instanceof HTMLTextAreaElement || (target instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(target.type));
+}
+
 /** Whether the cursor is in a field of one of these boxes: text being typed or a choice being made, not a button or a switch last pressed. */
 export function typingIn(...boxes: Element[]): boolean {
   const active = document.activeElement;
   if (!boxes.some((box) => box.contains(active))) return false;
-  return active instanceof HTMLSelectElement || active instanceof HTMLTextAreaElement || (active instanceof HTMLInputElement && !["checkbox", "radio", "button"].includes(active.type));
+  return active instanceof HTMLSelectElement || textField(active);
+}
+
+const unsavedWork = new Set<() => boolean>();
+
+/**
+ * A part of the page that can hold something not saved yet (a staged list, a rule half made) says so through
+ * `check`, so the page does not reload itself over it (ui/new-build.ts). The answer is asked when it matters.
+ */
+export function holdsUnsavedWork(check: () => boolean): () => void {
+  unsavedWork.add(check);
+  return () => void unsavedWork.delete(check);
+}
+
+/** Whether a part of the page holds something that is not saved yet. */
+export function unsavedWorkHeld(): boolean {
+  for (const check of unsavedWork) if (check()) return true;
+  return false;
 }
 
 /**

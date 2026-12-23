@@ -9,7 +9,7 @@ import { DASH } from "../core/format.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { tellNotRead } from "./not-read.ts";
 import { FRESH_READ_MS, sameReading } from "../core/router-groups.ts";
-import { h, mount, typingIn } from "./dom.ts";
+import { h, holdsUnsavedWork, mount, typingIn } from "./dom.ts";
 import { deviceLabel, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { type LanPanel, domainPanel, ipPanel, portPanel } from "./security-rules.ts";
 import { kv, runBusy } from "./widgets.ts";
@@ -53,6 +53,7 @@ export function mountLan(ctx: AppContext, root: HTMLElement, options: LanOptions
   /** Whether something here is being filled in or staged that the router does not have yet. */
   const edited = (): boolean =>
     typingIn(root) || reservedTyped || drafts.sip?.dirty === true || [drafts.ip, drafts.domain, drafts.port].some((draft) => draft.dirty === true || draft.editing !== undefined);
+  const noLongerHeld = holdsUnsavedWork(edited);
   let error = "";
   let busy = false;
   const fields = h("fieldset", { class: "min-w-0 space-y-3 text-sm", attrs: { "aria-live": "polite" } });
@@ -348,7 +349,7 @@ export function mountLan(ctx: AppContext, root: HTMLElement, options: LanOptions
     if (!alive) return;
     alive = false;
     request++;
-    privacy(); language(); connection();
+    privacy(); language(); connection(); noLongerHeld();
     root.replaceChildren();
   };
   const connection = ctx.store.subscribe(["topology", "accessControl"], () => {

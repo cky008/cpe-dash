@@ -126,6 +126,8 @@ docker compose pull && docker compose up -d && \
 sleep 20 && docker exec cpe-dash node dist/cli.js doctor
 ```
 
+升级后，开着没关的控制台页面会自己刷新到新版本，不用手动刷。你正在输入、有弹窗开着，或者有内容还没保存、没发出去（名单、勾了没应用的频段、写了没发的短信）时，它会提示正在等，等你做完再刷新。
+
 想固定在某个版本，把 `FENGSUI_IMAGE_TAG` 写成 `1.9.6` 这样的版本号，升级前改这一行再跑上面的命令；写成 `1` 则一直停在 1.x，不会升到 2.0。备份放在 `data/backups/` 里，见[备份与恢复](backup.md)。
 
 群晖图形界面里：（固定了版本的，先改好 `.env`）「项目 → cpe-dash → 操作 → 停止」，再「启动」（Container Manager 会拉取 `.env` 里写的版本）。

@@ -10,7 +10,7 @@ import type { CellularTextKey } from "../i18n/cellular.ts";
 import type { AppContext, ConfirmOptions } from "./context.ts";
 import { tellNotRead } from "./not-read.ts";
 import { FRESH_READ_MS, sameReading } from "../core/router-groups.ts";
-import { type Child, h, isBusy, typingIn } from "./dom.ts";
+import { type Child, h, holdsUnsavedWork, isBusy, typingIn } from "./dom.ts";
 import { withHelp } from "./help.ts";
 import { runBusy } from "./widgets.ts";
 
@@ -73,6 +73,8 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, counters: HTML
   const fail = (err: unknown): void => ctx.toast(ctx.describeError(err), "error");
   /** The fields whose text is held nowhere but in the field itself. */
   const keptFields = (): NodeListOf<HTMLInputElement> => host.querySelectorAll<HTMLInputElement>("input[data-keep]");
+  // A PIN, a USSD code or an access point's credentials typed and not sent, while the section is in view
+  holdsUnsavedWork(() => [...keptFields()].some((input) => input.value !== "" && input.offsetParent !== null));
   /** Empty one of them once what it held was sent. */
   const forget = (key: string): void => {
     for (const input of keptFields()) if (input.dataset["keep"] === key) input.value = "";

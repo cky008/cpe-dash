@@ -27,6 +27,8 @@ const WEB = path.join(ROOT, "web");
 const DEMO = process.argv.includes("--demo");
 const OUT = DEMO ? path.join(ROOT, "dist", "demo") : path.join(ROOT, "dist", "web", "public");
 const ASSETS = path.join(OUT, "assets");
+/** Where web/index.html says which build the page is. */
+const BUILD_MARK = "{{BUILD}}";
 const ENTRY = DEMO ? path.join(WEB, "src", "demo", "main.ts") : path.join(WEB, "src", "main.ts");
 /** The daemon serves the console at `/`; the demo may live under a sub-path (`/fengsui-demo/`). */
 const ASSET_PREFIX = DEMO ? "assets/" : "/assets/";
@@ -68,11 +70,13 @@ const DEMO_CSP =
 // one panel (one read for a group, read again every quarter of a minute, and
 // once more before a change, which is not made when the router cannot be read)
 // bring them to 336.3 KiB and 673.0 KiB; the owner allowed the caps to rise
-// where it is needed, so they are 340 KiB and 676 KiB. These are the sizes CI
-// measures, with the zlib a Node from nodejs.org carries. A Node linked against
-// the system's zlib (Homebrew's is) reports about 2 KiB and 4 KiB less.
-// Keep counting all lazy code.
-const GZIP_BUDGET_BYTES = (DEMO ? 676 : 340) * 1024;
+// where it is needed, so they were 340 KiB and 676 KiB. Reading old history
+// from disk and the page that reloads by itself after an upgrade bring them to
+// 337.7 KiB and 677.0 KiB: the console's cap stays and the demo's is 684 KiB.
+// These are the sizes CI measures, with the zlib a Node from nodejs.org carries.
+// A Node linked against the system's zlib (Homebrew's is) reports about 2 KiB
+// and 4 KiB less. Keep counting all lazy code.
+const GZIP_BUDGET_BYTES = (DEMO ? 684 : 340) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {
@@ -235,6 +239,10 @@ async function buildOnce(): Promise<void> {
     if (!html.includes(placeholder)) throw new Error(`web/index.html lacks ${placeholder}`);
     html = html.replaceAll(placeholder, url);
   }
+  // The page names its own build: a digest of everything it is and every hashed file it names. A page left
+  // open over an upgrade compares it with the page being served and reloads by itself (web/src/core/new-build.ts)
+  if (!html.includes(BUILD_MARK)) throw new Error(`web/index.html lacks ${BUILD_MARK}`);
+  html = html.replaceAll(BUILD_MARK, crypto.createHash("sha256").update(html).digest("hex").slice(0, 16));
   if (DEMO) html = demoHtml(html);
   fs.writeFileSync(path.join(OUT, "index.html"), html);
   // Pages would otherwise run the site through Jekyll

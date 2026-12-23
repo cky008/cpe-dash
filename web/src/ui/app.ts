@@ -2,7 +2,7 @@ import { ApiClient, ApiError } from "../core/api.ts";
 import { RECOVERY_COMMANDS, passwordProblem } from "../core/console-view.ts";
 import { versionLabel } from "../core/device-access-view.ts";
 import { createEndpoints } from "../core/endpoints.ts";
-import { lazyLoad, loaded } from "../core/feedback.ts";
+import { lazyLoad, loaded, onFailedLoad } from "../core/feedback.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
 import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
 import { closeStreamsForBackForwardCache } from "../core/page-lifecycle.ts";
@@ -34,6 +34,7 @@ import type { SettingsTab } from "./settings.ts";
 import { applyTheme, watchSystemTheme } from "./theme.ts";
 import { mountTopology } from "./topology.ts";
 import { mountFreshness } from "./freshness-view.ts";
+import { watchForNewBuild } from "./new-build.ts";
 import { mountTrafficCard } from "./traffic-card.ts";
 
 /** Scheduler status has no SSE frame of its own; this in-memory read costs the router nothing. */
@@ -132,6 +133,8 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     for (const listener of [...tickers]) listener();
   }, 1000);
 
+  /** Ask whether the daemon serves another console than this page; `true`: the page is about to reload for it. */
+  let newBuild = (_asked?: boolean): Promise<boolean> => Promise.resolve(false);
   const ctx: AppContext = {
     panel: async module => (await Promise.all([loaded(module), loaded(panelWords(tr.locale))]))[0],
     get words() { return panels[tr.locale]!; },
@@ -189,9 +192,16 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   });
   nameDialogs();
 
-  // Dialogs and drawers are lazy chunks, loaded on first use. A chunk that fails to load (most often one an
-  // upgraded daemon no longer serves to a tab left open) says so, and the next click loads it again
-  const lazy = <T>(load: () => Promise<T>): (() => Promise<T>) => lazyLoad(load, () => ctx.toast(tr.t("err.reload_after_update"), "error"));
+  // A tab left open over an upgrade reloads by itself: asked at every `hello` (the daemon restarts to upgrade,
+  // so the stream reconnects) and when a part of the console does not load
+  newBuild = watchForNewBuild(ctx);
+  onFailedLoad(() => void newBuild(true));
+  // Dialogs and drawers are lazy chunks, loaded on first use. A chunk that fails to load is most often one an
+  // upgraded daemon no longer serves: the page then reloads. Otherwise it says so, and the next click loads it again
+  const lazy = <T>(load: () => Promise<T>): (() => Promise<T>) =>
+    lazyLoad(load, () => void newBuild(true).then((reloading) => {
+      if (!reloading) ctx.toast(tr.t("err.reload_after_update"), "error");
+    }));
   const ignore = (): undefined => undefined;
   const loadAppearance = lazy(() => ctx.panel(import("./appearance.ts")).then((m) => m.mountAppearance(ctx, switchLocale)));
   const loadAlerts = lazy(() => import("./alerts.ts").then((m) => m.mountAlerts(ctx)));
@@ -323,6 +333,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         void refreshSessionStatus();
         return;
       case "hello":
+        void newBuild();
         void loadSnapshots();
         // `hello` carries the scheduler but not what self-healing will do next
         void refreshSessionStatus();
@@ -464,6 +475,8 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     const error = byId("loginError");
     error.textContent = expired ? tr.t("login.expired") : "";
     error.classList.toggle("hidden", !expired);
+    // A daemon that restarted ends every session: after an upgrade this is where an open page finds itself
+    if (expired) void newBuild();
     // The ways to sign in may have changed since this page loaded (password turned off, an account linked)
     if (expired) {
       void api.authStatus().then(
@@ -669,7 +682,9 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
         reports.open();
         break;
       case "toggle-locale":
-        void switchLocale(tr.locale === "zh-CN" ? "en" : "zh-CN").catch(() => ctx.toast(tr.t("err.reload_after_update"), "error"));
+        void switchLocale(tr.locale === "zh-CN" ? "en" : "zh-CN").catch(() => newBuild(true).then((reloading) => {
+          if (!reloading) ctx.toast(tr.t("err.reload_after_update"), "error");
+        }));
         return;
       case "open-appearance":
         void loadAppearance().then((dialog) => dialog.open(), ignore);

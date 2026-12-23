@@ -21,7 +21,7 @@ import type { MessageKey } from "../i18n/zh-CN.ts";
 import { settingsReply } from "./access-result.ts";
 import { sameRouter, type AppContext, type RouterGroup, type RouterTarget } from "./context.ts";
 import { tellNotRead } from "./not-read.ts";
-import { type Child, byId, fieldError, h, icon, modalBackdrop, mount } from "./dom.ts";
+import { type Child, byId, fieldError, h, holdsUnsavedWork, icon, modalBackdrop, mount } from "./dom.ts";
 import { describeLock } from "../core/status-view.ts";
 import { noteReboot, submitLock } from "./progress.ts";
 import { scheduleButton } from "./schedule-button.ts";
@@ -341,7 +341,9 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
     ctx.toast(ctx.t("ctl.changed_since"), "warning");
     return false;
   };
-  const choiceKey = (): string => JSON.stringify([[...lteSelected], [...nrSelected], [...genericSelected], typedBands.lte, typedBands.nr]);
+  // In band order: a band unticked and ticked again is the choice it was
+  const inOrder = (bands: Set<number>): number[] => [...bands].sort((a, b) => a - b);
+  const choiceKey = (): string => JSON.stringify([inOrder(lteSelected), inOrder(nrSelected), inOrder(genericSelected), typedBands.lte, typedBands.nr]);
   const syncSelectionFromLock = (): void => {
     const lock = ctx.store.state.lockState;
     lteSelected.clear();
@@ -357,6 +359,8 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
     syncedLock = lockKey();
     syncedChoice = choiceKey();
   };
+  // Bands ticked or typed and not applied yet are only here, and the drawer starts from the lock again each time it opens
+  holdsUnsavedWork(() => dialog.open && choiceKey() !== syncedChoice);
 
   // What self-healing will do next: updated in place, because the "scheduler" topic it comes with is
   // polled every 10 s and a full render would reset a half-typed DMZ address

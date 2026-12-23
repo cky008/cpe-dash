@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { ChunkLoadError, TOAST_DURATION_MS, TOAST_LIMIT, lazyLoad, loaded, serialQueue, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
+import { ChunkLoadError, TOAST_DURATION_MS, TOAST_LIMIT, lazyLoad, loaded, onFailedLoad, serialQueue, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
 
 describe("the console's toasts", () => {
   it("keep a warning or an error on screen longer than a success, so a failure can be read to the end", () => {
@@ -98,5 +98,22 @@ describe("a lazily loaded panel", () => {
     // Wrapped once: a panel that loads its words through the same door stays one error
     const inner = new ChunkLoadError(new Error("404"));
     assert.equal(await loaded(Promise.reject(inner)).catch((e: unknown) => e), inner);
+  });
+
+  it("tells whoever listens of each part that did not load, once, and no longer after they stop listening", async () => {
+    let heard = 0;
+    const stop = onFailedLoad(() => {
+      heard++;
+    });
+    await loaded(Promise.resolve("panel"));
+    assert.equal(heard, 0, "a part that loaded is nothing to tell");
+    const first = await loaded(Promise.reject(new TypeError("Failed to fetch dynamically imported module"))).catch((e: unknown) => e);
+    assert.equal(heard, 1);
+    // The same failure passing a second door (a panel and its words) is told once
+    await loaded(Promise.reject(first)).catch(() => undefined);
+    assert.equal(heard, 1);
+    stop();
+    await loaded(Promise.reject(new Error("404"))).catch(() => undefined);
+    assert.equal(heard, 1);
   });
 });

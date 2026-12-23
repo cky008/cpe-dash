@@ -29,7 +29,7 @@ import { scheduleButton } from "./schedule-button.ts";
 import { sameRouter, type AppContext } from "./context.ts";
 import { tellNotRead } from "./not-read.ts";
 import { FRESH_READ_MS, sameReading } from "../core/router-groups.ts";
-import { byId, h, icon, mount } from "./dom.ts";
+import { byId, h, holdsUnsavedWork, icon, mount } from "./dom.ts";
 import { deviceLabel, sensitive, visibleDeviceName } from "./sensitive.ts";
 import { runBusy } from "./widgets.ts";
 import { helpMark } from "./help.ts";
@@ -360,6 +360,8 @@ export function mountAccessPanel(ctx: AppContext, host: HTMLElement): { show(): 
   const newEditor = () => ({ allowed: null as Set<string> | null, mac: "", name: "", autoName: false, key: ++generation });
   let wifi = newEditor();
   let internet = newEditor();
+  // The panel lives as long as the page: a list being chosen, a device being added or a rule being made is not reloaded over
+  holdsUnsavedWork(() => draft !== null || [wifi, internet].some((editor) => editor.allowed !== null || editor.mac !== "" || editor.name.trim() !== ""));
   let draft: RuleDraft | null = null;
 
   const refresh = async (quiet = false): Promise<void> => {

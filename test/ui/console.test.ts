@@ -217,6 +217,127 @@ describe("the console in a browser", () => {
     }
   });
 
+  /** Make this tab one from before an upgrade: the page the daemon serves says another build than the tab's own. Counts the times the tab asks for that page. */
+  const LEFT_OPEN = `(() => {
+    document.querySelector('meta[name="fengsui-build"]').setAttribute('content', '0000000000000000');
+    window.leftOpen = true;
+    window.pagesAsked = 0;
+    const send = window.fetch;
+    window.fetch = (...args) => send(...args).finally(() => { if (String(args[0]) === location.pathname) window.pagesAsked++; });
+    return true;
+  })()`;
+  const saidReloaded = "[...document.querySelectorAll('#toasts .toast-item')].some((el) => /FengSui was updated, so this page reloaded itself/.test(el.textContent))";
+
+  it("reloads by itself once the daemon serves another console than the page, not over an open dialog, and says why once", async () => {
+    const d = live();
+    await signIn(page, d);
+    await page.evaluate(LEFT_OPEN);
+    await openSettings(page, "General");
+    // The daemon restarts to upgrade: the stream drops and comes back, and the page asks which console is served now
+    assert.equal(d.stack.sseBus.disconnectAll(), 1);
+    await page.waitUntil("window.pagesAsked >= 1", "the page asking which console is served");
+    // Two of the page's seconds later it is still the page it was, with the dialog as it was left
+    await new Promise((resolve) => setTimeout(resolve, 2200));
+    assert.equal(await page.evaluate<boolean>("window.leftOpen === true"), true, "no reload over an open dialog");
+    assert.equal(await page.evaluate<boolean>(isOpen("settingsDialog")), true);
+    // It says once what it is waiting for, in the dialog that is in the way
+    assert.equal(await page.evaluate<number>("[...document.querySelectorAll('#settingsDialog .toast-item')].filter((el) => /reloads itself to the new version once you close the dialog/.test(el.textContent)).length"), 1);
+    await closeDialogs(page);
+    await page.waitUntil(`window.leftOpen === undefined && ${visible("appView")}`, "the page reloading by itself once the dialog is closed");
+    await page.waitUntil(saidReloaded, "the page saying why it started over");
+    // It is the console being served now: the next reconnect changes nothing and nothing is said again
+    await page.waitUntil("document.querySelector('#operatorCard')?.textContent?.length > 40", "telemetry on the reloaded page");
+    await page.evaluate("window.stays = true; document.querySelectorAll('#toasts .toast-item').forEach((el) => el.remove()); true");
+    await until(() => d.stack.sseBus.getClientCount() === 1, "the reloaded page's stream");
+    assert.equal(d.stack.sseBus.disconnectAll(), 1);
+    await until(() => d.stack.sseBus.getClientCount() === 1, "its stream again");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(await page.evaluate<boolean>("window.stays === true"), true, "no second reload");
+    assert.equal(await page.evaluate<boolean>(saidReloaded), false);
+    // The next upgrade finds the tab as open as the first did
+    await page.evaluate(LEFT_OPEN);
+    assert.equal(d.stack.sseBus.disconnectAll(), 1);
+    await page.waitUntil(`window.leftOpen === undefined && ${visible("appView")}`, "the page reloading for the next upgrade");
+    await page.waitUntil(saidReloaded, "the page saying why again");
+  });
+
+  it("reloads by itself when a part of the console is gone because the daemon serves another console", async () => {
+    const assets = path.join(ROOT, "dist", "web", "public", "assets");
+    const chunk = fs.readdirSync(assets).filter((name) => name.endsWith(".js") && fs.readFileSync(path.join(assets, name), "utf8").includes('cellular:"trafficReset"'));
+    assert.equal(chunk.length, 1, "the cellular section is one chunk");
+    await signIn(page, live());
+    await page.evaluate(LEFT_OPEN);
+    await page.send("Network.enable");
+    await page.send("Network.setBlockedURLs", { urls: [`*/assets/${chunk[0]!}`] });
+    try {
+      // At this width the router's settings are beside the page, not over it: nothing is in the way of a reload
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(`window.leftOpen === undefined && ${visible("appView")}`, "the page reloading by itself");
+      await page.waitUntil(saidReloaded, "the page saying why it started over");
+    } finally {
+      await page.send("Network.setBlockedURLs", { urls: [] });
+      await page.send("Network.disable");
+      await closeDialogs(page);
+    }
+  });
+
+  it("reloads by itself on the sign-in form, where a daemon that restarted leaves an open page", async () => {
+    const d = live();
+    await signIn(page, d);
+    await page.evaluate(LEFT_OPEN);
+    // A restarted daemon knows no session: the stream comes back refused and the page shows the sign-in form
+    await page.send("Network.clearBrowserCookies");
+    d.stack.sseBus.disconnectAll();
+    await page.waitUntil(`window.leftOpen === undefined && ${visible("loginView")}`, "the signed-out page reloading by itself");
+    await page.waitUntil(saidReloaded, "the page saying why it started over");
+  });
+
+  it("leaves a password being typed alone, and reloads as soon as it has signed in", async () => {
+    const d = live();
+    await signIn(page, d);
+    await page.evaluate(LEFT_OPEN);
+    // The form already holds something when the page finds out
+    await page.evaluate("document.getElementById('loginToken').value = 'half'; true");
+    await page.send("Network.clearBrowserCookies");
+    d.stack.sseBus.disconnectAll();
+    await page.waitUntil(`${visible("loginView")} && window.pagesAsked >= 1`, "the signed-out page asking which console is served");
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    assert.equal(await page.evaluate<boolean>("window.leftOpen === true"), true, "no reload over what is typed to sign in");
+    assert.equal(await page.evaluate<string>("document.getElementById('loginToken').value"), "half");
+    // Typed to the end and sent: what was typed to sign in does not keep the console it leads into from reloading
+    await page.evaluate(`(() => {
+      const field = document.getElementById('loginToken');
+      field.value = ${JSON.stringify(TOKEN)};
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      document.getElementById('loginForm').requestSubmit();
+      return true;
+    })()`);
+    await page.waitUntil(`window.leftOpen === undefined && ${visible("appView")}`, "the page reloading right after the sign-in");
+    await page.waitUntil(saidReloaded, "the page saying why it started over");
+  });
+
+  it("does not reload over bands ticked and not applied yet, and reloads once they are as the router has them", async () => {
+    const d = live();
+    await signIn(page, d);
+    await showGroup(page, "cellular");
+    const box = "document.querySelector('#controlsDialog .grid.grid-cols-4 input[type=\"checkbox\"]')";
+    await page.waitUntil(`${box} !== null`, "the band choice");
+    await page.evaluate(LEFT_OPEN);
+    try {
+      await page.evaluate(`${box}.click(); true`);
+      assert.equal(d.stack.sseBus.disconnectAll(), 1);
+      await page.waitUntil("window.pagesAsked >= 1", "the page asking which console is served");
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      assert.equal(await page.evaluate<boolean>("window.leftOpen === true"), true, "no reload over a choice not applied yet");
+      assert.equal(await page.evaluate<number>("[...document.querySelectorAll('.toast-item')].filter((el) => /reloads itself to the new version once you/.test(el.textContent)).length"), 1);
+      // Put back, nothing is staged any more
+      await page.evaluate(`${box}.click(); true`);
+      await page.waitUntil(`window.leftOpen === undefined && ${visible("appView")}`, "the page reloading by itself");
+    } finally {
+      await closeDialogs(page);
+    }
+  });
+
   it("keeps status text readable on every palette: warning, success, info and error at 4.5:1 or more on a card", async () => {
     await signIn(page, live());
     const low: string[] = [];
