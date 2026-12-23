@@ -10,6 +10,7 @@
  * and a faint instrument grid on the dark themes.
  * Themes (see "Themes" below): seven light and seven dark palettes from cpe-sms, Chinese and Japanese
  * traditional colours and FengSui's own, plus one the user builds; day and night themes are chosen apart.
+ * A seasonal pair joins them for a few days a year (web/src/core/seasonal.ts).
  */
 /* Only the daisyUI parts the dashboard uses (keeps first-paint CSS small) */
 @plugin "daisyui" {
@@ -264,6 +265,33 @@
   --page-texture: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='180' height='180'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='3' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .45 0 0 0 0 .32 0 0 0 0 .18 0 0 0 .07 0'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
+/* 雪笺 Snow Letter · FengSui: a Christmas card: cream stock, evergreen ink, holly red */
+[data-theme="fengsui-xuejian"] {
+  --color-base-100: oklch(99.2% 0.006 90);
+  --color-base-200: oklch(96.4% 0.012 88);
+  --color-base-300: oklch(91.5% 0.016 88);
+  --color-base-content: oklch(24% 0.03 165);
+  --color-primary: oklch(40% 0.085 162);
+  --color-primary-content: oklch(98.5% 0.01 95);
+  --color-secondary: oklch(45% 0.16 15);
+  --color-secondary-content: oklch(98.5% 0.01 30);
+  --color-accent: oklch(72% 0.12 82);
+  --color-accent-content: oklch(26% 0.05 80);
+  --color-neutral: oklch(27% 0.03 165);
+  --color-neutral-content: oklch(98% 0.008 95);
+  --page-bg: oklch(96% 0.014 88);
+  --surface: oklch(99.4% 0.005 90 / 0.95);
+  --surface-solid: oklch(99.4% 0.005 90);
+  --color-success: oklch(50% 0.12 157);
+  --color-info: oklch(49% 0.115 238);
+  --dl: oklch(51% 0.115 225);
+  --ul: oklch(55% 0.155 42);
+  --hairline: oklch(30% 0.04 150 / 0.12);
+  --grid-line: transparent;
+  --mark-red: oklch(55% 0.21 26);
+  --mark-green: oklch(40% 0.085 162);
+}
+
 /* 素笺·夜 Sujian Night · cpe-sms's own dark: soft graphite, lake blue, no instrument grid */
 [data-theme="fengsui-sujian-ye"] {
   --color-base-100: oklch(21.4% 0.004 285);
@@ -440,6 +468,34 @@
   --grid-line: oklch(80% 0.1 300 / 0.05);
 }
 
+/* 冬青 Holly · FengSui: a pine night over snow, emerald, holly red; gold only for lamps and stars */
+[data-theme="fengsui-dongqing"] {
+  --color-base-100: oklch(20.5% 0.026 185);
+  --color-base-200: oklch(17% 0.024 190);
+  --color-base-300: oklch(29% 0.03 180);
+  --color-base-content: oklch(96% 0.008 210);
+  --color-primary: oklch(75% 0.125 165);
+  --color-primary-content: oklch(19% 0.04 168);
+  --color-secondary: oklch(66% 0.19 26);
+  --color-secondary-content: oklch(16% 0.04 28);
+  --color-accent: oklch(86% 0.12 88);
+  --color-accent-content: oklch(24% 0.045 85);
+  --color-neutral: oklch(30% 0.028 182);
+  --color-neutral-content: oklch(96% 0.008 210);
+  --color-success: oklch(83% 0.19 143);
+  --color-warning: oklch(80% 0.155 70);
+  --color-warning-content: oklch(21% 0.045 66);
+  --color-error: oklch(74% 0.15 14);
+  --glow-strength: 0.6;
+  --page-glow: 9%;
+  --page-bg: oklch(16.5% 0.026 200);
+  --surface: oklch(22% 0.027 184 / 0.9);
+  --surface-solid: oklch(22% 0.027 184);
+  --hairline: oklch(92% 0.03 190 / 0.1);
+  --grid-line: oklch(96% 0.015 210 / 0.3);
+  --mark-red: oklch(60% 0.215 26);
+  --mark-green: oklch(58% 0.115 160);
+}
 /* 自定义 Custom: background, text and primary from the user; the rest is mixed from them */
 [data-theme="fengsui-custom"] {
   --color-base-100: var(--custom-bg);
@@ -590,6 +646,57 @@ body {
     32px 32px,
     32px 32px;
   background-attachment: fixed;
+}
+/* Amber is too light to read on Snow Letter: words in it take a deeper one, fills and borders keep it */
+[data-theme="fengsui-xuejian"] :is(.text-warning, .fs-pill[data-tone="warn"], .fs-badge:is([data-kind="wifi24"], [data-kind="warn"])),
+[data-theme="fengsui-xuejian"] #dashboardView:is([data-freshness="aging"], [data-freshness="stale"]) [data-ago] {
+  color: oklch(50% 0.12 58);
+}
+/* Quiet text on Snow Letter's cream reaches 4.5:1 only with more of the ink than light palettes take by default */
+:root[data-theme="fengsui-xuejian"][data-scheme] {
+  --ink-muted: 72%;
+  --ink-faint: 68%;
+  --ink-label: 70%;
+}
+/* Snow Letter's header is an evergreen band with a gold thread along its edge: it carries its own dark colours */
+[data-theme="fengsui-xuejian"] .fs-header {
+  color-scheme: dark;
+  --color-base-100: oklch(30% 0.05 164);
+  --color-base-200: oklch(24% 0.046 165);
+  --color-base-300: oklch(36% 0.05 164);
+  --color-base-content: oklch(96% 0.012 95);
+  --color-primary: oklch(88% 0.06 166);
+  --color-primary-content: oklch(22% 0.04 168);
+  --color-success: oklch(80% 0.14 155);
+  --color-warning: oklch(84% 0.13 80);
+  --color-error: oklch(74% 0.16 25);
+  --surface: oklch(28% 0.05 164 / 0.97);
+  --surface-solid: oklch(28% 0.05 164);
+  --hairline: oklch(96% 0.02 120 / 0.14);
+  --mark-green: oklch(98.5% 0.006 220);
+  color: var(--color-base-content);
+  background:
+    linear-gradient(90deg, transparent 2%, oklch(80% 0.11 85 / 0.55) 24% 76%, transparent 98%) 0 calc(100% - 1px) / 100% 1px no-repeat,
+    oklch(26% 0.05 164 / 0.92);
+  border-bottom-color: transparent;
+}
+[data-theme="fengsui-xuejian"] .fs-header :is(.text-warning, .fs-pill[data-tone="warn"]) {
+  color: var(--color-warning);
+}
+/* A clear night instead of the instrument grid: a breath of green light above, a few stars, snow light from below */
+:root[data-theme="fengsui-dongqing"] body {
+  background-image:
+    radial-gradient(60% 26% at 28% -4%, oklch(62% 0.13 165 / 0.2), transparent),
+    radial-gradient(46% 20% at 76% 2%, oklch(60% 0.11 190 / 0.14), transparent),
+    linear-gradient(transparent 45%, oklch(38% 0.045 215 / 0.4)),
+    radial-gradient(circle at 23% 31%, var(--grid-line) 0.7px, transparent 1.3px),
+    radial-gradient(circle at 71% 64%, var(--grid-line) 1px, transparent 1.7px);
+  background-size:
+    100% 100%,
+    100% 100%,
+    100% 100%,
+    211px 263px,
+    347px 389px;
 }
 ::selection {
   background: color-mix(in oklab, var(--color-primary) 24%, transparent);
@@ -823,6 +930,13 @@ body {
   .fs-mark-echo {
     fill: var(--mark-echo);
     stroke: none;
+  }
+
+  /* Christmas: a red arc and a fir-green one (snow white on Snow Letter's band); the edition's own module adds the rest */
+  :root:is([data-theme="fengsui-dongqing"], [data-theme="fengsui-xuejian"]) :is(.fs-header, #loginView) .fs-mark {
+    --mark-main: var(--mark-red);
+    --mark-echo: var(--mark-green);
+    filter: drop-shadow(0 0 calc(var(--glow-strength) * 7px) oklch(94% 0.02 220 / 0.4));
   }
 
   /* Header and segmented navigation */
@@ -2369,3 +2483,132 @@ dialog::backdrop {
     background: var(--surface-solid);
   }
 }
+
+/* ==== gingerbread + fireside: start ==== */
+/*
+ * 姜饼 Gingerbread and 炉边 Fireside: a second pair for Christmas. Only what the first frame needs is here: the two
+ * palettes, the header's own colours and the text that needs more ink than its shared rule gives. The icing, the
+ * biscuits, the scenes and the fire come with web/src/ui/decor-christmas-2026-gingerbread.ts.
+ */
+/* 姜饼 Gingerbread · FengSui: vanilla page, cream cards, chocolate, mint and cranberry */
+[data-theme="fengsui-jiangbing"] {
+  --color-base-100: oklch(98.8% 0.009 85);
+  --color-base-200: oklch(95.2% 0.018 78);
+  --color-base-300: oklch(89.5% 0.028 72);
+  --color-base-content: oklch(27% 0.035 40);
+  --color-primary: oklch(40% 0.078 38);
+  --color-primary-content: oklch(98.5% 0.012 85);
+  --color-secondary: oklch(43% 0.15 18);
+  --color-secondary-content: oklch(99% 0.005 85);
+  --color-accent: oklch(52% 0.09 172);
+  --color-accent-content: oklch(99% 0.005 85);
+  --color-neutral: oklch(30% 0.045 40);
+  --color-neutral-content: oklch(97% 0.012 80);
+  --color-success: oklch(55% 0.13 152);
+  --color-warning: oklch(79% 0.16 76);
+  --color-error: oklch(55% 0.215 28);
+  --color-info: oklch(48% 0.1 240);
+  --dl: oklch(48% 0.09 215);
+  --ul: oklch(52% 0.145 46);
+  --page-bg: oklch(94.6% 0.02 78);
+  --surface: oklch(99% 0.008 85);
+  --surface-solid: oklch(99% 0.008 85);
+  --hairline: oklch(42% 0.07 50 / 0.16);
+  --grid-line: oklch(42% 0.07 50 / 0.07);
+}
+/* 炉边 Fireside · FengSui: cocoa dark, cream piping, buttons the colour of a butter biscuit, cranberry, mint as the accent */
+[data-theme="fengsui-lubian"] {
+  --color-base-100: oklch(23.5% 0.022 34);
+  --color-base-200: oklch(19.5% 0.02 32);
+  --color-base-300: oklch(31% 0.028 35);
+  --color-base-content: oklch(94% 0.012 60);
+  --color-primary: oklch(82% 0.085 68);
+  --color-primary-content: oklch(24% 0.035 45);
+  --color-secondary: oklch(72% 0.14 20);
+  --color-secondary-content: oklch(20% 0.04 20);
+  --color-accent: oklch(82% 0.085 170);
+  --color-accent-content: oklch(23% 0.035 170);
+  --color-neutral: oklch(33% 0.03 35);
+  --color-neutral-content: oklch(95% 0.01 60);
+  --color-warning: oklch(85% 0.14 88);
+  --color-error: oklch(71% 0.185 27);
+  --dl: oklch(83% 0.09 210);
+  --ul: oklch(77% 0.13 54);
+  --glow-strength: 0;
+  --page-glow: 0%;
+  --page-bg: oklch(17.5% 0.018 30);
+  --surface: oklch(24.5% 0.023 34);
+  --surface-solid: oklch(24.5% 0.023 34);
+  --hairline: oklch(92% 0.03 55 / 0.12);
+  --grid-line: transparent;
+}
+:root[data-theme="fengsui-jiangbing"] {
+  --warning-ink: oklch(45% 0.098 76);
+  --ink-muted: 74%;
+  --ink-faint: 70%;
+  --ink-label: 74%;
+}
+:root[data-theme="fengsui-lubian"] {
+  --ink-muted: 68%;
+  --ink-faint: 63%;
+  --ink-label: 65%;
+}
+
+/* The header is a gingerbread roof, dark in both themes, so its own ink is light */
+:root:is([data-theme="fengsui-jiangbing"], [data-theme="fengsui-lubian"]) .fs-header {
+  background: linear-gradient(#5e3522, #4f2c1c);
+  border-bottom-color: transparent;
+  backdrop-filter: none;
+  color: var(--color-base-content);
+  --color-base-100: oklch(33% 0.055 42);
+  --color-base-content: oklch(96% 0.016 75);
+  --surface-solid: oklch(96.5% 0.014 80);
+  --hairline: oklch(96% 0.02 75 / 0.18);
+  --color-primary: oklch(88% 0.065 75);
+  --color-primary-content: oklch(26% 0.04 45);
+  --color-success: oklch(85% 0.12 158);
+  --color-info: oklch(84% 0.08 225);
+  --color-warning: oklch(86% 0.14 82);
+  --color-error: oklch(80% 0.13 25);
+  --ink-muted: 80%;
+  --ink-faint: 76%;
+}
+:root[data-theme="fengsui-lubian"] .fs-header {
+  background: linear-gradient(#40251c, #352018);
+  /* The unread count stays a cranberry with white figures on the roof; on a card the colour is text, so it is lighter there */
+  --color-secondary: oklch(54% 0.18 23);
+  --color-secondary-content: oklch(98% 0.008 60);
+}
+:root:is([data-theme="fengsui-jiangbing"], [data-theme="fengsui-lubian"]) .fs-header .fs-seg button:not(.is-active) {
+  color: color-mix(in oklab, var(--color-base-content) 80%, transparent);
+}
+:root:is([data-theme="fengsui-jiangbing"], [data-theme="fengsui-lubian"]) .fs-header .fs-seg button.is-active {
+  color: oklch(30% 0.05 40);
+}
+
+/* The mark: biscuit arcs by day, icing by night */
+:root:is([data-theme="fengsui-jiangbing"], [data-theme="fengsui-lubian"]) .fs-mark {
+  filter: none;
+  --mark-main: #d79a5f;
+  --mark-echo: #b57b49;
+}
+:root[data-theme="fengsui-lubian"] .fs-mark {
+  --mark-main: #f3ebe5;
+  --mark-echo: #b9a79d;
+}
+:root[data-theme="fengsui-jiangbing"] #loginView .fs-mark {
+  --mark-main: #b0713c;
+  --mark-echo: #cf9f70;
+}
+
+/* Read messages, the shortcut hint and amber tags keep enough ink to read */
+:root:is([data-theme="fengsui-jiangbing"], [data-theme="fengsui-lubian"]) #smsListPane .text-base-content\/50 {
+  color: color-mix(in oklab, var(--color-base-content) var(--ink-faint), transparent);
+}
+:root:is([data-theme="fengsui-jiangbing"], [data-theme="fengsui-lubian"]) .kbd.opacity-60 {
+  opacity: 0.85;
+}
+:root[data-theme="fengsui-jiangbing"] :is(.fs-badge:is([data-kind="warn"], [data-kind="wifi24"]), .fs-pill[data-tone="warn"]) {
+  color: var(--warning-ink);
+}
+/* ==== gingerbread + fireside: end ==== */

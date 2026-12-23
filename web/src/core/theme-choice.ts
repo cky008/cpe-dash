@@ -1,4 +1,5 @@
 import { type CustomTheme, DEFAULT_CUSTOM_THEMES, type Preferences, THEMES, THEME_META, type ThemeId, type ThemeScheme, effectiveTheme } from "./prefs.ts";
+import { type SeasonChoice, type SeasonView, editionOf, seasonalTheme } from "./seasonal.ts";
 
 /**
  * What the appearance dialog's controls change, as pure functions over the preferences: the picker
@@ -8,11 +9,11 @@ import { type CustomTheme, DEFAULT_CUSTOM_THEMES, type Preferences, THEMES, THEM
 export type ThemeSlot = "day" | "night";
 export type ThemeChoice = Pick<Preferences, "theme" | "dayTheme" | "nightTheme" | "followSystem">;
 
-/** Palettes grouped as the picker lists them; built-in order follows `THEMES`. */
-export function themeGroups(): { light: ThemeId[]; dark: ThemeId[]; custom: ThemeId[] } {
+/** Palettes grouped as the picker lists them; built-in order follows `THEMES`. `offered` leaves out seasonal ones that are not on. */
+export function themeGroups(offered: (id: ThemeId) => boolean): { light: ThemeId[]; dark: ThemeId[]; custom: ThemeId[] } {
   return {
-    light: THEMES.filter((id) => THEME_META[id].scheme === "light"),
-    dark: THEMES.filter((id) => THEME_META[id].scheme === "dark"),
+    light: THEMES.filter((id) => THEME_META[id].scheme === "light" && offered(id)),
+    dark: THEMES.filter((id) => THEME_META[id].scheme === "dark" && offered(id)),
     custom: THEMES.filter((id) => THEME_META[id].scheme === null),
   };
 }
@@ -27,6 +28,26 @@ export function selectedTheme(prefs: ThemeChoice, slot: ThemeSlot): ThemeId {
 export function chooseTheme(prefs: ThemeChoice, slot: ThemeSlot, id: ThemeId): Partial<ThemeChoice> {
   if (!prefs.followSystem) return { theme: id };
   return slot === "day" ? { dayTheme: id } : { nightTheme: id };
+}
+
+/** The theme the picker shows as chosen for a slot: the seasonal one while it lies over the person's own. */
+export function shownTheme(prefs: ThemeChoice & Pick<Preferences, "customTheme">, slot: ThemeSlot, view: SeasonView): ThemeId {
+  const own = selectedTheme(prefs, slot);
+  return seasonalTheme(own, prefs.customTheme, view) ?? own;
+}
+
+/**
+ * What a click on a theme does: the preferences it changes, and during a season whether the seasonal themes stay on
+ * (`undefined`: no season, nothing to say). A seasonal theme that is only on loan is never saved as the person's own.
+ */
+export function pickTheme(prefs: ThemeChoice & Pick<Preferences, "customTheme">, slot: ThemeSlot, id: ThemeId, view: SeasonView): { changes: Partial<ThemeChoice>; season?: SeasonChoice } {
+  const edition = view.season?.edition.id;
+  if (edition === undefined) return { changes: chooseTheme(prefs, slot, id) };
+  if (editionOf(id)?.id !== edition) return { changes: chooseTheme(prefs, slot, id), season: "off" };
+  if (view.unlocked.includes(edition)) return { changes: chooseTheme(prefs, slot, id), season: null };
+  // The one that matches their own light or dark simply goes on following it
+  const follows = seasonalTheme(selectedTheme(prefs, slot), prefs.customTheme, { ...view, choice: null }) === id;
+  return { changes: {}, season: follows ? null : id };
 }
 
 /**

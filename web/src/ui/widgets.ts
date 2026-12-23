@@ -45,7 +45,7 @@ export function unavailableState(t: (key: "dev.unavailable" | "dev.unavailable_c
 export function emptyState(iconName: string, title: string, hint?: string): HTMLElement {
   return h(
     "div",
-    { class: "flex flex-col items-center justify-center text-center gap-2 py-10 px-6 anim-fade" },
+    { class: "flex flex-col items-center justify-center text-center gap-2 py-10 px-6 anim-fade fs-empty", data: { empty: iconName } },
     icon(iconName, "text-3xl faint"),
     h("div", { class: "text-sm muted" }, title),
     hint ? h("div", { class: "text-xs faint max-w-sm" }, hint) : null

@@ -113,6 +113,8 @@ See device names, connection types, IP addresses, link speeds and DHCP leases. A
 
 Switch between Chinese and English and choose a theme in the top right corner. FengSui includes 14 themes (7 light and 7 dark). When following the system appearance, you can pick separate themes for day and night, or create a custom theme using three colors; the editor warns when the text or the primary colour would be hard to read, or when the light or dark mode does not match the background, and offers the matching mode. Preferences are saved only in your browser.
 
+From 24 December to 1 January the console puts on its Christmas themes: **Holly** if yours is dark, **Snow Letter** if it is light. Your own theme and accent are kept. Choose the button to switch back in **Settings → Appearance** and they stay for the rest of the season. If your own theme is already a Christmas theme, it stays, unless that year brings a new design. While a Christmas theme is on, you can turn off the falling snow there too. Easter eggs are hidden in the console: find one to keep both themes all year, and find them all to add **Fireside** and **Gingerbread**.
+
 ## Add to your home screen
 
 On a phone, the console can sit on the home screen like an app. On iPhone and iPad, open it in Safari, tap Share, then **Add to Home Screen**; this works over plain HTTP too. Chrome and Edge offer **Install** only over HTTPS, so open the console through an [HTTPS reverse proxy](security.md#access-behind-a-reverse-proxy) first.

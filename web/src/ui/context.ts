@@ -3,6 +3,7 @@ import type { ToastTone } from "../core/feedback.ts";
 import type { MessageParams, Translator } from "../core/i18n.ts";
 import type { KeyValueStorage, Preferences } from "../core/prefs.ts";
 import type { PrivacyState } from "../core/privacy.ts";
+import type { SeasonChoice, SeasonView } from "../core/seasonal.ts";
 import type { Store } from "../core/store.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
@@ -20,6 +21,12 @@ export interface ConfirmOptions {
   check?: { label: string; checked: boolean; onChange: (checked: boolean) => void };
 }
 
+/** A button in a toast, for something that is also on a page. */
+export interface ToastAction {
+  label: string;
+  run: () => void;
+}
+
 /** Services every view receives; views never reach for globals. */
 export interface AppContext {
   /** Load a panel and its language together before mounting. */
@@ -33,7 +40,9 @@ export interface AppContext {
   privacy: PrivacyState;
   prefs: Preferences;
   storage: KeyValueStorage;
-  toast(message: string, tone?: ToastTone): void;
+  toast(message: string, tone?: ToastTone, action?: ToastAction): void;
+  /** The seasonal themes (core/seasonal.ts): what is on today, and switching them off or on again for this season. */
+  season: { view(): SeasonView; choose(choice: SeasonChoice): void };
   confirm(options: ConfirmOptions): Promise<boolean>;
   /** Localized description of any thrown value (ApiError kinds first). */
   describeError(error: unknown): string;

@@ -18,6 +18,7 @@ import {
   savePreference,
   themeScheme,
 } from "../web/src/core/prefs.ts";
+import { bonusOf, editionOf } from "../web/src/core/seasonal.ts";
 import { chooseTheme, currentSlot, selectedTheme, setFollowSystem, switchCustomScheme, themeGroups } from "../web/src/core/theme-choice.ts";
 
 class MemoryStorage implements KeyValueStorage {
@@ -195,13 +196,15 @@ describe("web core: theme preferences", () => {
 });
 
 describe("web core: theme picker choices", () => {
-  it("groups seven light and seven dark palettes plus the custom one", () => {
-    const groups = themeGroups();
+  it("groups seven light and seven dark palettes plus the custom one, and the seasonal and bonus pairs only while they are offered", () => {
+    const groups = themeGroups((id) => !editionOf(id) && !bonusOf(id));
     assert.equal(groups.light.length, 7);
     assert.equal(groups.dark.length, 7);
     assert.deepEqual(groups.custom, ["fengsui-custom"]);
     assert.equal(groups.light[0], "fengsui-sujian");
     assert.equal(groups.dark[0], "fengsui-sujian-ye");
+    const season = themeGroups(() => true);
+    assert.deepEqual([season.light.slice(7), season.dark.slice(7)], [["fengsui-xuejian", "fengsui-jiangbing"], ["fengsui-dongqing", "fengsui-lubian"]]);
   });
 
   it("edits the day or night theme while following the system, the fixed theme otherwise", () => {

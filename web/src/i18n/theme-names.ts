@@ -1,4 +1,5 @@
 import type { Locale } from "../core/i18n.ts";
+import type { BonusEditionId, FestivalId } from "../core/seasonal.ts";
 import type { AccentId, ThemeFamily, ThemeId } from "../core/prefs.ts";
 
 export const THEME_NAMES: Readonly<Record<Locale, Readonly<Record<ThemeId, string>>>> = {
@@ -10,6 +11,8 @@ export const THEME_NAMES: Readonly<Record<Locale, Readonly<Record<ThemeId, strin
     "fengsui-wakatake": "若竹",
     "fengsui-suzhi": "素纸",
     "fengsui-chenxi": "晨曦",
+    "fengsui-xuejian": "雪笺",
+    "fengsui-jiangbing": "姜饼",
     "fengsui-sujian-ye": "素笺·夜",
     "fengsui-sumi": "墨",
     "fengsui-dailan": "黛蓝",
@@ -17,6 +20,8 @@ export const THEME_NAMES: Readonly<Record<Locale, Readonly<Record<ThemeId, strin
     "fengsui-yozakura": "夜樱",
     "fengsui-jiye": "极夜",
     "fengsui-ziming": "紫溟",
+    "fengsui-dongqing": "冬青",
+    "fengsui-lubian": "炉边",
     "fengsui-custom": "自定义",
   },
   en: {
@@ -27,6 +32,8 @@ export const THEME_NAMES: Readonly<Record<Locale, Readonly<Record<ThemeId, strin
     "fengsui-wakatake": "Wakatake",
     "fengsui-suzhi": "Paper",
     "fengsui-chenxi": "Dawn",
+    "fengsui-xuejian": "Snow Letter",
+    "fengsui-jiangbing": "Gingerbread",
     "fengsui-sujian-ye": "Sujian Night",
     "fengsui-sumi": "Sumi",
     "fengsui-dailan": "Indigo Ink",
@@ -34,6 +41,8 @@ export const THEME_NAMES: Readonly<Record<Locale, Readonly<Record<ThemeId, strin
     "fengsui-yozakura": "Yozakura",
     "fengsui-jiye": "Polar Night",
     "fengsui-ziming": "Violet Abyss",
+    "fengsui-dongqing": "Holly",
+    "fengsui-lubian": "Fireside",
     "fengsui-custom": "Custom",
   },
 };
@@ -71,3 +80,23 @@ export const ACCENT_NAMES: Readonly<Record<Locale, Readonly<Record<AccentId, str
     custom: "Custom",
   },
 };
+
+export const FESTIVAL_NAMES: Readonly<Record<Locale, Readonly<Record<string, string> & Record<FestivalId, string>>>> = {
+  "zh-CN": { christmas: "圣诞" },
+  en: { christmas: "Christmas" },
+};
+
+/** What each festival, and each edition's bonus pair, calls its moving decoration, for the switch in Settings → Appearance. */
+export const FESTIVE_MOTION_NAMES: Readonly<Record<Locale, Readonly<Record<FestivalId | BonusEditionId, string>>>> = {
+  "zh-CN": { christmas: "飘雪", "christmas-2026": "动态装饰" },
+  en: { christmas: "Falling snow", "christmas-2026": "Moving decorations" },
+};
+export const FESTIVE_MOTION_HINTS: Readonly<Record<Locale, Readonly<Record<FestivalId | BonusEditionId, string>>>> = {
+  "zh-CN": { christmas: "背景里慢慢落下的雪。关掉后主题和其他装饰不变。", "christmas-2026": "会慢慢动的小装饰，比如炉火。关掉后主题和其他装饰不变。" },
+  en: { christmas: "Slow snowfall in the background. The theme and other decorations stay.", "christmas-2026": "Decorations that move slowly, such as the fire. The theme and other decorations stay." },
+};
+
+/** A day without its year: 1 月 1 日, 1 January. */
+export function dayName(locale: Locale, date: Date): string {
+  return locale === "en" ? new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long" }).format(date) : `${date.getMonth() + 1} 月 ${date.getDate()} 日`;
+}

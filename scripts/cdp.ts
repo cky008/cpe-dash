@@ -282,14 +282,21 @@ const FAIL_ON_POLICY_VIOLATION = `addEventListener("securitypolicyviolation", (e
   throw new Error("Content-Security-Policy refused " + (e.blockedURI || "inline") + " (" + e.effectiveDirective + ") at " + (e.sourceFile || "the page") + ":" + e.lineNumber);
 }, true);`;
 
-/** A new tab, attached, with page and runtime events on, failing on any Content-Security-Policy violation. */
-export async function openPage(chrome: ChromeHandle): Promise<Page> {
+/** Every season's themes off (web/src/core/seasonal.ts), so tests and pictures come out the same on any date. */
+const NO_SEASON = `try { localStorage.setItem("fengsui.season", "off"); } catch { /* about:blank has no storage */ }`;
+
+/**
+ * A new tab, attached, with page and runtime events on, failing on any Content-Security-Policy violation. It never shows
+ * a seasonal theme over the saved one, whatever the date, unless `seasonal` asks for what a visitor would see.
+ */
+export async function openPage(chrome: ChromeHandle, { seasonal = false } = {}): Promise<Page> {
   const { targetId } = await chrome.cdp.send<{ targetId: string }>("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await chrome.cdp.send<{ sessionId: string }>("Target.attachToTarget", { targetId, flatten: true });
   const page = new Page(chrome.cdp, sessionId);
   await page.send("Page.enable");
   await page.send("Runtime.enable");
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: FAIL_ON_POLICY_VIOLATION });
+  if (!seasonal) await page.send("Page.addScriptToEvaluateOnNewDocument", { source: NO_SEASON });
   return page;
 }
 

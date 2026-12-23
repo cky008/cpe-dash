@@ -10,7 +10,7 @@ export function reportSeason(now: number): number | null {
 /** A new release may add an exact edition. Otherwise one drawing serves the cover,
  * every chapter and the detail pages across both months. Store only a year number. */
 export function yearTemplatePicker<T extends { year: number }>(
-  templates: readonly T[], storage: Pick<KeyValueStorage, "getItem" | "setItem">, draw = Math.random,
+  templates: readonly T[], storage: Pick<KeyValueStorage, "getItem" | "setItem">, draw = Math.random, prefix = "fengsui.yearTemplate.",
 ): (year: number) => T | undefined {
   const picked = new Map<number, T>();
   return year => {
@@ -20,7 +20,7 @@ export function yearTemplatePicker<T extends { year: number }>(
     if (previous) return previous;
     const eligible = templates.filter(template => template.year < year);
     if (!eligible.length) return undefined;
-    const key = "fengsui.yearTemplate." + year;
+    const key = prefix + year;
     let saved: string | null = null;
     try { saved = storage.getItem(key); } catch { /* Per-tab choice only. */ }
     const known = eligible.find(template => String(template.year) === saved);

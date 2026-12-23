@@ -7,7 +7,6 @@ import {
   type CustomTheme,
   DEFAULT_CUSTOM_THEMES,
   type Preferences,
-  THEMES,
   THEME_META,
   type ThemeId,
   type ThemeScheme,
@@ -16,9 +15,10 @@ import {
   savePreference,
   themeScheme,
 } from "../core/prefs.ts";
-import { type ThemeChoice, type ThemeSlot, chooseTheme, currentSlot, selectedTheme, setFollowSystem, switchCustomScheme, themeGroups } from "../core/theme-choice.ts";
+import { type ThemeChoice, type ThemeSlot, currentSlot, pickTheme, selectedTheme, setFollowSystem, shownTheme, switchCustomScheme, themeGroups } from "../core/theme-choice.ts";
+import { type SeasonView, bonusOf, editionOf, festiveMotionOn, themeLimited, themeOffered } from "../core/seasonal.ts";
 import type { AppearanceTextKey } from "../i18n/appearance.ts";
-import { ACCENT_NAMES, THEME_NAMES, FAMILY_NAMES } from "../i18n/theme-names.ts";
+import { ACCENT_NAMES, THEME_NAMES, FAMILY_NAMES, FESTIVE_MOTION_HINTS, FESTIVE_MOTION_NAMES, dayName } from "../i18n/theme-names.ts";
 import type { AppContext } from "./context.ts";
 import { byId, h, icon, modalBackdrop, mount } from "./dom.ts";
 import { applyTheme, systemIsDark } from "./theme.ts";
@@ -41,7 +41,7 @@ const CUSTOM_FIELDS = ["background", "text", "primary"] as const satisfies Reado
 type CustomField = (typeof CUSTOM_FIELDS)[number];
 
 /** The appearance dialog (a lazy chunk); `theme.ts` keeps the page in sync with the preferences. */
-export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) => Promise<void>): { open(): void } {
+export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) => Promise<void>): { open(): void; refresh(): void } {
   const dialog = byId<HTMLDialogElement>("appearanceDialog");
   const t = (key: AppearanceTextKey, params?: MessageParams): string => interpolate(ctx.words.appearance[key], params);
   let slot: ThemeSlot = currentSlot(systemIsDark());
@@ -83,18 +83,42 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
     });
     return input;
   };
+  /** The moving part of the seasonal or bonus theme that is on; nothing under any other theme. */
+  const motionSwitch = (): HTMLElement | null => {
+    const theme = document.documentElement.dataset["theme"];
+    const words = editionOf(theme)?.festival ?? bonusOf(theme)?.id;
+    if (!words) return null;
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const input = h("input", { class: "toggle toggle-sm toggle-primary", attrs: { type: "checkbox", role: "switch", "data-festive-motion-toggle": "", "aria-describedby": "festiveMotionHint" } });
+    input.checked = festiveMotionOn(ctx.prefs.festiveMotion, reduced);
+    input.disabled = reduced;
+    input.addEventListener("change", () => {
+      save({ festiveMotion: input.checked });
+      // The edition's module watches this
+      document.documentElement.dataset["festiveMotion"] = input.checked ? "on" : "off";
+    });
+    return h(
+      "div",
+      null,
+      h("label", { class: "flex items-center justify-between gap-3 cursor-pointer" }, h("span", { class: "text-sm" }, FESTIVE_MOTION_NAMES[ctx.tr.locale][words]), input),
+      h("p", { class: "text-xs muted mt-1", attrs: { id: "festiveMotionHint" } }, reduced ? t("reduced_motion") : FESTIVE_MOTION_HINTS[ctx.tr.locale][words])
+    );
+  };
+  const show = (animate: boolean): void => applyTheme(ctx.prefs, animate, ctx.season.view());
   const themeName = (id: ThemeId): string => THEME_NAMES[ctx.tr.locale][id];
 
-  const themeCard = (id: ThemeId): HTMLElement => {
+  const themeCard = (id: ThemeId, view: SeasonView): HTMLElement => {
     const prefs = ctx.prefs;
     const badges = prefs.followSystem
-      ? [prefs.dayTheme === id ? "sun" : null, prefs.nightTheme === id ? "moon" : null].filter((b): b is string => b !== null)
+      ? [shownTheme(prefs, "day", view) === id ? "sun" : null, shownTheme(prefs, "night", view) === id ? "moon" : null].filter((b): b is string => b !== null)
       : [];
+    const shown = shownTheme(prefs, slot, view);
+    const own = id !== shown && id === selectedTheme(choice(), slot);
     return h(
       "button",
       {
-        class: `theme-card ${id === selectedTheme(choice(), slot) ? "is-selected" : ""}`,
-        attrs: { type: "button", "aria-pressed": String(id === selectedTheme(choice(), slot)) },
+        class: `theme-card ${id === shown ? "is-selected" : ""}`,
+        attrs: { type: "button", "aria-pressed": String(id === shown) },
         data: { themeOption: id },
       },
       h(
@@ -114,15 +138,16 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
           h("div", { class: "h-1 w-5/6 rounded-full bg-base-content/15" }),
           h("div", { class: "mt-auto self-end h-2.5 w-7 rounded-full bg-primary" })
         ),
-        badges.length > 0 ? h("span", { class: "slot-badges" }, ...badges.map((b) => h("span", { class: "slot-badge" }, icon(b)))) : null
+        badges.length > 0 ? h("span", { class: "slot-badges" }, ...badges.map((b) => h("span", { class: "slot-badge" }, icon(b)))) : null,
+        themeLimited(id, view) ? h("span", { class: "absolute top-1 left-1 rounded-full px-1.5 text-[0.625rem] leading-4 bg-secondary text-secondary-content" }, t("limited")) : null
       ),
       h("span", { class: "theme-name" }, themeName(id)),
-      h("span", { class: "theme-family" }, FAMILY_NAMES[ctx.tr.locale][THEME_META[id].family])
+      own ? h("span", { class: "text-[0.6875rem] leading-tight font-medium text-primary", data: { ownTheme: "" } }, t("own_theme")) : h("span", { class: "theme-family" }, FAMILY_NAMES[ctx.tr.locale][THEME_META[id].family])
     );
   };
 
-  const group = (label: string, ids: ReadonlyArray<ThemeId>): HTMLElement =>
-    h("div", null, h("div", { class: "text-[0.6875rem] faint mb-2" }, label), h("div", { class: "grid grid-cols-3 sm:grid-cols-4 gap-x-3 gap-y-3.5" }, ...ids.map(themeCard)));
+  const group = (label: string, ids: ReadonlyArray<ThemeId>, view: SeasonView): HTMLElement =>
+    h("div", null, h("div", { class: "text-[0.6875rem] faint mb-2" }, label), h("div", { class: "grid grid-cols-3 sm:grid-cols-4 gap-x-3 gap-y-3.5" }, ...ids.map((id) => themeCard(id, view))));
 
   /** What would make the custom theme hard to read; a mode that does not match the background comes with a one-tap switch. */
   const contrastNotes = (custom: CustomTheme): HTMLElement[] =>
@@ -210,15 +235,19 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
 
   const render = (): void => {
     const prefs = ctx.prefs;
-    const groups = themeGroups();
-    const editing = selectedTheme(choice(), slot);
+    const view = ctx.season.view();
+    const groups = themeGroups((id) => themeOffered(id, view));
+    const editing = shownTheme(prefs, slot, view);
+    /** The seasonal pair lies over the person's own theme (in the slot being edited). */
+    const lent = editing !== selectedTheme(choice(), slot);
+    const limited = [...groups.light, ...groups.dark].some((id) => themeLimited(id, view));
     const modes: Array<[boolean, AppearanceTextKey]> = [
       [true, "mode_system"],
       [false, "mode_fixed"],
     ];
     const slots: Array<[ThemeSlot, string, AppearanceTextKey, ThemeId]> = [
-      ["day", "sun", "slot_day", prefs.dayTheme],
-      ["night", "moon", "slot_night", prefs.nightTheme],
+      ["day", "sun", "slot_day", shownTheme(prefs, "day", view)],
+      ["night", "moon", "slot_night", shownTheme(prefs, "night", view)],
     ];
     const languages: Array<[Locale, string]> = [
       ["zh-CN", "简体中文"],
@@ -237,7 +266,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
             "div",
             null,
             h("h3", { class: "text-lg font-bold serif" }, t("title")),
-            h("p", { class: "text-xs muted mt-0.5" }, t("subtitle", { themes: THEMES.length - 1, accents: ACCENTS.length - 2 }))
+            h("p", { class: "text-xs muted mt-0.5" }, t("subtitle", { themes: groups.light.length + groups.dark.length, accents: ACCENTS.length - 2 }))
           ),
           h("form", { attrs: { method: "dialog" } }, h("button", { class: "btn btn-ghost btn-sm btn-circle", attrs: { "aria-label": t("close") } }, icon("x", "text-base")))
         ),
@@ -271,9 +300,18 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
               )
             : null,
           h("p", { class: "text-xs muted" }, prefs.followSystem ? t("hint_system", { slot: t(slot === "day" ? "slot_day" : "slot_night") }) : t("hint_fixed")),
-          group(t("group_light"), groups.light),
-          group(t("group_dark"), groups.dark),
-          h("div", null, group(t("group_custom"), groups.custom), editing === CUSTOM_THEME ? customEditor() : null)
+          group(t("group_light"), groups.light, view),
+          group(t("group_dark"), groups.dark, view),
+          limited || lent
+            ? h(
+                "div",
+                { class: "space-y-2", data: { seasonNote: "" } },
+                limited && view.season ? h("p", { class: "text-xs muted" }, t("limited_note", { date: dayName(ctx.tr.locale, view.season.lastDay) })) : null,
+                lent ? h("button", { class: "btn btn-sm btn-outline", attrs: { type: "button" }, data: { ownLook: "" } }, t("own_look")) : null
+              )
+            : null,
+          motionSwitch(),
+          h("div", null, group(t("group_custom"), groups.custom, view), editing === CUSTOM_THEME ? customEditor() : null)
         ),
         h(
           "section",
@@ -285,7 +323,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
             h("span", { class: "text-xs font-medium text-primary", data: { accentName: "1" } }, ACCENT_NAMES[ctx.tr.locale][prefs.accent])
           ),
           h("div", { class: "flex flex-wrap gap-3", attrs: { role: "group", "aria-label": t("accent") } }, ...accentSwatches()),
-          h("p", { class: "text-[0.6875rem] faint mt-2.5" }, t("accent_hint"))
+          h("p", { class: "text-[0.6875rem] faint mt-2.5" }, t(lent ? "accent_season" : "accent_hint"))
         ),
         h(
           "section",
@@ -354,7 +392,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
 
   const setCustomTheme = (custom: CustomTheme, animate: boolean): void => {
     save({ customTheme: custom });
-    applyTheme(ctx.prefs, animate);
+    show(animate);
   };
 
   dialog.addEventListener("click", (event) => {
@@ -380,19 +418,24 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
         button.classList.toggle("btn-ghost", !selected);
       }
     } else if (isThemeId(theme)) {
-      save(chooseTheme(choice(), slot, theme));
-      applyTheme(ctx.prefs, true);
+      const picked = pickTheme(ctx.prefs, slot, theme, ctx.season.view());
+      save(picked.changes);
+      if (picked.season !== undefined) ctx.season.choose(picked.season);
+      else show(true);
+      render();
+    } else if (el?.closest("[data-own-look]")) {
+      ctx.season.choose("off");
       render();
     } else if (isAccentId(accent)) {
       save({ accent });
-      applyTheme(ctx.prefs, true);
+      show(true);
       // The custom swatch is a <label>: its colour picker opens on this click, so update in place
       if (accent === "custom") markAccent();
       else render();
     } else if (follow === "1" || follow === "0") {
       save(setFollowSystem(choice(), follow === "1", systemIsDark()));
       slot = currentSlot(systemIsDark());
-      applyTheme(ctx.prefs, true);
+      show(true);
       render();
     } else if (slotOption === "day" || slotOption === "night") {
       slot = slotOption;
@@ -423,7 +466,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
       if (note) note.replaceChildren(...contrastNotes(ctx.prefs.customTheme));
     } else if (el.dataset["accentColor"]) {
       save({ accent: "custom", accentColor: value });
-      applyTheme(ctx.prefs, false);
+      show(false);
       markAccent();
     }
   });
@@ -433,6 +476,7 @@ export function mountAppearance(ctx: AppContext, switchLocale: (locale: Locale) 
   });
 
   return {
+    refresh: render,
     open: () => {
       slot = currentSlot(systemIsDark());
       render();

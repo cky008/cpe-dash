@@ -2,7 +2,7 @@ import { ApiError, type ApiErrorKind } from "../core/api.ts";
 import { TOAST_DURATION_MS, type ToastTone, serialQueue, toastDuration, toastToEvict } from "../core/feedback.ts";
 import type { Translator } from "../core/i18n.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
-import type { ConfirmOptions } from "./context.ts";
+import type { ConfirmOptions, ToastAction } from "./context.ts";
 import { byId, h, icon } from "./dom.ts";
 
 const TOAST_ICONS: Readonly<Record<ToastTone, [string, string]>> = {
@@ -80,6 +80,8 @@ export function watchDialogsForToasts(added?: HTMLDialogElement): void {
   added?.addEventListener("close", () => observer.disconnect(), { once: true });
 }
 
+const ACTION_TOAST_MS = 15_000;
+
 function removeToast(item: HTMLElement): void {
   toastTimers.get(item)?.();
   toastTimers.delete(item);
@@ -99,7 +101,7 @@ export function clearSuccessToasts(): void {
  * longer for a warning or an error and for a long message, pauses while the pointer or the focus is on
  * it, and can be closed. The same notice again replaces the one on screen instead of stacking.
  */
-export function showToast(tr: Translator<MessageKey>, message: string, tone: ToastTone = "info"): void {
+export function showToast(tr: Translator<MessageKey>, message: string, tone: ToastTone = "info", action?: ToastAction): void {
   const host = toastHost();
   for (const other of host.querySelectorAll<HTMLElement>(":scope > .toast-item")) {
     if (other.dataset["message"] === message && other.dataset["tone"] === tone) removeToast(other);
@@ -113,6 +115,9 @@ export function showToast(tr: Translator<MessageKey>, message: string, tone: Toa
     icon(name, `text-base ${color}`),
     kindKey ? h("span", { class: "sr-only" }, tr.t(kindKey)) : null,
     h("span", { class: "min-w-0" }, message),
+    action
+      ? h("button", { class: "btn btn-xs btn-primary shrink-0", attrs: { type: "button" }, on: { click: () => { removeToast(item); action.run(); } } }, action.label)
+      : null,
     close
   );
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -140,7 +145,8 @@ export function showToast(tr: Translator<MessageKey>, message: string, tone: Toa
   close.addEventListener("click", () => removeToast(item));
   toastTimers.set(item, pause);
   host.appendChild(item);
-  start(toastDuration(tone, message));
+  // One with a button leaves time to reach it
+  start(action ? ACTION_TOAST_MS : toastDuration(tone, message));
   for (;;) {
     const items = [...host.querySelectorAll<HTMLElement>(":scope > .toast-item:not(.is-leaving)")];
     const evict = toastToEvict(items.map((el) => (el.dataset["tone"] ?? "info") as ToastTone));

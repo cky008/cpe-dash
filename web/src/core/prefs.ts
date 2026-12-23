@@ -17,6 +17,8 @@ export const THEMES = [
   "fengsui-wakatake",
   "fengsui-suzhi",
   "fengsui-chenxi",
+  "fengsui-xuejian",
+  "fengsui-jiangbing",
   "fengsui-sujian-ye",
   "fengsui-sumi",
   "fengsui-dailan",
@@ -24,6 +26,8 @@ export const THEMES = [
   "fengsui-yozakura",
   "fengsui-jiye",
   "fengsui-ziming",
+  "fengsui-dongqing",
+  "fengsui-lubian",
   "fengsui-custom",
 ] as const;
 export type ThemeId = (typeof THEMES)[number];
@@ -33,7 +37,7 @@ export type ThemeFamily = "classic" | "china" | "japan" | "fengsui" | "custom";
 
 export const CUSTOM_THEME = "fengsui-custom" satisfies ThemeId;
 
-/** `scheme: null` for the custom theme, whose light / dark side the user picks. */
+/** `scheme: null` for the custom theme, whose light / dark side the user picks. Seasonal themes are listed with their edition in core/seasonal.ts. */
 export const THEME_META: Readonly<Record<ThemeId, { scheme: ThemeScheme | null; family: ThemeFamily }>> = {
   "fengsui-sujian": { scheme: "light", family: "classic" },
   "fengsui-yuebai": { scheme: "light", family: "china" },
@@ -42,6 +46,8 @@ export const THEME_META: Readonly<Record<ThemeId, { scheme: ThemeScheme | null; 
   "fengsui-wakatake": { scheme: "light", family: "japan" },
   "fengsui-suzhi": { scheme: "light", family: "fengsui" },
   "fengsui-chenxi": { scheme: "light", family: "fengsui" },
+  "fengsui-xuejian": { scheme: "light", family: "fengsui" },
+  "fengsui-jiangbing": { scheme: "light", family: "fengsui" },
   "fengsui-sujian-ye": { scheme: "dark", family: "classic" },
   "fengsui-sumi": { scheme: "dark", family: "japan" },
   "fengsui-dailan": { scheme: "dark", family: "china" },
@@ -49,6 +55,8 @@ export const THEME_META: Readonly<Record<ThemeId, { scheme: ThemeScheme | null; 
   "fengsui-yozakura": { scheme: "dark", family: "japan" },
   "fengsui-jiye": { scheme: "dark", family: "fengsui" },
   "fengsui-ziming": { scheme: "dark", family: "fengsui" },
+  "fengsui-dongqing": { scheme: "dark", family: "fengsui" },
+  "fengsui-lubian": { scheme: "dark", family: "fengsui" },
   "fengsui-custom": { scheme: null, family: "custom" },
 };
 
@@ -99,6 +107,8 @@ export interface Preferences {
   singleKeyShortcuts: boolean;
   /** Grey the cards out while their readings are not being updated (Settings → Appearance); off unless turned on. */
   dimStale: boolean;
+  /** The slow moving background of a seasonal theme (Settings → Appearance), whatever the festival. */
+  festiveMotion: boolean;
 }
 
 export const DEFAULT_PREFERENCES: Readonly<Preferences> = {
@@ -116,6 +126,7 @@ export const DEFAULT_PREFERENCES: Readonly<Preferences> = {
   maskOnOpen: true,
   singleKeyShortcuts: true,
   dimStale: false,
+  festiveMotion: true,
 };
 
 /** Storage keys; shared with the pre-paint boot script so the first frame already has the theme. */
@@ -134,6 +145,7 @@ export const PREF_KEYS = {
   maskOnOpen: "fengsui.maskOnOpen",
   singleKeyShortcuts: "fengsui.singleKeyShortcuts",
   dimStale: "fengsui.dimStale",
+  festiveMotion: "fengsui.festiveMotion",
 } as const satisfies Record<keyof Preferences, string>;
 
 export interface KeyValueStorage {
@@ -201,6 +213,7 @@ export function loadPreferences(storage: KeyValueStorage): Preferences {
     maskOnOpen: safeGet(storage, PREF_KEYS.maskOnOpen) !== "0",
     singleKeyShortcuts: safeGet(storage, PREF_KEYS.singleKeyShortcuts) !== "0",
     dimStale: safeGet(storage, PREF_KEYS.dimStale) === "1",
+    festiveMotion: safeGet(storage, PREF_KEYS.festiveMotion) !== "0",
   };
 }
 

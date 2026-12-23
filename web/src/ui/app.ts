@@ -8,6 +8,7 @@ import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
 import { closeStreamsForBackForwardCache } from "../core/page-lifecycle.ts";
 import { prefetchOnIntent } from "../core/prefetch.ts";
 import { type KeyValueStorage, loadPreferences, savePreference } from "../core/prefs.ts";
+import { type SeasonChoice, type SeasonView, bonusOf, editionOf, eggPreview, saveSeasonChoice, seasonDay, seasonView, settlePreferences } from "../core/seasonal.ts";
 import { rememberSignedIn } from "../core/preload.ts";
 import { PASSWORD_ONLY, autoEntry, loginLayout, signInResultKey, takeSignInResult } from "../core/sign-in-view.ts";
 import { PrivacyState, maskValue } from "../core/privacy.ts";
@@ -91,7 +92,15 @@ const BROWSER_TRANSPORT: AppTransport = {
 
 export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Promise<void> {
   const storage = browserStorage();
-  const prefs = loadPreferences(storage);
+  const preview = eggPreview(window.location.search, transport.demo === true);
+  const today = (): Date => seasonDay(Date.now(), preview);
+  /** A choice this browser would not store holds in this page. */
+  let unsaved: SeasonChoice | undefined;
+  const season = (): SeasonView => {
+    const view = seasonView(storage, today());
+    return unsaved === undefined ? view : { ...view, choice: unsaved };
+  };
+  const prefs = settlePreferences(loadPreferences(storage), season());
   const initialLocale = detectLocale(prefs.locale, navigator.languages ?? [navigator.language]);
   let handleUnauthorized = (): void => undefined;
   const api = createEndpoints(new ApiClient({ fetchImpl: transport.fetchImpl, onUnauthorized: () => handleUnauthorized() }));
@@ -133,7 +142,17 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     privacy,
     prefs,
     storage,
-    toast: (message, tone) => showToast(tr, message, tone),
+    toast: (message, tone, action) => showToast(tr, message, tone, action),
+    season: {
+      view: season,
+      choose: (choice) => {
+        const on = season().season;
+        unsaved = !on || saveSeasonChoice(storage, on, choice) ? undefined : choice;
+        applyTheme(prefs, true, season());
+        // Switched back from the notice while the picker is open
+        if (byId<HTMLDialogElement>("appearanceDialog").open) void loadAppearance().then((dialog) => dialog.refresh(), ignore);
+      },
+    },
     confirm: (options) => confirmDialog(tr, options),
     describeError: (error) => describeError(tr, error),
     now: () => Date.now(),
@@ -151,8 +170,22 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
     prefs.locale = locale;
     applyI18n(tr);
   });
-  applyTheme(prefs, false);
-  watchSystemTheme(prefs);
+  applyTheme(prefs, false, season());
+  watchSystemTheme(prefs, season);
+  // What a seasonal theme brings along is a chunk of its own; if it does not load, the theme is all there is
+  const root = document.documentElement;
+  const startSeason = (): void => {
+    if (editionOf(root.dataset["theme"]) ?? bonusOf(root.dataset["theme"])) void import("./season.ts").then((m) => m.startSeason(ctx)).catch(() => undefined);
+  };
+  startSeason();
+  new MutationObserver(startSeason).observe(root, { attributes: true, attributeFilter: ["data-theme"] });
+  // A season begins or ends in a page left open overnight, too
+  let date = today().getDate();
+  ctx.onTick(() => {
+    if (date === today().getDate()) return;
+    date = today().getDate();
+    applyTheme(prefs, true, season());
+  });
   nameDialogs();
 
   // Dialogs and drawers are lazy chunks, loaded on first use. A chunk that fails to load (most often one an

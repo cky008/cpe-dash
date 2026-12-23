@@ -617,4 +617,111 @@ describe("the live demo in a browser", () => {
     assert.equal((await page.evaluate<Answer>(api("GET", "/api/telemetry"))).status, 200);
     assert.deepEqual(page.exceptions, []);
   });
+
+  /** A tab on 28 December at noon, saved on the dark Polar Night with a vermilion accent. */
+  async function inSeason(seasonal: boolean): Promise<Page> {
+    assert.ok(chrome, "Chrome is running");
+    const page = await openPage(chrome, { seasonal });
+    await page.send("Page.addScriptToEvaluateOnNewDocument", {
+      source: "const real = Date.now, ahead = new Date(2026, 11, 28, 12).getTime() - real(); Date.now = () => real() + ahead;",
+    });
+    await page.goto(`${base}/`);
+    // The other tabs share this storage and left the setting that keeps seasonal themes away
+    await page.evaluate(`localStorage.clear(); for (const [key, value] of Object.entries({ locale: "en", followSystem: "0", theme: "fengsui-jiye", accent: "cinnabar" })) localStorage.setItem("fengsui." + key, value); true`);
+    await page.goto(`${base}/`);
+    await page.waitUntil("document.querySelector('#operatorCard')?.textContent?.length > 40", "the router's telemetry", 30_000);
+    return page;
+  }
+  const LOOK = "[document.documentElement.dataset.theme, document.documentElement.dataset.accent, localStorage['fengsui.theme'], localStorage['fengsui.accent']].join()";
+  const OWN = "fengsui-jiye,cinnabar,fengsui-jiye,cinnabar";
+
+  it("puts the seasonal theme over the saved one, and one click brings the saved one back for good", async () => {
+    const page = await inSeason(true);
+    assert.equal(await page.evaluate(LOOK), "fengsui-dongqing,default,fengsui-jiye,cinnabar", "the saved theme and accent are not touched");
+    await page.waitUntil("document.querySelector('.xmas')", "the decorations");
+    const decorations = await page.evaluate<{ clickable: number; spoken: number }>(`(() => {
+      const all = [...document.querySelectorAll(".xmas, .xmas *")];
+      return {
+        clickable: all.filter((el) => getComputedStyle(el).pointerEvents !== "none").length,
+        spoken: [...document.querySelectorAll(".xmas")].filter((el) => !el.closest("[aria-hidden=true]")).length,
+      };
+    })()`);
+    assert.deepEqual(decorations, { clickable: 0, spoken: 0 });
+    assert.equal(await page.evaluate("getComputedStyle(document.querySelector('.xmas-fall')).zIndex + getComputedStyle(document.body).isolation"), "-1isolate", "the snow falls behind the page but over its background");
+    await page.waitUntil("document.querySelector('#toasts .btn')", "the notice with its button");
+    await page.click("#toasts .btn");
+    await page.waitUntil(`${LOOK} === ${JSON.stringify(OWN)}`, "the saved look");
+    await page.waitUntil("!document.querySelector('.xmas')", "the decorations to go");
+    await page.goto(`${base}/`);
+    await page.waitUntil("document.querySelector('#operatorCard')?.textContent?.length > 40", "the router's telemetry", 30_000);
+    assert.equal(await page.evaluate(LOOK), OWN, "still the saved look after a reload");
+    assert.deepEqual(page.exceptions, []);
+  });
+
+  it("keeps the pair with the first egg, adds the bonus pair with the last, and takes the main decorations off under it", async () => {
+    const page = await inSeason(true);
+    await page.waitUntil("document.querySelector('.fs-header .fs-mark .xmas')", "the decorated mark");
+    const toast = (text: string) => page.waitUntil(`document.querySelector('#toasts').textContent.includes(${JSON.stringify(text)})`, text);
+    const offered = () => page.evaluate<string[]>("[...document.querySelectorAll('#appearanceDialog [data-theme-option]')].map((el) => el.dataset.themeOption).filter((id) => /jiangbing|lubian/.test(id))");
+    const found = "localStorage['fengsui.foundEggs']";
+
+    await page.evaluate("for (let i = 0; i < 5; i++) document.querySelector('.fs-header .fs-mark').dispatchEvent(new MouseEvent('click', { bubbles: true })); true");
+    await toast("Holly and Snow Letter are now in your themes for good. 1 more hidden.");
+    assert.equal(await page.evaluate(found), "christmas-2026:snow");
+    await page.click('[data-action="open-appearance"]');
+    await page.waitUntil("document.querySelector('#appearanceDialog').open", "the appearance dialog");
+    assert.deepEqual(await offered(), [], "not before every egg is found");
+    await page.evaluate("document.querySelector('#appearanceDialog').close(); document.activeElement?.blur(); true");
+
+    await page.evaluate("for (const key of 'hohoho') document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })); true");
+    await toast("Fireside and Gingerbread are now in your themes too");
+    assert.equal(await page.evaluate(found), "christmas-2026:snow,christmas-2026:sleigh");
+    await page.clickText("#toasts .btn", "Show me");
+    await page.waitUntil("document.querySelector('#appearanceDialog').open", "the appearance dialog");
+    assert.deepEqual(await offered(), ["fengsui-jiangbing", "fengsui-lubian"]);
+
+    await page.click('[data-theme-option="fengsui-lubian"]');
+    await page.waitUntil("document.documentElement.dataset.theme === 'fengsui-lubian' && !document.querySelector('.fs-eggs, .xmas-mark, .xmas-hang')", "the bonus theme without the main pair's decorations");
+    assert.ok(await page.evaluate("document.querySelector('[data-festive-motion-toggle]') !== null"), "the switch for moving decorations stays");
+    assert.equal(await page.evaluate("document.documentElement.dataset.festiveMotion"), "on");
+    await page.click('[data-theme-option="fengsui-jiye"]');
+    await page.waitUntil("document.documentElement.dataset.theme === 'fengsui-jiye' && !document.querySelector('[data-festive-motion-toggle]')", "an ordinary theme without the switch");
+    assert.deepEqual(page.exceptions, []);
+  });
+
+  it("finds the sleigh by a click on the one in the footer or from a search box, and leaves a festive theme of one's own alone", async () => {
+    const page = await inSeason(true);
+    await page.waitUntil("document.querySelector('.fs-header .fs-mark .xmas')", "the decorated mark");
+    // The sleigh that waits in the footer takes no click itself: the click falls on the footer, where it is drawn
+    const clickFooter = (dx: number) =>
+      page.evaluate<string>(`(() => {
+        const box = [...document.querySelectorAll("#appFooter .fs-sleigh")].map((el) => el.getBoundingClientRect()).find((r) => r.width > 0);
+        document.querySelector("#appFooter").dispatchEvent(new MouseEvent("click", { bubbles: true, clientX: box.left + box.width / 2 + ${dx}, clientY: box.top + box.height / 2 }));
+        return localStorage["fengsui.foundEggs"] ?? "";
+      })()`);
+    assert.equal(await clickFooter(-400), "", "not anywhere in the footer");
+    assert.equal(await clickFooter(0), "christmas-2026:sleigh");
+    assert.ok(await page.evaluate("document.documentElement.classList.contains('fs-flown') && document.querySelector('.fs-eggs .fs-sleigh') !== null"), "it leaves the footer and crosses the page");
+    await page.evaluate("localStorage.removeItem('fengsui.foundEggs'); true");
+    await page.click('[data-view="sms"]');
+    await page.waitUntil("document.querySelector('input[type=search]')", "the search box");
+    const typed = (text: string) =>
+      page.evaluate<string>(`(() => { const box = document.querySelector("input[type=search]"); box.value = ${JSON.stringify(text)}; box.dispatchEvent(new Event("input", { bubbles: true })); return localStorage["fengsui.foundEggs"] ?? ""; })()`);
+    assert.equal(await typed("say hohoho"), "", "only the word by itself");
+    assert.equal(await typed(" HoHoHo "), "christmas-2026:sleigh");
+    // Fireside as the saved theme, with every egg found: the season does not put Holly over it
+    await page.evaluate(`localStorage.setItem("fengsui.foundEggs", "christmas-2026:snow,christmas-2026:sleigh"); localStorage.setItem("fengsui.theme", "fengsui-lubian"); localStorage.removeItem("fengsui.season"); true`);
+    await page.goto(`${base}/`);
+    await page.waitUntil("document.querySelector('#operatorCard')?.textContent?.length > 40", "the router's telemetry", 30_000);
+    assert.equal(await page.evaluate("document.documentElement.dataset.theme"), "fengsui-lubian");
+    await page.waitUntil("document.querySelector('.sweet-fire') && !document.querySelector('.xmas-hang')", "Fireside's own decoration, and none of Holly's");
+    assert.deepEqual(page.exceptions, []);
+  });
+
+  it("never shows a seasonal theme to tests and pictures, even during the season", async () => {
+    const page = await inSeason(false);
+    assert.equal(await page.evaluate(LOOK), OWN);
+    assert.equal(await page.evaluate("document.querySelectorAll('.xmas, .fs-eggs').length"), 0);
+    assert.deepEqual(page.exceptions, []);
+  });
 });
