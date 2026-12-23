@@ -48,6 +48,25 @@ export function serialQueue(): <T>(task: () => Promise<T>) => Promise<T> {
 }
 
 /**
+ * A lazily loaded part of the console that did not arrive: most often a chunk an upgraded daemon no longer
+ * serves to a tab left open, sometimes a dropped connection. Browsers word the failure each in their own
+ * way and name the file, which tells the person nothing; the console says one sentence for this error.
+ */
+export class ChunkLoadError extends Error {
+  constructor(cause: unknown) {
+    super("a part of the console did not load", { cause });
+    this.name = "ChunkLoadError";
+  }
+}
+
+/** A dynamic import (or words loaded with one) whose failure is a `ChunkLoadError`. */
+export function loaded<T>(module: Promise<T>): Promise<T> {
+  return module.catch((error: unknown) => {
+    throw error instanceof ChunkLoadError ? error : new ChunkLoadError(error);
+  });
+}
+
+/**
  * A lazily loaded module, loaded once. A load that fails (a chunk the daemon no longer serves after an
  * upgrade, a dropped connection) is not kept: `onError` hears it and the next call loads again.
  */

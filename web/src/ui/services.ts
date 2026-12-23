@@ -1,5 +1,5 @@
 import { ApiError, type ApiErrorKind } from "../core/api.ts";
-import { TOAST_DURATION_MS, type ToastTone, serialQueue, toastDuration, toastToEvict } from "../core/feedback.ts";
+import { ChunkLoadError, TOAST_DURATION_MS, type ToastTone, serialQueue, toastDuration, toastToEvict } from "../core/feedback.ts";
 import type { Translator } from "../core/i18n.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import type { ConfirmOptions, ToastAction } from "./context.ts";
@@ -262,6 +262,7 @@ export function describeError(tr: Translator<MessageKey>, error: unknown): strin
     }
     return tr.t(ERROR_KEYS[error.kind], { message: error.message });
   }
+  if (error instanceof ChunkLoadError) return tr.t("err.reload_after_update");
   return tr.t("err.unknown", { message: error instanceof Error ? error.message : String(error) });
 }
 

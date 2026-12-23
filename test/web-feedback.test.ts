@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { TOAST_DURATION_MS, TOAST_LIMIT, lazyLoad, serialQueue, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
+import { ChunkLoadError, TOAST_DURATION_MS, TOAST_LIMIT, lazyLoad, loaded, serialQueue, toastDuration, toastToEvict } from "../web/src/core/feedback.ts";
 
 describe("the console's toasts", () => {
   it("keep a warning or an error on screen longer than a success, so a failure can be read to the end", () => {
@@ -83,5 +83,20 @@ describe("a lazily loaded panel", () => {
     assert.equal(errors.length, 1);
     assert.equal(await load(), "panel");
     assert.equal(attempts, 2);
+  });
+
+  it("names a part of the console that did not arrive, whatever the browser called the failure, and keeps the cause", async () => {
+    assert.equal(await loaded(Promise.resolve("panel")), "panel");
+    // Chrome, Firefox and Safari each word a failed import in their own way: none of it is shown
+    for (const cause of [new TypeError("Failed to fetch dynamically imported module: https://cpe.example.com/assets/chunk.OLD.js"), new TypeError("error loading dynamically imported module"), new TypeError("Importing a module script failed."), "offline"]) {
+      const error = await loaded(Promise.reject(cause)).then(() => assert.fail("loaded"), (e: unknown) => e);
+      assert.ok(error instanceof ChunkLoadError);
+      assert.equal(error.cause, cause);
+      assert.equal(error.name, "ChunkLoadError");
+      assert.doesNotMatch(error.message, /chunk\.OLD|example\.com/);
+    }
+    // Wrapped once: a panel that loads its words through the same door stays one error
+    const inner = new ChunkLoadError(new Error("404"));
+    assert.equal(await loaded(Promise.reject(inner)).catch((e: unknown) => e), inner);
   });
 });

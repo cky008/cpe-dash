@@ -161,6 +161,61 @@ describe("the console in a browser", () => {
     assert.deepEqual(page.exceptions, []);
   });
 
+  it("says to reload when a part of the console is gone after an upgrade: the LAN, rename and cell-lock buttons in plain words, never in the browser's", async () => {
+    await signIn(page, live());
+    await page.waitUntil("document.querySelector('#topologyCard [data-action=\"lan\"]') && document.querySelector('#topologyCard [data-action=\"nickname\"]') && document.querySelector('#neighborsCard tbody tr')", "the cards");
+    // A tab left open over an upgrade: the page still runs, and the files it has not fetched yet are gone
+    await page.send("Network.enable");
+    await page.send("Network.setBlockedURLs", { urls: ["*/assets/chunk.*"] });
+    try {
+      const press = async (button: string, what: string): Promise<string> => {
+        await page.evaluate("document.querySelectorAll('#toasts .toast-item').forEach((el) => el.remove()); true");
+        await page.evaluate(`${button}.click(); true`);
+        await page.waitUntil("document.querySelector('#toasts .toast-item') !== null", `a notice after ${what}`);
+        return await page.evaluate<string>("document.querySelector('#toasts .toast-item').textContent");
+      };
+      const said = [
+        await press(`document.querySelector('#topologyCard [data-action="lan"]')`, "LAN and security"),
+        await press(`document.querySelector('#topologyCard [data-action="nickname"]')`, "the rename button"),
+        await press(`[...document.querySelectorAll('#neighborsCard button')].find((b) => b.textContent.includes('Manual lock'))`, "the cell lock"),
+      ];
+      for (const text of said) {
+        assert.match(text, /didn't load\. FengSui may have just been updated: reload the page/);
+        assert.doesNotMatch(text, /dynamically imported|chunk\.|Failed to fetch|Operation failed/);
+      }
+    } finally {
+      await page.send("Network.setBlockedURLs", { urls: [] });
+      await page.send("Network.disable");
+    }
+  });
+
+  it("says in its place that the cellular section did not load, keeps the rest of the control drawer, and loads it when the drawer is opened again", async () => {
+    const assets = path.join(ROOT, "dist", "web", "public", "assets");
+    const chunk = fs.readdirSync(assets).filter((name) => name.endsWith(".js") && fs.readFileSync(path.join(assets, name), "utf8").includes("read-cellular"));
+    assert.equal(chunk.length, 1, "the cellular section is one chunk");
+    await signIn(page, live());
+    await page.send("Network.enable");
+    await page.send("Network.setBlockedURLs", { urls: [`*/assets/${chunk[0]!}`] });
+    const note = "document.querySelector('#controlsDialog [data-section=\"cellular\"] [data-cellular-missing]')";
+    try {
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "the control drawer");
+      await page.waitUntil(`${note} !== null`, "the note in the cellular section");
+      assert.match(await page.evaluate<string>(`${note}.textContent`), /reload the page/);
+      assert.ok(await page.evaluate<number>("document.querySelectorAll('#controlsDialog section').length") > 3, "the other sections are there");
+      assert.equal(await page.evaluate<number>("document.querySelectorAll('.fs-toasts .toast-item').length"), 0, "said once, in its place");
+      await closeDialogs(page);
+      await page.send("Network.setBlockedURLs", { urls: [] });
+      await page.click('[data-action="open-controls"]');
+      await page.waitUntil(isOpen("controlsDialog"), "the control drawer again");
+      await page.waitUntil(`${note} === null && document.querySelector('#controlsDialog [data-action="read-cellular"]') !== null`, "the cellular section");
+    } finally {
+      await page.send("Network.setBlockedURLs", { urls: [] });
+      await page.send("Network.disable");
+      await closeDialogs(page);
+    }
+  });
+
   it("keeps status text readable on every palette: warning, success, info and error at 4.5:1 or more on a card", async () => {
     await signIn(page, live());
     const low: string[] = [];

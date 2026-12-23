@@ -2,7 +2,7 @@ import { ApiClient, ApiError } from "../core/api.ts";
 import { RECOVERY_COMMANDS, passwordProblem } from "../core/console-view.ts";
 import { versionLabel } from "../core/device-access-view.ts";
 import { createEndpoints } from "../core/endpoints.ts";
-import { lazyLoad } from "../core/feedback.ts";
+import { lazyLoad, loaded } from "../core/feedback.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
 import { type Locale, Translator, detectLocale } from "../core/i18n.ts";
 import { closeStreamsForBackForwardCache } from "../core/page-lifecycle.ts";
@@ -133,7 +133,7 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
   }, 1000);
 
   const ctx: AppContext = {
-    panel: async module => (await Promise.all([module, panelWords(tr.locale)]))[0],
+    panel: async module => (await Promise.all([loaded(module), loaded(panelWords(tr.locale))]))[0],
     get words() { return panels[tr.locale]!; },
     tr,
     t: (key, params) => tr.t(key, params),

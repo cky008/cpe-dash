@@ -1,5 +1,6 @@
 import type { GlobalTelemetrySnapshot, NeighborCellEntry } from "../../../src/api-contract.ts";
 import { checkCellLockInput, parseBandNumber } from "../../../src/rf-bounds.ts";
+import { loaded } from "../core/feedback.ts";
 import { DASH, formatAgo, formatSigned } from "../core/format.ts";
 import { bandLabel, gaugeFraction, qualityLevel } from "../core/rf.ts";
 import type { CellLockPrefill } from "./cell-lock.ts";
@@ -38,7 +39,7 @@ function servingKeys(telemetry: GlobalTelemetrySnapshot | null): Set<string> {
 
 /** The cell-lock form is a lazy chunk: most visits never open it. */
 function openCellLock(ctx: AppContext, prefill: CellLockPrefill | null): void {
-  void import("./cell-lock.ts").then((m) => m.openCellLockDialog(ctx, prefill));
+  void loaded(import("./cell-lock.ts")).then((m) => m.openCellLockDialog(ctx, prefill), (err: unknown) => ctx.toast(ctx.describeError(err), "error"));
 }
 
 /** 4G / 5G neighbor table with RSRP gradient bars and a guarded "lock to this cell" per row. */

@@ -8,6 +8,7 @@ import type { WriteFeature } from "../../../src/features.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
 import { type ControlsBlock, type EffectNote, type RedialSeen, activatesUnseen, agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../core/controls-block.ts";
 import { experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel } from "../core/device-access-view.ts";
+import { loaded } from "../core/feedback.ts";
 import { bandText, cellLockEffect, driverFamilyOf, lockScopeText, locksNrBands, parseBandText } from "../core/lock-form.ts";
 import { formatAgo, formatClock } from "../core/format.ts";
 import { bandLabel } from "../core/rf.ts";
@@ -647,15 +648,24 @@ export function mountControls(ctx: AppContext): { open(): void } {
   // The cellular settings are a section of their own, loaded when a router has one of them open
   const cellularHost = h("section", { class: "space-y-1", data: { section: "cellular" } });
   let cellularView: ReturnType<(typeof import("./cellular.ts"))["mountCellular"]> | null = null;
-  const cellularSection = (open: ReadonlyArray<WriteFeature>): HTMLElement[] => {
+  // A section that did not load says so once, in its place; opening the drawer again tries again
+  let cellularMissing = false;
+  const cellularSection = (open: ReadonlyArray<WriteFeature>, opening: boolean): HTMLElement[] => {
     const settings = cellularOpen(open);
     if (settings.length === 0) return [];
+    if (opening) cellularMissing = false;
     if (cellularView) cellularView.render(settings);
-    else
-      void import("./cellular.ts").then((m) => {
-        cellularView ??= m.mountCellular(ctx, cellularHost, confirmExperimental);
-        cellularView.render(settings);
-      });
+    else if (!cellularMissing)
+      void loaded(import("./cellular.ts")).then(
+        (m) => {
+          cellularView ??= m.mountCellular(ctx, cellularHost, confirmExperimental);
+          cellularView.render(settings);
+        },
+        (err: unknown) => {
+          cellularMissing = true;
+          cellularHost.replaceChildren(h("p", { class: "text-sm text-warning", attrs: { role: "status" }, data: { cellularMissing: "" } }, ctx.describeError(err)));
+        }
+      );
     return [cellularHost];
   };
 
@@ -764,7 +774,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
       class: "btn btn-sm btn-ghost rounded-lg", attrs: { type: "button" }, data: { action: "upnpMappings" },
     }, ctx.t("lan.upnpMappings"));
     upnpList.addEventListener("click", () => runBusy(upnpList, async () => {
-      try { (await import("./lan.ts")).openLan(ctx, "upnpMappings"); }
+      try { (await loaded(import("./lan.ts"))).openLan(ctx, "upnpMappings"); }
       catch (err) { fail(err); }
     }));
     const editor = firewallEditor(ctx.store.state.scheduler);
@@ -1017,7 +1027,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
     let sections: HTMLElement[];
     if (lockedModel === null) {
       // The verified model's own controls, and the cellular settings open on it
-      sections = [bandSection, selfHealSection, securitySection, wifiSection, antennaSection, ...cellularSection(open), systemSection];
+      sections = [bandSection, selfHealSection, securitySection, wifiSection, antennaSection, ...cellularSection(open, opening), systemSection];
     } else if (open.length === 0) {
       sections = [
         h(
@@ -1048,7 +1058,7 @@ export function mountControls(ctx: AppContext): { open(): void } {
         ...(otherBrand === null && open.includes("securitySwitches") ? [securitySection] : []),
         ...(otherBrand === null && open.includes("wifi") ? [wifiSection] : []),
         ...(open.includes("antenna") ? [otherBrand === null ? antennaSection : experimentalAntennaSection()] : []),
-        ...cellularSection(open),
+        ...cellularSection(open, opening),
         ...(open.some((f) => f === "mobileData" || f === "reconnect" || f === "reboot") ? [experimentalSystemSection(open)] : []),
       ];
     }

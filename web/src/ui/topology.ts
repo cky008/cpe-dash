@@ -1,5 +1,6 @@
 import { accessHosts, normalizeMac } from "../../../src/access-state.ts";
 import type { TerminalAccessMedium, TerminalHostEntry } from "../../../src/api-contract.ts";
+import { lazyLoad, loaded } from "../core/feedback.ts";
 import { DASH, formatAgo, formatCountdown } from "../core/format.ts";
 import type { MessageKey } from "../i18n/zh-CN.ts";
 import { sameRouter, type AppContext } from "./context.ts";
@@ -28,9 +29,10 @@ const MEDIUM: Readonly<Record<TerminalAccessMedium, { key: MessageKey; short: st
 export function mountTopology(ctx: AppContext): void {
   const root = byId("topologyCard");
   let showOffline = false;
-  let accessPanel: Promise<{ open(): void }> | null = null;
   let access: (typeof import("./access.ts"))["topologyAccess"] | null = null;
   const accessModule = () => ctx.panel(import("./access.ts"));
+  // Not kept when it fails, so the next click loads it again and says why it could not
+  const accessPanel = lazyLoad(() => accessModule().then((m) => m.mountAccessPanel(ctx)), (err) => ctx.toast(ctx.describeError(err), "error"));
   let agoLabel: HTMLElement | null = null;
   /** Lease cells to tick each second, with their expiry instant. */
   let leaseCells: Array<{ el: HTMLElement; expiresAtMs: number }> = [];
@@ -57,7 +59,7 @@ export function mountTopology(ctx: AppContext): void {
     button.addEventListener("click", () => runBusy(button, async () => {
       const current = sameRouter(ctx);
       try {
-        const { openLan } = await import("./lan.ts");
+        const { openLan } = await loaded(import("./lan.ts"));
         if (current()) openLan(ctx, host ? "dhcp" : available[0]!, host);
       }
       catch (err) { ctx.toast(ctx.describeError(err), "error"); }
@@ -77,7 +79,7 @@ export function mountTopology(ctx: AppContext): void {
     button.addEventListener("click", () => runBusy(button, async () => {
       const current = sameRouter(ctx);
       try {
-        const { openNickname } = await import("./nickname.ts");
+        const { openNickname } = await loaded(import("./nickname.ts"));
         if (current()) openNickname(ctx, host);
       } catch (err) { ctx.toast(ctx.describeError(err), "error"); }
     }));
@@ -157,10 +159,7 @@ export function mountTopology(ctx: AppContext): void {
     refreshBtn.addEventListener("click", () => refresh(refreshBtn));
     const accessBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("shield"), ctx.t("topo.access"));
     accessBtn.addEventListener("click", () =>
-      runBusy(accessBtn, async () => {
-        accessPanel ??= accessModule().then((m) => m.mountAccessPanel(ctx));
-        (await accessPanel).open();
-      })
+      runBusy(accessBtn, () => accessPanel().then((panel) => panel.open(), () => undefined))
     );
     const offlineToggle = h("input", { class: "toggle toggle-xs", attrs: { type: "checkbox", role: "switch" } });
     offlineToggle.checked = showOffline;

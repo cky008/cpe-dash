@@ -4,6 +4,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+- **A page left open over an upgrade says to reload, in plain words.** Opening **LAN and security**, renaming a device or locking a cell from such a page showed the browser's own error ("Failed to fetch dynamically imported module") or nothing at all. They now say that FengSui may have just been updated and ask you to reload the page, like the other panels. In the controls drawer, a cellular section that did not load says so in its place.
+
 ## [1.12.0] — 2026-12-23
 
 ### Highlights
