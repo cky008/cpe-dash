@@ -1,5 +1,6 @@
 /**
- * Run with node --expose-gc --experimental-strip-types scripts/history-benchmark.ts [compact|standard|detailed|demo]
+ * Run with node --expose-gc --experimental-strip-types scripts/history-benchmark.ts [compact|standard|detailed|longest|demo]
+ * (`longest` is the detailed preset with the five-second and minute periods at the limits a custom setting may reach).
  * Uses only synthetic samples and a private temporary directory. No daemon, router, configuration or network.
  */
 import fs from "node:fs";
@@ -8,7 +9,7 @@ import path from "node:path";
 import { driverTopologySnapshot } from "../src/drivers/hosts.ts";
 import { driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
-import { DAY, HOUR, historyEstimate, historyPreset, historyStart } from "../src/history-retention.ts";
+import { DAY, HOUR, historyEstimate, historyLimits, historyPreset, historyStart } from "../src/history-retention.ts";
 import { backupDataDir } from "../src/maintenance.ts";
 import type { DriverCell } from "../src/protocols/readings.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
@@ -16,10 +17,12 @@ import { EncryptedTimeSeriesStore, historyParts, partPath } from "../src/timeser
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 
 const preset = process.argv[2] ?? "standard";
-if (preset !== "standard" && preset !== "compact" && preset !== "detailed" && preset !== "demo") throw new Error("Unknown preset");
+if (preset !== "standard" && preset !== "compact" && preset !== "detailed" && preset !== "longest" && preset !== "demo") throw new Error("Unknown preset");
 if (!global.gc) throw new Error("Run with --expose-gc to measure retained heap");
 const demo = preset === "demo";
-const policy = historyPreset(preset === "demo" ? "standard" : preset, demo);
+const policy = preset === "longest"
+  ? { ...historyPreset("detailed"), fineHours: historyLimits().fineHours, minuteHours: historyLimits().minuteHours }
+  : historyPreset(preset === "demo" ? "standard" : preset, demo);
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), "fengsui-bench-"));
 const file = (name: string) => path.join(dir, name);
 const filePath = file("timeseries.json");

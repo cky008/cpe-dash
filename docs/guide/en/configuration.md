@@ -126,7 +126,7 @@ See [Band and cell locking](locking.md#rollback).
 | Setting | Default | Description |
 | :--- | :--- | :--- |
 | `STATE_FILE` | `./data/state.json` | Encrypted runtime state (cache, alerts); history uses `timeseries.json` and its encrypted parts alongside it. Inside the container, this is `/app/data/state.json` |
-| `HISTORY_RETENTION_HOURS` | `168` | Initial retention of minute samples (7 days) on first start or upgrade. Once saved, the encrypted history policy takes precedence |
+| `HISTORY_RETENTION_HOURS` | `168` | Initial retention of minute samples (7 days) on first start or upgrade, counted up to 1440 hours. Once saved, the encrypted history policy takes precedence |
 | `STATE_FLUSH_INTERVAL_MS` | `600000` | How often state and the history series are flushed to disk (10 minutes; always flushed on shutdown). If your NAS has disk hibernation enabled and no other writes occur, you can increase this to several hours to avoid waking disks repeatedly |
 
 ### History settings
@@ -135,8 +135,8 @@ Open **Settings → History** and select a preset or edit each duration. The dis
 
 | Records | Compact | Standard | Detailed | Range |
 | :--- | :--- | :--- | :--- | :--- |
-| Every 5 seconds | 3 hours | 3 hours | 24 hours | 3–24 hours |
-| Every minute | 24 hours | 168 hours | 720 hours | 1–720 hours |
+| Every 5 seconds | 3 hours | 3 hours | 24 hours | 3–48 hours |
+| Every minute | 24 hours | 168 hours | 720 hours | 1–1440 hours |
 | Every hour | 1 month | 13 months | 36 months | 1–36 months |
 | Daily | 1 year | 5 years | 10 years | 1–10 years |
 | Device and cell details, set separately | 1 month | 13 months | 36 months | 1–36 months, limited by daily retention |
@@ -148,6 +148,8 @@ Keep the standard 13 months to see individual hours through the end of the year.
 Slow polls allow for delays. For example, with 15-minute polling, readings up to 16 minutes apart can still contribute to usage, rates and time online. Gaps longer than 61 minutes always stay blank, so several hours of usage cannot appear in one hour.
 
 Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. Allow extra space for new parts during a save and for backups. The demo limits are 16 and 12 MiB, with up to 3 hours of five-second readings, 48 hours of minutes, a month of hours and device and cell details, and one year of daily totals.
+
+Everything within the retention periods is held in memory, so the longer you keep, the more memory FengSui uses. Measured with a full history and 16 devices, **Detailed** takes about 150 MiB of memory. Raising the five-second and minute periods to their limits as well (48 and 1440 hours) takes about 200 MiB. More devices take more, and reading the history at start briefly takes about half as much again. The `docker-compose.yml` published with each release gives the container 1 GB of memory, of which Node uses about half for its heap by default.
 
 ### Data analysis and year in review
 

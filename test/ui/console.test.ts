@@ -2058,9 +2058,9 @@ describe("the console in a browser", () => {
     await page.click('[data-history-preset="custom"]');
     const box = `document.querySelector('[data-history-duration="fineHours"]')`;
     const type = (n: number) => page.evaluate(`(() => { const el=${box}; el.value="${n}"; el.dispatchEvent(new Event('input')); })()`);
-    await type(25);
+    await type(49);
     assert.ok(await page.evaluate<boolean>(`document.querySelector('[data-history="save"]').disabled`));
-    assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).innerText`), /3 to 24/);
+    assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).innerText`), /3 to 48/);
     await type(20);
     assert.equal(await page.evaluate<string | null>(`${box}.getAttribute("aria-invalid")`), null);
     assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog').innerText"), /cannot recover detail/);

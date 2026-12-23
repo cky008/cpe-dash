@@ -22,7 +22,9 @@ export interface HistoryPolicy extends Record<DurationKey, number> {
 }
 
 const MIB = 1024 * 1024;
-const NORMAL = { fineHours: 24, minuteHours: 720, hourMonths: 36, dayYears: 10, deviceMonths: 36, cellMonths: 36,
+// Every retained row stays in memory, so these bound the daemon's heap, not only its disk. Five-second and
+// minute rows may be kept twice as long as the longest preset; the size caps are the same as before.
+const NORMAL = { fineHours: 48, minuteHours: 1440, hourMonths: 36, dayYears: 10, deviceMonths: 36, cellMonths: 36,
   maxBytes: 128 * MIB, maxPlainBytes: 192 * MIB };
 const DEMO = { fineHours: 3, minuteHours: 48, hourMonths: 1, dayYears: 1, deviceMonths: 1, cellMonths: 1,
   maxBytes: 16 * MIB, maxPlainBytes: 12 * MIB };

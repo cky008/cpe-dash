@@ -9,7 +9,9 @@ import { TimeSeriesRingBuffer, validLegacySeries, validStoredSlot, type HistoryB
 
 export const TIMESERIES_FORMAT = 2;
 export const HISTORY_PART_VERSION = 1;
-const MAX_PARTS = 800;
+// A history kept as long as the settings allow has about 840 parts (two days of hourly five-second parts,
+// sixty days of six-hour minute parts, three years of weekly and ten years of monthly parts with their journals)
+const MAX_PARTS = 1000;
 const sizes = { ...HISTORY_SHARD, ...JOURNAL_SHARD };
 type StoredBlock = HistoryBlock | JournalBlock;
 type StoredTier = HistoryTier | JournalTier;
@@ -263,7 +265,8 @@ export class EncryptedTimeSeriesStore implements TimeSeriesStore {
       this.#blocked = blocked;
     }
     const snapshot = saved ?? legacy;
-    const corrected = ring.restoreSnapshot(snapshot);
+    // What this store parsed is nobody else's: it is given up row by row. The legacy series belongs to the state file
+    const corrected = ring.restoreSnapshot(snapshot, saved !== null);
     if (corrected || !snapshot || !this.#parts.length) return;
     const blocks = new Map(blocksOf(ring, snapshot.savedAtMs).map(b => [`${b.tier}/${b.start}`, b]));
     for (const part of this.#parts) {

@@ -68,6 +68,22 @@ describe("history policy", () => {
     }
     for (const invalid of [null, [], {}, { ...standard, categories: {} }, { ...standard, extra: true }]) assert.throws(() => readHistoryPolicy(invalid));
   });
+
+  it("lets five-second and minute readings be kept longer than the longest preset, within the same size caps", () => {
+    const limits = historyLimits();
+    const detailed = historyPreset("detailed");
+    assert.deepEqual([detailed.fineHours, detailed.minuteHours, detailed.hourMonths, detailed.dayYears], [24, 720, 36, 10]);
+    assert.deepEqual([limits.fineHours, limits.minuteHours, limits.hourMonths, limits.dayYears, limits.deviceMonths, limits.cellMonths], [48, 1440, 36, 10, 36, 36]);
+    const longest = { ...detailed, fineHours: limits.fineHours, minuteHours: limits.minuteHours };
+    assert.deepEqual(readHistoryPolicy(longest), longest);
+    // The form's estimate of the longest history stays well inside the cap it is shown against
+    const estimate = historyEstimate(longest);
+    assert.ok(estimate.bytes > historyEstimate(detailed).bytes && estimate.bytes < limits.maxBytes / 2);
+    assert.deepEqual([limits.maxBytes, limits.maxPlainBytes], [128 * 1024 * 1024, 192 * 1024 * 1024]);
+    // The live demo keeps its own short limits
+    assert.deepEqual([historyLimits(true).fineHours, historyLimits(true).minuteHours], [3, 48]);
+    assert.equal(initialHistory(100000).minuteHours, 1440);
+  });
 });
 
 describe("four history tiers", () => {

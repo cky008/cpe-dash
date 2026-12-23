@@ -3,14 +3,15 @@ import fs from "node:fs";
 import path from "node:path";
 import { describe, it } from "node:test";
 import { FIXTURE_DATA_KEY } from "../scripts/data-fixture.ts";
-import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
+import { JOURNAL_SHARD } from "../src/history-period.ts";
+import { DAY, HISTORY_SHARD, HOUR, historyLimits, historyPreset, historyStart } from "../src/history-retention.ts";
 import { loadConfig } from "../src/config.ts";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { DataFormatTooNewError, onStorageWriteFailure, StorageCipher } from "../src/encrypted-file.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
-import { EncryptedTimeSeriesStore, type TimeSeriesCompression } from "../src/timeseries-store.ts";
-import { type SerializedTimeSeriesSnapshot, TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { EncryptedTimeSeriesStore, historyParts, type TimeSeriesCompression } from "../src/timeseries-store.ts";
+import { type SerializedTimeSeriesSnapshot, TimeSeriesRingBuffer, drain } from "../src/timeseries.ts";
 import { mockConnection } from "./helpers/connection.ts";
 import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
@@ -505,6 +506,57 @@ describe("immutable encrypted history parts", () => {
     const copy = new EncryptedTimeSeriesStore({ filePath: f.filePath, cipher, compression: gzipTimeSeries });
     assertSameSeries(copy.load(), ring.toSnapshot(NOW));
     assert.equal(copy.load()?.daySlots?.at(-1)?.lteRsrp.count, 0);
+  });
+
+  it("gives up the rows it parsed as they are restored, and never the series handed over from the state file", async () => {
+    // The ring by itself: a snapshot is left as it was unless the caller gives it up
+    const snap = ringWith(2).toSnapshot(NOW);
+    const before = structuredClone(snap);
+    const kept = new TimeSeriesRingBuffer();
+    kept.restoreSnapshot(snap);
+    assert.deepEqual(snap, before);
+    const used = new TimeSeriesRingBuffer();
+    used.restoreSnapshot(snap, true);
+    assert.deepEqual([snap.fineSlots.length, snap.coarseSlots.length, snap.hourSlots?.length, snap.daySlots?.length], [0, 0, 0, 0]);
+    assert.deepEqual(used.toSnapshot(NOW), kept.toSnapshot(NOW));
+    assert.deepEqual([...drain([1, 2, 3])], [1, 2, 3]);
+
+    // The store: what it read from its own parts comes back the same as what was saved
+    const dir = tempDir("fengsui-ts-drain-");
+    const open = () => new EncryptedTimeSeriesStore({ filePath: path.join(dir, "timeseries.json"), cipher: StorageCipher.fromSecret("ts_drain_key"), compression: gzipTimeSeries });
+    await open().saveSeries(kept, NOW);
+    const loaded = new TimeSeriesRingBuffer();
+    open().restoreSeries(loaded, null);
+    assert.deepEqual(loaded.toSnapshot(NOW), kept.toSnapshot(NOW));
+
+    // A series still embedded in the state file belongs to that file: it is read, not emptied
+    const legacy = ringWith(1).toSnapshot(NOW);
+    const rows = legacy.fineSlots.length;
+    const fresh = new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-ts-legacy-"), "timeseries.json"), cipher: StorageCipher.fromSecret("ts_drain_key"), compression: gzipTimeSeries });
+    const migrated = new TimeSeriesRingBuffer();
+    fresh.restoreSeries(migrated, legacy);
+    assert.ok(rows > 0 && legacy.fineSlots.length === rows);
+    assert.equal(migrated.toSnapshot(NOW).fineSlots.length, rows);
+  });
+
+  it("has room in one index for every part of a history kept as long as the settings allow, and for no more than that", () => {
+    const limits = historyLimits();
+    const longest = { ...historyPreset("detailed"), fineHours: limits.fineHours, minuteHours: limits.minuteHours, hourMonths: limits.hourMonths, dayYears: limits.dayYears };
+    const now = Date.UTC(2026, 11, 20, 12);
+    const sizes = { ...HISTORY_SHARD, ...JOURNAL_SHARD };
+    const id = (n: number) => n.toString(16).padStart(32, "0");
+    let n = 0;
+    // Each tier's parts from the start of what it keeps to now; the journals go by the hour and day tiers
+    const parts = ([["fine", "fine"], ["minute", "minute"], ["hour", "hour"], ["day", "day"], ["usageHour", "hour"], ["usageDay", "day"]] as const).flatMap(([tier, kept]) => {
+      const out = [];
+      for (let start = Math.floor(historyStart(kept, longest, now) / sizes[tier]) * sizes[tier]; start <= now; start += sizes[tier]) out.push({ id: id(n++), tier, start, bytes: 1, plainBytes: 1 });
+      return out;
+    });
+    const index = { format: 2, savedAtMs: now, policy: longest, parts };
+    assert.equal(historyParts(index).length, parts.length);
+    // A fifth more than the longest history has is turned down: the bound is on the count, not only on the windows
+    const more = Array.from({ length: Math.ceil(parts.length * 1.2) }, (_, i) => ({ id: id(i), tier: "fine", start: i * HOUR, bytes: 1, plainBytes: 1 }));
+    assert.throws(() => historyParts({ ...index, parts: more }));
   });
 
   it("rejects malformed, missing, swapped, oversize and too-new parts without replacing the index", async () => {

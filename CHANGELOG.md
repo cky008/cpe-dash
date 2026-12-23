@@ -4,6 +4,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+- **Five-second and minute history can be kept twice as long.** In **Settings → History**, five-second readings can now stay for up to 48 hours (was 24) and minute readings for up to 1,440 hours, which is 60 days (was 30). The presets are the same as before. Everything FengSui keeps is held in memory: in our test with 16 devices and a full history, **Detailed** took about 150 MiB and both periods at their new limits about 200 MiB, and reading the history at start needs about half as much again for a moment. That moment used to need twice the history: FengSui now lets go of each saved row as it reads it in, so it starts in less memory on every setting. If `HISTORY_RETENTION_HOURS` is above 720 and no history settings have been saved yet, the minute period now starts at up to 1,440 hours. **Going back to 1.12.0:** it does not start with a history saved with a period beyond the old limits. It stops with an error and leaves the files as they are (its `doctor` calls the index damaged; it is not), and its `restore` refuses a backup made that way. Start this version again and shorten the two periods first.
+
 ### Fixed
 - **A page left open over an upgrade says to reload, in plain words.** Opening **LAN and security**, renaming a device or locking a cell from such a page showed the browser's own error ("Failed to fetch dynamically imported module") or nothing at all. They now say that FengSui may have just been updated and ask you to reload the page, like the other panels. In the controls drawer, a cellular section that did not load says so in its place.
 

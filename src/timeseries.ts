@@ -157,6 +157,12 @@ function createEmptySlot(epochMs: number): TimeSeriesSlotRecord {
   };
 }
 
+/** The rows in their order, each taken out of the list as it is handed over. */
+export function* drain<T>(rows: T[]): Generator<T> {
+  rows.reverse();
+  while (rows.length > 0) yield rows.pop() as T;
+}
+
 function cloneSlot(slot: TimeSeriesSlotRecord): TimeSeriesSlotRecord {
   return {
     epochMs: slot.epochMs,
@@ -694,8 +700,12 @@ export class TimeSeriesRingBuffer {
     };
   }
 
-  /** Returns true after a clock correction. The original blocks can no longer be reused. */
-  restoreSnapshot(snapshot: SerializedTimeSeriesSnapshot | null | undefined): boolean {
+  /**
+   * Returns true after a clock correction. The original blocks can no longer be reused.
+   * With `consume` the caller gives the snapshot up: each row leaves it as it is restored, so a long
+   * history parsed for this call alone is not held twice while it loads.
+   */
+  restoreSnapshot(snapshot: SerializedTimeSeriesSnapshot | null | undefined, consume = false): boolean {
     if (!snapshot || snapshot.schemaVersion !== 1) return false;
     if (snapshot.policy) this.#policy = readHistoryPolicy(snapshot.policy, this.demo);
     const wall = Date.now();
@@ -712,7 +722,7 @@ export class TimeSeriesRingBuffer {
       // Hand old minutes to the new hourly and daily reducers before applying a shorter seed.
       const oldest = !snapshot.hourSlots && tier === "minute"
         ? align(asOf - 720 * HOUR, COARSE_STEP_MS) : this.#horizon(tier, asOf);
-      for (const row of rows) {
+      for (const row of consume ? drain(rows) : rows) {
         if (row?.epochMs > latest && Number.isSafeInteger(row.epochMs)) corrected = true;
         const clean = cleanSlot(row, HISTORY_STEP[tier], latest);
         if (!clean || clean.epochMs < oldest) continue;

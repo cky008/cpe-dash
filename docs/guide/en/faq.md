@@ -33,7 +33,7 @@ No. Any computer that stays on and can run Docker or Node.js 22.12 or later work
 
 ## How many system resources does it use?
 
-Memory use depends on retention and how many devices and cells are recorded. With 16 simulated devices, the history alone used about 9 MiB of heap on Compact, 51 MiB on Standard and 150 MiB on Detailed. The rest of the process also needs memory. Loading, backing up and changing encryption keys can raise peak usage. See [history settings](configuration.md) and the [benchmark](https://github.com/cky008/cpe-dash/blob/main/docs/dev/sources.md).
+Memory use depends on retention and how many devices and cells are recorded. With 16 simulated devices, the history alone used about 9 MiB of heap on Compact, 51 MiB on Standard and 150 MiB on Detailed, and about 200 MiB with the five-second and minute periods at their custom limits on top of Detailed. The rest of the process also needs memory. Reading the history at start briefly needs about 1.5 times that figure, and backing up and changing encryption keys need working space too. See [history settings](configuration.md) and the [benchmark](https://github.com/cky008/cpe-dash/blob/main/docs/dev/sources.md).
 
 ## Can I run two FengSui instances at the same time?
 

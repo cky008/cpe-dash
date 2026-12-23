@@ -17,7 +17,7 @@ export const zh = {
   history_detailed: "详细",
   history_custom: "自定义",
   history_estimate: "预计占用",
-  history_hint: "按保留期存满估算，实际大小取决于采样密度和设备数。加密历史上限为 {size}。设备和小区明细最多保留到所属日汇总到期。",
+  history_hint: "按保留期存满估算，实际大小取决于采样密度和设备数。加密历史上限为 {size}。设备和小区明细最多保留到所属日汇总到期。保留期内的记录也都在内存里，留得越久占用越多。",
   history_demo: "在线演示上限为 {size}，各档时长也更短。",
   history_fineHours: "5 秒格（小时）",
   history_minuteHours: "分钟格（小时）",
