@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { describe, it, type TestContext } from "node:test";
 import { FIXTURE_DATA_KEY } from "../scripts/data-fixture.ts";
 import { JOURNAL_SHARD } from "../src/history-period.ts";
 import { DAY, HISTORY_SHARD, HOUR, historyLimits, historyPreset, historyStart } from "../src/history-retention.ts";
@@ -11,7 +11,9 @@ import { DataFormatTooNewError, onStorageWriteFailure, StorageCipher } from "../
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
 import { EncryptedTimeSeriesStore, historyParts, type TimeSeriesCompression } from "../src/timeseries-store.ts";
-import { type SerializedTimeSeriesSnapshot, TimeSeriesRingBuffer, drain } from "../src/timeseries.ts";
+import { HistoryReadError, type SerializedTimeSeriesSnapshot, TimeSeriesRingBuffer, type TimeSeriesQueryParams, type TimeSeriesSampleInput, drain } from "../src/timeseries.ts";
+import { YearArchive } from "../src/year-archive.ts";
+import { refusalOf } from "../src/refusal.ts";
 import { mockConnection } from "./helpers/connection.ts";
 import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
@@ -585,5 +587,498 @@ describe("immutable encrypted history parts", () => {
     assert.throws(() => open.load(), /history/i);
     await assert.rejects(open.saveSeries(new TimeSeriesRingBuffer(), NOW + HOUR), /history/i);
     assert.deepEqual(f.index(), doc);
+  });
+});
+
+/** Old five-second and minute parts stay on disk until something needs them. The reference is a ring
+ * holding every row, restored from the same files with load(). */
+describe("history read from disk on demand", () => {
+  const LONG = { ...historyPreset("detailed"), fineHours: 168, minuteHours: 8760 };
+  // Not near a shard boundary, and the same in every run
+  const END = Date.UTC(2026, 10, 18, 14, 23, 35);
+  const HOLD = { fine: DAY, minute: 7 * DAY };
+
+  function random(seed: number) {
+    return () => {
+      seed = (Math.imul(seed, 1_664_525) + 1_013_904_223) >>> 0;
+      return seed / 2 ** 32;
+    };
+  }
+
+  function record(ring: TimeSeriesRingBuffer, at: number, next: () => number): void {
+    const maybe = (n: number) => next() < 0.1 ? null : n;
+    assert.ok(ring.push({
+      tsMs: at, downloadBps: maybe(next() * 9e8), uploadBps: maybe(next() * 4e7), lteRsrpDbm: maybe(-70 - Math.floor(next() * 40)),
+      lteSinrDb: maybe(Math.floor(next() * 25)), nrRsrpDbm: maybe(-70 - Math.floor(next() * 40)), nrSinrDb: maybe(Math.floor(next() * 25)),
+      temperatureCelsius: maybe(30 + Math.floor(next() * 30)),
+    }, at));
+    ring.journal.event("reads", at);
+  }
+
+  let made: Promise<string> | undefined;
+  /** A month of readings with gaps, the last days denser. */
+  function generated(): Promise<string> {
+    return made ??= (async () => {
+      const dir = tempDir("fengsui-lazy-seed-");
+      const ring = new TimeSeriesRingBuffer();
+      ring.configure(LONG, END);
+      const next = random(20261118);
+      for (let at = END - 33 * DAY; at <= END;) {
+        record(ring, at, next);
+        const dense = at > END - 3.3 * DAY;
+        at += next() < 0.0004 ? Math.floor(next() * DAY / 5000) * 5000 : dense ? 5000 * (1 + Math.floor(next() * 12)) : 60_000 * (1 + Math.floor(next() * 4)) + 5000;
+      }
+      record(ring, END, next);
+      await new EncryptedTimeSeriesStore({ filePath: path.join(dir, "timeseries.json"), cipher: new StorageCipher(FIXTURE_DATA_KEY), compression: gzipTimeSeries }).saveSeries(ring, END);
+      return dir;
+    })();
+  }
+
+  /** The files are never changed in place, so every test links to the same ones. */
+  const change = (file: string, data?: Buffer) => { fs.rmSync(file, { force: true }); if (data) fs.writeFileSync(file, data); };
+
+  type Index = { format: number; policy: unknown; retired?: string[]; parts: { id: string; tier: string; start: number; bytes: number; rows?: number }[] };
+  async function setup(t: TestContext) {
+    let now = END;
+    t.mock.method(Date, "now", () => now);
+    const dir = tempDir("fengsui-lazy-");
+    const seed = await generated();
+    for (const name of fs.readdirSync(seed)) fs.linkSync(path.join(seed, name), path.join(dir, name));
+    const filePath = path.join(dir, "timeseries.json");
+    const cipher = new StorageCipher(FIXTURE_DATA_KEY);
+    const reads = { count: 0 };
+    const open = (key = cipher) => new EncryptedTimeSeriesStore({ filePath, cipher: key, compression: {
+      compress: gzipTimeSeries.compress,
+      decompress(text, limit) { reads.count++; return gzipTimeSeries.decompress(text, limit); },
+    } });
+    const index = () => cipher.readJsonFile<Index>(filePath)!;
+    const whole = new TimeSeriesRingBuffer();
+    whole.restoreSnapshot(open().load());
+    const lazy = new TimeSeriesRingBuffer();
+    const store = open();
+    reads.count = 0;
+    store.restoreSeries(lazy, null);
+    const partOf = (tier: string, at: number) => index().parts.filter(p => p.tier === tier && p.start <= at).sort((a, b) => b.start - a.start)[0]!;
+    const fileOf = (id: string) => `${filePath}.part-${id}`;
+    return { dir, filePath, cipher, open, index, whole, lazy, store, reads, partOf, fileOf, at: (value: number) => { now = value; } };
+  }
+
+  /** Compared as text. A deep comparison of a failing result would print all of it. */
+  const same = (a: unknown, b: unknown, what: string) => assert.ok(JSON.stringify(a) === JSON.stringify(b), `${what} differs`);
+
+  /** What is kept, without the times of the save and of the newest sample. */
+  const kept = (s: SerializedTimeSeriesSnapshot | null) => s && [s.policy, s.journal, s.fineSlots, s.coarseSlots, s.hourSlots, s.daySlots];
+
+  it("starts with only the recent readings and the summaries in memory", async t => {
+    const f = await setup(t);
+    const { parts } = f.index();
+    const recent = parts.filter(p => (p.tier !== "fine" && p.tier !== "minute") || p.start + HISTORY_SHARD[p.tier] > END - HOLD[p.tier]);
+    assert.ok(parts.length > recent.length + 100, "most of the history is old");
+    assert.equal(f.reads.count, recent.length);
+    // The number of rows is in the index: only the part at the edge of a retention period is opened to count
+    same(f.lazy.counts(END), f.whole.counts(END), "counts");
+    assert.ok(f.reads.count <= recent.length + 2);
+    for (const preset of ["1h", "6h", "12h", "24h"] as const) f.lazy.query({ preset, nowMs: END });
+    assert.ok(f.reads.count <= recent.length + 2, "the last day is answered from memory");
+  });
+
+  it("answers every window and range exactly as if all rows were in memory", async t => {
+    const f = await setup(t);
+    const next = random(7);
+    const queries: TimeSeriesQueryParams[] = [];
+    for (const preset of ["1h", "6h", "12h", "24h", "7d", "30d", "1y"] as const) {
+      for (const maxPoints of [1, 97, 1440]) queries.push({ preset, maxPoints, nowMs: END });
+    }
+    for (let i = 0; i < 90; i++) {
+      const toMs = END - Math.floor(next() ** 2 * 34 * DAY);
+      const fromMs = toMs - Math.ceil(next() ** 3 * 30 * DAY) - 5000;
+      queries.push({ preset: "custom", fromMs, toMs, nowMs: END, maxPoints: 1 + Math.floor(next() * 1440), ...(next() < 0.5 ? { bucketMs: Math.ceil(next() * 7200) * 1000 } : {}) });
+    }
+    let answered = 0;
+    for (const q of queries) {
+      const expected = f.whole.query(q);
+      answered += expected.points.length;
+      same(f.lazy.query(q), expected, JSON.stringify(q));
+      if (queries.indexOf(q) % 8 === 0) same(await f.lazy.queryInTurns(q), expected, `${JSON.stringify(q)} in turns`);
+    }
+    assert.ok(answered > 10_000 && f.reads.count > 500, "old parts were needed");
+    same(f.lazy.toSnapshot(END), f.whole.toSnapshot(END), "the whole history");
+  });
+
+  it("builds the same year report, in one go or in turns", async t => {
+    const f = await setup(t);
+    const report = (ring: TimeSeriesRingBuffer) => ({ timeseries: ring, getCachedTelemetry: () => null });
+    const archive = new YearArchive({ filePath: path.join(f.dir, "year-reports.json"), cipher: f.cipher });
+    archive.load();
+    // Drop the calendar statistics of the first weeks, as a history from before them has none
+    for (const ring of [f.whole, f.lazy]) ring.journal.restore({ usageHour: [], usageDay: ring.journal.days(END).filter(d => d.first > END - 10 * DAY) }, ring.policy, END);
+    const expected = archive.preview(report(f.whole), 2026, END);
+    assert.ok(expected.report.trend!.days.length > 20);
+    const before = f.reads.count;
+    same(archive.preview(report(f.lazy), 2026, END), expected, "year report");
+    assert.ok(f.reads.count > before + 50, "the minutes came from disk");
+    same(await archive.read(report(f.lazy), 2026, END), expected, "year report in turns");
+  });
+
+  it("lets readings go once they are old and saved, never before, and stores what an old block still gains", async t => {
+    const f = await setup(t);
+    const rows = () => { const n = f.reads.count; const point = f.lazy.query({ preset: "custom", fromMs: END - 20 * HOUR, toMs: END - 19 * HOUR, nowMs: END + 2 * DAY }).points; return [f.reads.count - n, point.length] as const; };
+    for (let at = END + 5000; at < END + 2 * DAY; at += 15 * 60_000) { for (const ring of [f.lazy, f.whole]) record(ring, at, random(at % 9973)); }
+    assert.equal(rows()[0], 0, "not saved yet: still in memory");
+    f.at(END + 2 * DAY);
+    await f.store.saveSeries(f.lazy, END + 2 * DAY);
+    const [loaded, points] = rows();
+    assert.ok(loaded > 0 && points > 0, "read back from its part");
+    same(f.lazy.toSnapshot(END + 2 * DAY), f.whole.toSnapshot(END + 2 * DAY), "after two more days");
+    // A late sample cannot be older than a minute, but a corrected clock can write into any block
+    const back = END - 20 * DAY;
+    for (const ring of [f.lazy, f.whole]) for (let i = 0; i < 4; i++) ring.push({ tsMs: back + i * 5000, downloadBps: 5, uploadBps: 5, lteRsrpDbm: -80, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 40 }, back + i * 5000);
+    f.at(back + HOUR);
+    same(f.lazy.toSnapshot(back + 15_000), f.whole.toSnapshot(back + 15_000), "after the clock went back");
+    await f.store.saveSeries(f.lazy, back + 15_000);
+    const again = new TimeSeriesRingBuffer();
+    f.open().restoreSeries(again, null);
+    same(again.toSnapshot(back + 15_000), f.whole.toSnapshot(back + 15_000), "after a restart");
+  });
+
+  for (const [name, change, forget] of [
+    ["shorter periods", { fineHours: 50, minuteHours: 401 }, []],
+    ["a longer hourly period than before", { hourMonths: 1 }, []],
+    ["forgetting speeds", {}, ["traffic"]],
+    ["forgetting every curve", {}, ["traffic", "signal", "router"]],
+    ["forgetting signal with shorter periods", { fineHours: 100, minuteHours: 300, dayYears: 1 }, ["signal", "cells"]],
+  ] as const) {
+    it(`previews and applies ${name} exactly, a few parts at a time`, async t => {
+      const f = await setup(t);
+      const policy = { ...LONG, ...change, categories: { ...LONG.categories } };
+      for (const key of forget) policy.categories[key] = false;
+      same(await f.lazy.review(policy, forget, END), await f.whole.review(policy, forget, END), "preview");
+      const files = new Set(f.index().parts.map(p => p.id));
+      await f.store.changePolicy(f.lazy, policy, forget, END);
+      f.whole.configure(policy, END, forget);
+      const check = (what: string) => {
+        same(f.lazy.counts(END), f.whole.counts(END), `${what}: counts`);
+        same(f.lazy.toSnapshot(END), f.whole.toSnapshot(END), `${what}: rows`);
+      };
+      check("applied");
+      assert.ok(f.index().parts.every(p => fs.existsSync(f.fileOf(p.id))));
+      const left = fs.readdirSync(f.dir).filter(n => n.includes(".part-")).length;
+      assert.equal(left, f.index().parts.length, "replaced parts are gone");
+      if (!forget.length) assert.ok(f.index().parts.filter(p => !files.has(p.id)).length <= 8, "only the parts at an edge are rewritten");
+      // Nothing changed since: the next save has nothing to write
+      const settled = f.index().parts.map(p => p.id).sort();
+      await f.store.saveSeries(f.lazy, END);
+      const curves = f.index().parts.filter(p => p.tier === "fine" || p.tier === "minute").map(p => p.id);
+      assert.ok(curves.every(id => settled.includes(id)));
+      const again = new TimeSeriesRingBuffer();
+      f.open().restoreSeries(again, null);
+      same(kept(again.toSnapshot(END)), kept(f.whole.toSnapshot(END)), "after a restart");
+      // And back to the long periods: what is gone stays gone, missing parents come back from finer rows
+      const longer = { ...LONG, categories: policy.categories };
+      same(await f.lazy.review(longer, [], END), await f.whole.review(longer, [], END), "second preview");
+      await f.store.changePolicy(f.lazy, longer, [], END);
+      f.whole.configure(longer, END);
+      check("lengthened");
+    });
+  }
+
+  it("keeps readings polled while a change is being saved", async t => {
+    const f = await setup(t);
+    const policy = { ...LONG, categories: { ...LONG.categories, traffic: false } };
+    let polled = 0;
+    const store = new EncryptedTimeSeriesStore({ filePath: f.filePath, cipher: f.cipher, compression: { ...gzipTimeSeries, async compress(text) {
+      if (++polled % 50 === 0) for (const ring of [f.lazy, f.whole]) record(ring, END + polled * 100, random(polled));
+      return gzipTimeSeries.compress(text);
+    } } });
+    store.restoreSeries(f.lazy, null);
+    await store.changePolicy(f.lazy, policy, ["traffic"], END);
+    assert.ok(polled > 150);
+    f.whole.configure(policy, END, ["traffic"]);
+    const later = END + 60_000;
+    same(f.lazy.toSnapshot(later), f.whole.toSnapshot(later), "live");
+    await store.saveSeries(f.lazy, later);
+    const again = new TimeSeriesRingBuffer();
+    f.open().restoreSeries(again, null);
+    same(kept(again.toSnapshot(later)), kept(f.whole.toSnapshot(later)), "stored");
+  });
+
+  it("re-encrypts the parts on disk when the key changes", async t => {
+    const f = await setup(t);
+    const before = f.index().parts.map(p => p.id);
+    const cipher = new StorageCipher("next_fixture_key");
+    f.store.rotateEncryptionKey(cipher);
+    same(f.lazy.query({ preset: "custom", fromMs: END - 20 * DAY, toMs: END - 19 * DAY, nowMs: END }), f.whole.query({ preset: "custom", fromMs: END - 20 * DAY, toMs: END - 19 * DAY, nowMs: END }), "before the save");
+    await f.store.saveSeries(f.lazy, END);
+    const after = cipher.readJsonFile<Index>(f.filePath)!.parts;
+    assert.ok(after.every(p => !before.includes(p.id)));
+    same(f.lazy.toSnapshot(END), f.whole.toSnapshot(END), "after the save");
+    same(f.open(cipher).load()?.coarseSlots, f.whole.toSnapshot(END).coarseSlots, "under the new key");
+  });
+
+  it("says that an old part cannot be read, keeps running and keeps the file", async t => {
+    const f = await setup(t);
+    const bad = f.partOf("minute", END - 20 * DAY);
+    const file = f.fileOf(bad.id);
+    const data = fs.readFileSync(file);
+    const damaged = Buffer.from(data);
+    damaged[damaged.length >> 1]! ^= 1;
+    const range = { preset: "custom", fromMs: bad.start, toMs: bad.start + HOUR, nowMs: END } as const;
+    const near = { preset: "custom", fromMs: END - 15 * DAY, toMs: END - 14 * DAY, nowMs: END } as const;
+    for (const break_ of [() => change(file), () => change(file, damaged)]) {
+      break_();
+      assert.throws(() => f.lazy.query(range), HistoryReadError);
+      await assert.rejects(f.lazy.queryInTurns(range), HistoryReadError);
+      same(f.lazy.query(near), f.whole.query(near), "another range");
+      same(f.lazy.counts(END), f.whole.counts(END), "counts");
+      // Neither a preview nor a removal can be exact without it, so nothing is changed
+      const policy = { ...LONG, categories: { ...LONG.categories, traffic: false } };
+      await assert.rejects(f.lazy.review(policy, ["traffic"], END), HistoryReadError);
+      const index = fs.readFileSync(f.filePath);
+      await assert.rejects(f.store.changePolicy(f.lazy, policy, ["traffic"], END), HistoryReadError);
+      assert.deepEqual(fs.readFileSync(f.filePath), index);
+      assert.deepEqual(f.lazy.policy, LONG);
+      for (const ring of [f.lazy, f.whole]) record(ring, END + 5000, random(1));
+      await f.store.saveSeries(f.lazy, END + 5000);
+      assert.ok(f.index().parts.some(p => p.id === bad.id), "a save keeps naming the part");
+    }
+    const refusal = refusalOf(new HistoryReadError("minute", bad.start, null));
+    assert.deepEqual([refusal?.status, refusal?.errorCode], [500, "INTERNAL_ERROR"]);
+    for (const text of [refusal!.messageEn, refusal!.messageZh!]) {
+      assert.ok(text.includes(new Date(bad.start).toISOString().slice(0, 16)));
+      assert.match(text, /cpe-dash doctor/);
+    }
+    // A new key cannot be applied to it: the file and its entry stay, and everything else is saved
+    const cipher = new StorageCipher("next_fixture_key");
+    f.store.rotateEncryptionKey(cipher);
+    await f.store.saveSeries(f.lazy, END + 5000);
+    assert.deepEqual(fs.readFileSync(file), damaged);
+    assert.ok(cipher.readJsonFile<Index>(f.filePath)!.parts.some(p => p.id === bad.id));
+    // Put back, it is read again without a restart
+    change(file, data);
+    same(f.lazy.query(range), f.whole.query(range), "once the file is back");
+    // Its time comes like that of the rest
+    await f.store.changePolicy(f.lazy, { ...LONG, minuteHours: 240 }, [], END + 5000);
+    assert.equal(fs.existsSync(file), false);
+  });
+
+  it("goes on recording when a corrected clock lands in a part that cannot be read", async t => {
+    const f = await setup(t);
+    const bad = f.partOf("minute", END - 20 * DAY);
+    const back = bad.start + HOUR;
+    const known = f.whole.toSnapshot(END).hourSlots!.find(r => r.epochMs === back)!.sampleCount;
+    fs.rmSync(f.fileOf(bad.id));
+    let taken = 0;
+    for (let i = 0; i < 4; i++) taken += Number(f.lazy.push({ tsMs: back + i * 5000, downloadBps: 5, uploadBps: 5, lteRsrpDbm: -80, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 40 }, back + i * 5000));
+    assert.equal(taken, 2, "the first two only confirm that the clock moved");
+    // Minutes cannot be written into that part. The other tiers have the samples, and the hour answers.
+    const hour = f.lazy.query({ preset: "custom", fromMs: back, toMs: back + 20_000, nowMs: back + 20_000, bucketMs: HOUR }).points;
+    assert.deepEqual(hour.map(p => [p.tsMs, p.sampleCount]), [[back, known + 2]]);
+    assert.throws(() => f.lazy.query({ preset: "custom", fromMs: back, toMs: back + 20_000, nowMs: back + 20_000, bucketMs: 5000 }), HistoryReadError);
+    await f.store.saveSeries(f.lazy, back + 20_000);
+    assert.ok(f.index().parts.some(p => p.id === bad.id));
+  });
+
+  it("does not start on a history whose old parts are missing or cut short, and leaves it alone", async t => {
+    for (const cut of [true, false]) {
+      const f = await setup(t);
+      const file = f.fileOf(f.partOf("minute", END - 20 * DAY).id);
+      change(file, cut ? fs.readFileSync(file).subarray(0, 100) : undefined);
+      const index = fs.readFileSync(f.filePath);
+      const store = f.open();
+      const ring = new TimeSeriesRingBuffer();
+      assert.throws(() => store.restoreSeries(ring, null), /history/i);
+      await assert.rejects(store.saveSeries(ring, END), /history/i);
+      assert.deepEqual(fs.readFileSync(f.filePath), index);
+    }
+  });
+
+  it("counts the rows of parts saved by an earlier release once, and refuses a wrong count", async t => {
+    const f = await setup(t);
+    const doc = f.index();
+    assert.ok(doc.parts.every(p => Number.isSafeInteger(p.rows)));
+    f.cipher.writeJsonFile(f.filePath, { ...doc, parts: doc.parts.map(p => ({ ...p, rows: undefined })) });
+    const store = f.open();
+    const ring = new TimeSeriesRingBuffer();
+    store.restoreSeries(ring, null);
+    same(ring.counts(END), f.whole.counts(END), "counts");
+    const n = f.reads.count;
+    ring.counts(END);
+    assert.ok(f.reads.count - n <= 2);
+    await store.saveSeries(ring, END);
+    same(f.index().parts.map(p => [p.id, p.rows]).sort(), doc.parts.map(p => [p.id, p.rows]).sort(), "row counts");
+    for (const rows of [0, 1.5, 9999, "7"]) {
+      f.cipher.writeJsonFile(f.filePath, { ...doc, parts: [{ ...doc.parts[0]!, rows }] });
+      assert.throws(() => f.open().load(), /history/i);
+    }
+    f.cipher.writeJsonFile(f.filePath, { ...doc, parts: [{ ...doc.parts[0]!, rows: doc.parts[0]!.rows! - 1 }] });
+    assert.throws(() => f.open().load(), /history/i);
+  });
+
+  /** Resolves in the first pause of whatever is running in turns. */
+  const paused = () => new Promise<void>(resolve => { setImmediate(resolve); });
+  const sample = (at: number, value = 5): TimeSeriesSampleInput => ({ tsMs: at, downloadBps: value, uploadBps: value, lteRsrpDbm: -80, lteSinrDb: null,
+    nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: 40 });
+
+  /** A year report which has minutes to read from disk, and a reading of the billing cycle today. */
+  async function reporting(t: TestContext) {
+    const f = await setup(t);
+    const { journal } = f.lazy;
+    const usageDay = structuredClone(journal.days(END).filter(d => d.first > END - 10 * DAY));
+    const cycle = { at: END, start: "2026-11-01", bytes: "1000", limit: null, over: null };
+    usageDay.at(-1)!.cycles = [cycle] as unknown as NonNullable<(typeof usageDay)[number]["cycles"]>;
+    usageDay.at(-1)!.signal = { lte: { sum: -80, count: 1, min: -80, max: -80, minAt: END, maxAt: END }, modeMs: {} } as unknown as NonNullable<(typeof usageDay)[number]["signal"]>;
+    for (const ring of [f.lazy, f.whole]) ring.journal.restore(structuredClone({ usageHour: [], usageDay }), ring.policy, END);
+    const archive = new YearArchive({ filePath: path.join(f.dir, "year-reports.json"), cipher: f.cipher });
+    archive.load();
+    const source = (ring: TimeSeriesRingBuffer) => ({ timeseries: ring, getCachedTelemetry: () => null });
+    return { ...f, archive, source, cycle };
+  }
+
+  it("reports the year as it was when the report began, whatever is polled in its pauses", async t => {
+    const f = await reporting(t);
+    const expected = f.archive.preview(f.source(f.whole), 2026, END);
+    assert.equal(expected.report.traffic?.cycles.length, 1);
+    const reading = f.archive.read(f.source(f.lazy), 2026, END);
+    await paused();
+    const today = f.lazy.journal.days(END).at(-1)!;
+    today.cycles![0] = { ...today.cycles![0]!, at: END + 5000 };
+    today.signal!.lte!.count++;
+    today.signal!.lte!.sum -= 80;
+    f.lazy.journal.event("reads", END + 5000);
+    same(await reading, expected, "report");
+  });
+
+  it("does not mix two history settings in one year report", async t => {
+    const f = await reporting(t);
+    const policy = { ...LONG, categories: { ...LONG.categories, signal: false } };
+    const reading = f.archive.read(f.source(f.lazy), 2026, END);
+    await paused();
+    for (const ring of [f.lazy, f.whole]) ring.configure(policy, END, ["signal"]);
+    same(await reading, f.archive.preview(f.source(f.whole), 2026, END), "report");
+  });
+
+  it("answers a query that overlaps a poll and a policy change", async t => {
+    const f = await setup(t);
+    const range = { preset: "custom", fromMs: END - 25 * DAY, toMs: END - 3 * DAY, nowMs: END, bucketMs: 1_000_000 } as const;
+    const total = (points: readonly { sampleCount: number }[]) => points.reduce((n, p) => n + p.sampleCount, 0);
+    const expected = f.whole.query(range).points;
+    const asked = f.lazy.queryInTurns(range);
+    await paused();
+    record(f.lazy, END + 5000, random(3));
+    await f.store.changePolicy(f.lazy, { ...LONG, minuteHours: 240 }, [], END + 5000);
+    // What is gone by then is answered from the hours: coarser, never missing, never called damaged
+    assert.equal(total((await asked).points), total(expected));
+  });
+
+  /** Rewrites everything, and runs `during` once while the parts are being written. */
+  async function changing(f: Awaited<ReturnType<typeof setup>>, during: () => void, at = END, when = 20) {
+    let writes = 0;
+    const store = new EncryptedTimeSeriesStore({ filePath: f.filePath, cipher: f.cipher, compression: { ...gzipTimeSeries, compress(text) {
+      if (++writes === when) during();
+      return gzipTimeSeries.compress(text);
+    } } });
+    store.restoreSeries(f.lazy, null);
+    const policy = { ...LONG, categories: { ...LONG.categories, traffic: false } };
+    await store.changePolicy(f.lazy, policy, ["traffic"], at);
+    f.whole.configure(policy, at, ["traffic"]);
+    return store;
+  }
+
+  it("does not bring back what a corrected clock removed while a change was being saved", async t => {
+    const f = await setup(t);
+    const back = END - 12 * DAY;
+    const store = await changing(f, () => {
+      for (const ring of [f.lazy, f.whole]) for (let i = 0; i < 4; i++) ring.push(sample(back + i * 5000), back + i * 5000);
+    });
+    const later = back + 15_000;
+    same(kept(f.lazy.toSnapshot(later)), kept(f.whole.toSnapshot(later)), "live");
+    f.at(later);
+    await store.saveSeries(f.lazy, later);
+    const again = new TimeSeriesRingBuffer();
+    f.open().restoreSeries(again, null);
+    same(kept(again.toSnapshot(later)), kept(f.whole.toSnapshot(later)), "stored");
+  });
+
+  it("takes a late sample for a finished block while a change is being saved", async t => {
+    const f = await setup(t);
+    const hour = Math.ceil(END / HOUR) * HOUR;
+    for (const ring of [f.lazy, f.whole]) for (const at of [hour - 5000, hour + 20_000]) ring.push(sample(at), at);
+    f.at(hour + 20_000);
+    await f.store.saveSeries(f.lazy, hour + 20_000);
+    let late = false;
+    await changing(f, () => {
+      late = f.lazy.push(sample(hour - 5000, 7), hour + 25_000);
+      f.whole.push(sample(hour - 5000, 7), hour + 25_000);
+    }, hour + 20_000);
+    assert.ok(late);
+    same(f.lazy.toSnapshot(hour + 20_000), f.whole.toSnapshot(hour + 20_000), "live");
+  });
+
+  it("previews a removal while another change replaces the parts", async t => {
+    const f = await setup(t);
+    const policy = { ...LONG, categories: { ...LONG.categories, signal: false } };
+    const expected = await f.whole.review(policy, ["signal"], END);
+    let review: ReturnType<TimeSeriesRingBuffer["review"]> | undefined;
+    await changing(f, () => {
+      review = f.lazy.review(policy, ["signal"], END);
+      review.catch(() => {});
+    }, END, f.index().parts.length - 10);
+    assert.ok(review);
+    same(await review, expected, "preview");
+  });
+
+  it("keeps the summary of an hour whose minutes cannot be read when the clock is corrected into it", async t => {
+    const f = await setup(t);
+    const bad = f.partOf("minute", END - 20 * DAY);
+    const hour = bad.start + 2 * HOUR, back = hour + 30 * 60_000;
+    const samples = (ring: TimeSeriesRingBuffer, tier: "hourSlots" | "daySlots", at: number) =>
+      ring.toSnapshot(back + 15_000)[tier]!.find(r => r.epochMs === at)?.sampleCount ?? 0;
+    const day = Math.floor(back / DAY) * DAY;
+    const hours = f.whole.toSnapshot(END).hourSlots!;
+    const earlier = hours.filter(r => r.epochMs >= day && r.epochMs < hour).reduce((n, r) => n + r.sampleCount, 0);
+    const before = hours.find(r => r.epochMs === hour)!.sampleCount;
+    const file = f.fileOf(bad.id), data = fs.readFileSync(file);
+    change(file);
+    for (let i = 0; i < 4; i++) f.lazy.push(sample(back + i * 5000), back + i * 5000);
+    change(file, data);
+    assert.equal(samples(f.lazy, "hourSlots", hour), before + 2);
+    assert.equal(samples(f.lazy, "daySlots", day), earlier + before + 2);
+  });
+
+  it("counts the parts of an earlier release after starting, a part at a time", async t => {
+    const f = await setup(t);
+    const doc = f.index();
+    f.cipher.writeJsonFile(f.filePath, { ...doc, parts: doc.parts.map(p => ({ ...p, rows: undefined })) });
+    const store = f.open(), ring = new TimeSeriesRingBuffer();
+    store.restoreSeries(ring, null);
+    change(f.fileOf(f.partOf("minute", END - 20 * DAY).id));
+    const counting = ring.countStored();
+    f.reads.count = 0;
+    await paused();
+    assert.ok(f.reads.count <= 1, "other work comes between two parts");
+    await counting;
+    const n = f.reads.count;
+    ring.counts(END, undefined, true);
+    assert.ok(n > 100 && f.reads.count - n <= 2);
+  });
+
+  it("counts them when the daemon starts, not when the settings are opened", async t => {
+    const f = await setup(t);
+    const doc = f.index();
+    f.cipher.writeJsonFile(f.filePath, { ...doc, parts: doc.parts.map(p => ({ ...p, rows: undefined })) });
+    const ring = new TimeSeriesRingBuffer();
+    const stateStore = new EncryptedStateStore({ filePath: path.join(f.dir, "state.json"), encryptionKey: FIXTURE_DATA_KEY });
+    const core = createFengSuiCore({ connection: mockConnection(createMockSmsCpe()), stateStore, timeseries: ring, timeseriesStore: f.open(), pollIntervalMs: 60_000 });
+    try {
+      core.monitor.start();
+      for (let before = -1; f.reads.count !== before;) {
+        before = f.reads.count;
+        await new Promise(resolve => { setTimeout(resolve, 200); });
+      }
+      const n = f.reads.count;
+      ring.counts(END, undefined, true);
+      assert.ok(n > 100 && f.reads.count - n <= 2);
+    } finally { await stopFengSuiCore(core); }
+    assert.ok(f.index().parts.every(p => Number.isSafeInteger(p.rows)), "and saved with the index");
   });
 });

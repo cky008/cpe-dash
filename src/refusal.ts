@@ -14,7 +14,7 @@ import {
   SchedulerStoppedError,
   type AvoidanceBroadcastPayload,
 } from "./scheduler.ts";
-import { TimeSeriesValidationError } from "./timeseries.ts";
+import { HistoryReadError, TimeSeriesValidationError } from "./timeseries.ts";
 
 /**
  * What FengSui answers for a request it refused or could not finish, whichever way it came in: the
@@ -64,6 +64,7 @@ export function refusalOf(err: unknown, ctx: RefusalContext | null = null): Refu
     details,
   });
   if (err instanceof StorageReloadError) return refusal(500, "INTERNAL_ERROR", err.message, "部分加密数据未能保存。请检查存储空间和权限，在重启前重新加载配置。");
+  if (err instanceof HistoryReadError) return refusal(500, "INTERNAL_ERROR", err.message, err.messageZh);
   // Native filesystem messages include absolute paths, sometimes both sides of an atomic rename.
   if (err instanceof Error && "path" in err && "syscall" in err) {
     return refusal(500, "INTERNAL_ERROR", "Could not access local data. Check storage space and permissions.", "无法读写本地数据。请检查存储空间和权限。");

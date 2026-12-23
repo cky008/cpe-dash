@@ -109,7 +109,7 @@ export class SettingsHttpRoutes {
       telegram: { configured: telegramConfigured, resetEnabled: settings.telegramReset },
       metrics: { enabled: settings.metricsEnabled ?? metricsFromEnv, source: settings.metricsEnabled === null ? "env" : "console", envEnabled: metricsFromEnv },
       behaviour: describeBehaviour(this.#behaviourFromEnv(), settings.behaviourOverrides),
-      ...(ring ? { history: { policy: ring.policy, counts: ring.counts(), demo: ring.demo } } : {}),
+      ...(ring ? { history: { policy: ring.policy, counts: ring.counts(undefined, undefined, true), demo: ring.demo } } : {}),
     };
   }
 

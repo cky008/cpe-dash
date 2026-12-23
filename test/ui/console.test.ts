@@ -1486,8 +1486,8 @@ describe("the console in a browser", () => {
   it("reuses a previous annual design on the cover, story and details while keeping the requested year and data", async () => {
     const d = live(), archive = d.stack.core.reports!;
     const series = new TimeSeriesRingBuffer();
-    const preview = archive.preview;
-    archive.preview = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? new Date(2038, 0, 5, 12).getTime());
+    const preview = archive.read;
+    archive.read = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? new Date(2038, 0, 5, 12).getTime());
     const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
       source: "Date.now = () => new Date(2038, 0, 5, 12).getTime();",
     });
@@ -1525,7 +1525,7 @@ describe("the console in a browser", () => {
       assert.equal(await sidewaysOverflow(page), 0);
       assert.deepEqual(page.exceptions, []);
     } finally {
-      archive.preview = preview;
+      archive.read = preview;
       await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
       for (const ref of archive.list()) await archive.delete(ref.id);
       await page.evaluate('localStorage.removeItem("fengsui.yearTemplate.2037"); localStorage.removeItem("fengsui.yearNotice"); true');
@@ -1535,7 +1535,7 @@ describe("the console in a browser", () => {
 
   it("follows actual rows and columns through gaps in both usage heatmaps", async () => {
     const d = live(), archive = d.stack.core.reports!;
-    const preview = archive.preview;
+    const preview = archive.read;
     const series = new TimeSeriesRingBuffer();
     const clock = new Date(2026, 3, 4, 12).getTime();
     const usageHour = [5, 6, 7, 8, 9, 10, 11, 12, 19, 26, 40, 47].map(date => {
@@ -1544,7 +1544,7 @@ describe("the console in a browser", () => {
         traffic: { bytes: 1000, down: 900, up: 100, measuredMs: 5000, resets: 0 } };
     });
     series.journal.restore({ usageHour, usageDay: [] }, series.policy, clock);
-    archive.preview = (_, year) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, clock);
+    archive.read = (_, year) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, clock);
     try {
       await signIn(page, d, PHONE);
       await page.click('[data-action="open-year"]');
@@ -1653,7 +1653,7 @@ describe("the console in a browser", () => {
         assert.equal(await page.evaluate(`document.querySelector('${picker}').value`), "2026-01-21");
       }
     } finally {
-      archive.preview = preview;
+      archive.read = preview;
       await page.goto(`${d.baseUrl}/`);
     }
   });
@@ -1665,11 +1665,11 @@ describe("the console in a browser", () => {
         const archive = d.stack.core.reports!;
         const series = new TimeSeriesRingBuffer();
         const source = { timeseries: series, getCachedTelemetry: () => null };
-        const preview = archive.preview.bind(archive);
+        const preview = archive.read.bind(archive);
         const january = boundary === "February";
         const start = new Date(2039, january ? 0 : 10, 28, 12).getTime();
         const next = new Date(2039, january ? 1 : 11, 1, 12).getTime();
-        archive.preview = (_, year, now) => preview(source, year, now ?? start);
+        archive.read = (_, year, now) => preview(source, year, now ?? start);
         const time = new Date(january ? 2038 : 2039, 10, 20, 12), at = time.getTime();
         series.journal.restore({ usageHour: [], usageDay: [{ first: at, last: at, date: calendarDate(time), epochMs: dayStart(time), hour: 0,
           clients: [{ mac: "02:00:5E:10:00:01", name: "Example printer", first: at, last: at, onlineMs: 15000, medium: "wired" }],
@@ -1706,9 +1706,9 @@ describe("the console in a browser", () => {
         const archive = d.stack.core.reports!;
         const series = new TimeSeriesRingBuffer();
         const source = { timeseries: series, getCachedTelemetry: () => null };
-        const preview = archive.preview.bind(archive), capture = archive.capture.bind(archive);
+        const preview = archive.read.bind(archive), capture = archive.capture.bind(archive);
         const clock = new Date(2039, 3, 5, 12).getTime();
-        archive.preview = (_, year, now) => preview(source, year, now ?? clock);
+        archive.read = (_, year, now) => preview(source, year, now ?? clock);
         archive.capture = (_, now, year) => capture(source, now ?? clock, year);
         const at = new Date(2038, 11, 30, 16).getTime();
         series.journal.event("received", at);
@@ -1800,10 +1800,10 @@ describe("the console in a browser", () => {
 
   it("opens the selected saved year outside the season and keeps the exact snapshot on return", async () => {
     const d = live(), archive = d.stack.core.reports!;
-    const preview = archive.preview;
+    const preview = archive.read;
     const series = new TimeSeriesRingBuffer();
     let clock = new Date(2039, 3, 5, 12).getTime();
-    archive.preview = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? clock);
+    archive.read = (_, year, now) => preview.call(archive, { timeseries: series, getCachedTelemetry: () => null }, year, now ?? clock);
     const { identifier } = await page.send<{ identifier: string }>("Page.addScriptToEvaluateOnNewDocument", {
       source: "Date.now = () => new Date(2039, 3, 5, 12).getTime();",
     });
@@ -1889,7 +1889,7 @@ describe("the console in a browser", () => {
       assert.deepEqual(archive.list(), refs.filter(ref => ref.year !== 2037));
       assert.deepEqual(page.exceptions, []);
     } finally {
-      archive.preview = preview;
+      archive.read = preview;
       await page.send("Page.removeScriptToEvaluateOnNewDocument", { identifier });
       for (const ref of archive.list()) await archive.delete(ref.id);
       await page.evaluate('localStorage.removeItem("fengsui.yearTemplate.2036"); localStorage.removeItem("fengsui.yearTemplate.2037"); true');
@@ -1951,7 +1951,7 @@ describe("the console in a browser", () => {
     t.mock.method(journal, "topology", () => {});
     // The shared daemon's curve still holds its earlier polls. The seeded statistics replace the ones that
     // covered them, so the report would average those polls in as time with only a curve.
-    t.mock.method(d.stack.timeseries, "curve", () => {});
+    t.mock.method(d.stack.timeseries, "curve", function* () {});
     const previous = journal.snapshot(at);
     const period = { first: at, last: at, date: calendarDate(time),
       traffic: { bytes: 33554432, down: 31457280, up: 2097152, measuredMs: 300000, resets: 0, dl: track(undefined, 14000000, at) },
@@ -2076,9 +2076,9 @@ describe("the console in a browser", () => {
     await page.click('[data-history-preset="custom"]');
     const box = `document.querySelector('[data-history-duration="fineHours"]')`;
     const type = (n: number) => page.evaluate(`(() => { const el=${box}; el.value="${n}"; el.dispatchEvent(new Event('input')); })()`);
-    await type(49);
+    await type(169);
     assert.ok(await page.evaluate<boolean>(`document.querySelector('[data-history="save"]').disabled`));
-    assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).innerText`), /3 to 48/);
+    assert.match(await page.evaluate<string>(`document.getElementById(${box}.getAttribute('aria-describedby')).innerText`), /3 to 168/);
     await type(20);
     assert.equal(await page.evaluate<string | null>(`${box}.getAttribute("aria-invalid")`), null);
     assert.match(await page.evaluate<string>("document.querySelector('#settingsDialog').innerText"), /cannot recover detail/);

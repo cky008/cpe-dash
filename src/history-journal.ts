@@ -2,7 +2,7 @@ import { accessHosts, normalizeMac } from "./access-state.ts";
 import { isIpv4 } from "./input/fields.ts";
 import { validPeriod } from "./history-validation.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalTopologySnapshot } from "./cpe-domain.ts";
-import { HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
+import { DAY, HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
 import {
   JOURNAL_SHARD, JOURNAL_LIMIT, addUsage, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
   journalStart, localMonthsBefore, measuredCarrierCount, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
@@ -302,6 +302,14 @@ export class HistoryJournal {
 
   hours(now: number): HistoryPeriod[] { return this.#list("usageHour", now); }
   days(now: number): HistoryDay[] { return this.#list("usageDay", now); }
+
+  /** For a reader that pauses. Polls write only to the periods they are in or have just left, so only
+   * those are copied: with years of rows a full copy would hold up everything else. Older rows change
+   * with the history settings or a corrected clock, and the reader starts again after either. */
+  recentCopied(now: number): JournalSnapshot {
+    const copied = (rows: HistoryDay[]) => rows.map(row => row.last > now - 2 * DAY ? structuredClone(row) : row);
+    return { usageHour: copied(this.hours(now)), usageDay: copied(this.days(now)) };
+  }
 
   snapshot(now: number): JournalSnapshot {
     return structuredClone({ usageHour: this.hours(now), usageDay: this.days(now) });

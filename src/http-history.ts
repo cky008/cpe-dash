@@ -43,7 +43,7 @@ export class HistoryEdits {
         if (seen.expires <= now || seen.session === session || this.#reviews.size >= 32) this.#reviews.delete(id);
       }
       this.#reviews.set(reviewId, { session, change: key, expires: now + 300_000 });
-      return { ok: true, reviewId, removal: history.timeseries.review(policy, forget, now) };
+      return { ok: true, reviewId, removal: await history.timeseries.review(policy, forget, now) };
     }
     if (body["confirm"] !== true) throw new CpeControlValidationError("Confirm the new history settings.");
     if (removesHistory(change)) {

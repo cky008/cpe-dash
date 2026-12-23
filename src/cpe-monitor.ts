@@ -285,6 +285,7 @@ export class CpeMonitor extends EventEmitter {
     if (this.#running) return;
     this.#running = true;
 
+    void this.timeseries.countStored(() => !this.#running);
     // Immediate non-blocking seed sweep
     void this.refreshTelemetry().catch(() => undefined);
     this.#sweep("topology", () => this.refreshTopology());
@@ -513,6 +514,11 @@ export class CpeMonitor extends EventEmitter {
 
   queryTimeSeries(params: TimeSeriesQueryParams): TimeSeriesQueryResult {
     return this.timeseries.query(params);
+  }
+
+  /** For requests: a range that reaches old parts on disk does not hold up the polls. */
+  readTimeSeries(params: TimeSeriesQueryParams): Promise<TimeSeriesQueryResult> {
+    return this.timeseries.queryInTurns(params);
   }
 
   /** Coalesced high-frequency telemetry refresh (`5s` default poll + manual/MCP triggers). */

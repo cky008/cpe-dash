@@ -126,7 +126,7 @@ See [Band and cell locking](locking.md#rollback).
 | Setting | Default | Description |
 | :--- | :--- | :--- |
 | `STATE_FILE` | `./data/state.json` | Encrypted runtime state (cache, alerts); history uses `timeseries.json` and its encrypted parts alongside it. Inside the container, this is `/app/data/state.json` |
-| `HISTORY_RETENTION_HOURS` | `168` | Initial retention of minute samples (7 days) on first start or upgrade, counted up to 1440 hours. Once saved, the encrypted history policy takes precedence |
+| `HISTORY_RETENTION_HOURS` | `168` | Initial retention of minute samples (7 days) on first start or upgrade, counted up to 8760 hours. Once saved, the encrypted history policy takes precedence |
 | `STATE_FLUSH_INTERVAL_MS` | `600000` | How often state and the history series are flushed to disk (10 minutes; always flushed on shutdown). If your NAS has disk hibernation enabled and no other writes occur, you can increase this to several hours to avoid waking disks repeatedly |
 
 ### History settings
@@ -135,8 +135,8 @@ Open **FengSui settings → History** and select a preset or edit each duration.
 
 | Records | Compact | Standard | Detailed | Range |
 | :--- | :--- | :--- | :--- | :--- |
-| Every 5 seconds | 3 hours | 3 hours | 24 hours | 3–48 hours |
-| Every minute | 24 hours | 168 hours | 720 hours | 1–1440 hours |
+| Every 5 seconds | 3 hours | 3 hours | 24 hours | 3–168 hours |
+| Every minute | 24 hours | 168 hours | 720 hours | 1–8760 hours |
 | Every hour | 1 month | 13 months | 36 months | 1–36 months |
 | Daily | 1 year | 5 years | 10 years | 1–10 years |
 | Device and cell details, set separately | 1 month | 13 months | 36 months | 1–36 months, limited by daily retention |
@@ -147,9 +147,11 @@ Keep the standard 13 months to see individual hours through the end of the year.
 
 Slow polls allow for delays. For example, with 15-minute polling, readings up to 16 minutes apart can still contribute to usage, rates and time online. Gaps longer than 61 minutes always stay blank, so several hours of usage cannot appear in one hour.
 
-Each generation is capped at 128 MiB on disk and 192 MiB of decompressed parts. Allow extra space for new parts during a save and for backups. The demo limits are 16 and 12 MiB, with up to 3 hours of five-second readings, 48 hours of minutes, a month of hours and device and cell details, and one year of daily totals.
+Each generation is capped at 192 MiB on disk and 448 MiB of decompressed parts. Allow extra space for new parts during a save and for backups. The demo limits are 16 and 12 MiB, with up to 3 hours of five-second readings, 48 hours of minutes, a month of hours and device and cell details, and one year of daily totals.
 
-Everything within the retention periods is held in memory, so the longer you keep, the more memory FengSui uses. Measured with a full history and 16 devices, **Detailed** takes about 150 MiB of memory. Raising the five-second and minute periods to their limits as well (48 and 1440 hours) takes about 200 MiB. More devices take more, and reading the history at start briefly takes about half as much again. The `docker-compose.yml` published with each release gives the container 1 GB of memory, of which Node uses about half for its heap by default.
+Only the last day of five-second readings and the last 7 days of minute readings are held in memory. Older ones stay on disk and are read when you look at that period, so keeping these two for longer takes more disk, not more memory. Hourly and daily totals and the device and cell details always stay in memory, and more devices take more. Measured with a full history and 16 devices, **Detailed** takes about 120 MiB of memory and 14 MiB of disk. With the five-second and minute periods at their limits as well (168 and 8760 hours, a week and a year), memory stays at about 120 MiB and disk use is about 55–72 MiB. A whole year of minute readings takes a second or two to show. With a full history, shortening a period or clearing a category rewrites many small files, which can take around a minute on a slow disk.
+
+If an old file is damaged or missing, looking at that period shows an error. It is never shown as "no data", nothing is deleted or overwritten, and other periods still work. If a file is already missing or cut short when FengSui starts, it stops with an error and leaves the files as they are. Check the files with `cpe-dash doctor` and restore a backup.
 
 ### Data analysis and year in review
 

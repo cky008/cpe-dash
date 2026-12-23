@@ -203,9 +203,9 @@ export function createEndpoints(api: ApiClient) {
     telegramChats: () => api.get<TelegramChatsResponse>("/api/console/telegram/chats"),
     unlinkTelegramChat: (chatId: string) => api.post<TelegramChatsResponse>("/api/console/telegram/unlink", { chatId }),
     consoleSwitches: (body: { telegramReset?: boolean; metricsEnabled?: boolean | null }) => api.post<ConsoleSettingsResponse>("/api/console/switches", body),
-    consoleHistoryPreview: (change: HistoryChange) => api.post<HistoryReview>("/api/console/history", { ...change, preview: true }),
+    consoleHistoryPreview: (change: HistoryChange) => api.post<HistoryReview>("/api/console/history", { ...change, preview: true }, slow),
     consoleHistory: (change: HistoryChange, reviewId?: string) =>
-      api.post<ConsoleSettingsResponse>("/api/console/history", { ...change, confirm: true, ...(reviewId ? { reviewId, confirmRemoval: true } : {}) }),
+      api.post<ConsoleSettingsResponse>("/api/console/history", { ...change, confirm: true, ...(reviewId ? { reviewId, confirmRemoval: true } : {}) }, slow),
     consoleBehaviour: (body: BehaviourOverrides) => api.post<ConsoleSettingsResponse>("/api/console/behaviour", body),
     audit: (limit = 200) => call<AuditResponse>("audit", { query: `limit=${limit}` }),
     deviceProfile: () => call<DeviceProfileResponse>("deviceProfile"),

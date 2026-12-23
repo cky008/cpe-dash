@@ -250,7 +250,7 @@ describe("a direct upgrade keeps the history the annual report reads", () => {
       for (const date of ["2026-10-20", "2026-10-21"]) assert.equal(dateState(copy, date), "unknown");
       assert.deepEqual(copy, saved);
       const source = { timeseries: core.monitor.timeseries, getCachedTelemetry: () => null };
-      const eve = readYearReports(reports, source, { id, date: "2026-10-20" }, false).report!;
+      const eve = (await readYearReports(reports, source, { id, date: "2026-10-20" }, false)).report!;
       assert.equal(Object.hasOwn(eve, "trend"), false);
       assert.equal(dateState(eve, "2026-10-20"), "unknown");
       // Saving another copy must carry the old one over unchanged.

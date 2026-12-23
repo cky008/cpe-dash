@@ -40,8 +40,8 @@ describe("report dates with only a history curve, in a browser", () => {
   it("shows the speed, signal and temperature that remain, says why usage is blank and opens the history chart", async () => {
     const d = await world();
     try {
-      const archive = d.stack.core.reports!, preview = archive.preview.bind(archive), series = curve();
-      archive.preview = (_, _year, at) => preview({ timeseries: series, getCachedTelemetry: () => null }, year, at);
+      const archive = d.stack.core.reports!, preview = archive.read.bind(archive), series = curve();
+      archive.read = (_, _year, at) => preview({ timeseries: series, getCachedTelemetry: () => null }, year, at);
       await signIn(page, d, PHONE);
       await page.click('[data-action="open-year"]');
       await page.waitUntil("!!document.querySelector('#yearDialog [data-year=usage]')", "analysis");
@@ -97,12 +97,12 @@ describe("report dates with only a history curve, in a browser", () => {
   it("says that an old bucket covers two dates together and does not call it left out on the first day of statistics", async () => {
     const d = await world();
     try {
-      const archive = d.stack.core.reports!, preview = archive.preview.bind(archive), series = curve();
+      const archive = d.stack.core.reports!, preview = archive.read.bind(archive), series = curve();
       const next = new Date(year, old.getMonth(), old.getDate() + 1, 12), at = next.getTime(), through = calendarDate(next);
       series.journal.restore({ usageHour: [], usageDay: [{ epochMs: dayStart(next), date: through, hour: 0, first: at, last: at + 5000,
         traffic: { bytes: 33_554_432, down: 33_554_432, up: 0, measuredMs: 5000, resets: 0 } }] }, series.policy, at + 5000);
-      archive.preview = (_, _year, clock) => {
-        const result = preview({ timeseries: series, getCachedTelemetry: () => null }, year, clock);
+      archive.read = async (_, _year, clock) => {
+        const result = await preview({ timeseries: series, getCachedTelemetry: () => null }, year, clock);
         const { trend } = result.report;
         if (trend) {
           trend.metrics = {};
@@ -127,12 +127,12 @@ describe("report dates with only a history curve, in a browser", () => {
   it("offers no chart for a curve of less than a minute", async () => {
     const d = await world();
     try {
-      const archive = d.stack.core.reports!, preview = archive.preview.bind(archive);
+      const archive = d.stack.core.reports!, preview = archive.read.bind(archive);
       const series = new TimeSeriesRingBuffer();
       for (let at = old.getTime(); at < old.getTime() + 30_000; at += 5000) series.push({ tsMs: at, downloadBps: 10_000_000, uploadBps: null,
         lteRsrpDbm: null, lteSinrDb: null, nrRsrpDbm: null, nrSinrDb: null, temperatureCelsius: null }, at);
-      archive.preview = (_, _year, at) => {
-        const result = preview({ timeseries: series, getCachedTelemetry: () => null }, year, at);
+      archive.read = async (_, _year, at) => {
+        const result = await preview({ timeseries: series, getCachedTelemetry: () => null }, year, at);
         // What is left when the statistics began within that minute.
         for (const part of result.report.trend?.days ?? []) part.toMs = part.fromMs + 35_000;
         return result;
@@ -153,8 +153,8 @@ describe("report dates with only a history curve, in a browser", () => {
       source: `{ const clock = Date.now, offset = new Date(${year}, 11, 28, 12).getTime() - clock(); Date.now = () => clock() + offset; }`,
     });
     try {
-      const archive = d.stack.core.reports!, preview = archive.preview.bind(archive), series = curve();
-      archive.preview = (_, _year, at) => preview({ timeseries: series, getCachedTelemetry: () => null }, year, at);
+      const archive = d.stack.core.reports!, preview = archive.read.bind(archive), series = curve();
+      archive.read = (_, _year, at) => preview({ timeseries: series, getCachedTelemetry: () => null }, year, at);
       await signIn(page, d, PHONE);
       await page.evaluate("location.hash = 'year'; true");
       await page.waitUntil("!!document.querySelector('#yearView [data-chapter=curve]')", "curve chapter");
@@ -180,8 +180,8 @@ describe("report dates with only a history curve, in a browser", () => {
         traffic: { bytes: 33_554_432, down: 33_554_432, up: 0, measuredMs: 5000, resets: 0 } };
       series.journal.restore({ usageHour: [], usageDay: [usageDay] }, series.policy, at + 5000);
       const ref = await archive.capture({ timeseries: series, getCachedTelemetry: () => null }, at + 5000);
-      const get = archive.get.bind(archive), preview = archive.preview.bind(archive);
-      archive.preview = (source, _year, clock) => preview(source, year, clock);
+      const get = archive.get.bind(archive), preview = archive.read.bind(archive);
+      archive.read = (source, _year, clock) => preview(source, year, clock);
       archive.get = id => {
         const report = get(id);
         if (!report) return report;

@@ -10,6 +10,14 @@ export type HistoryCounts = Record<HistoryTier, number>;
 export const HISTORY_STEP = { fine: 5000, minute: 60_000, hour: HOUR, day: DAY } as const;
 export const HISTORY_SHARD = { fine: HOUR, minute: 6 * HOUR, hour: 7 * DAY, day: 31 * DAY } as const;
 
+/** How long the two dense tiers stay in memory once saved. Older blocks are read from their encrypted
+ * parts when a query needs them. Hours, days and the calendar summaries always stay. */
+const HISTORY_IN_MEMORY: Partial<HistoryCounts> = { fine: DAY, minute: 7 * DAY };
+export function staysInMemory(tier: HistoryTier, start: number, now: number): boolean {
+  const kept = HISTORY_IN_MEMORY[tier];
+  return kept === undefined || start + HISTORY_SHARD[tier] > now - kept;
+}
+
 export const HISTORY_CATEGORIES = ["traffic", "signal", "connection", "devices", "cells", "router", "service", "messages"] as const;
 export type HistoryCategory = typeof HISTORY_CATEGORIES[number];
 export const HISTORY_PRESETS = ["compact", "standard", "detailed"] as const;
@@ -22,10 +30,10 @@ export interface HistoryPolicy extends Record<DurationKey, number> {
 }
 
 const MIB = 1024 * 1024;
-// Every retained row stays in memory, so these bound the daemon's heap, not only its disk. Five-second and
-// minute rows may be kept twice as long as the longest preset; the size caps are the same as before.
-const NORMAL = { fineHours: 48, minuteHours: 1440, hourMonths: 36, dayYears: 10, deviceMonths: 36, cellMonths: 36,
-  maxBytes: 128 * MIB, maxPlainBytes: 192 * MIB };
+// Five-second rows for a week and minute rows for a year: older ones stay on disk, so these periods cost
+// disk space and little memory. The size caps follow the measurement in docs/dev/sources.md.
+const NORMAL = { fineHours: 168, minuteHours: 8760, hourMonths: 36, dayYears: 10, deviceMonths: 36, cellMonths: 36,
+  maxBytes: 192 * MIB, maxPlainBytes: 448 * MIB };
 const DEMO = { fineHours: 3, minuteHours: 48, hourMonths: 1, dayYears: 1, deviceMonths: 1, cellMonths: 1,
   maxBytes: 16 * MIB, maxPlainBytes: 12 * MIB };
 export const HISTORY_MIN = { fineHours: 3, minuteHours: 1, hourMonths: 1, dayYears: 1, deviceMonths: 1, cellMonths: 1 } as const;

@@ -69,20 +69,21 @@ describe("history policy", () => {
     for (const invalid of [null, [], {}, { ...standard, categories: {} }, { ...standard, extra: true }]) assert.throws(() => readHistoryPolicy(invalid));
   });
 
-  it("lets five-second and minute readings be kept longer than the longest preset, within the same size caps", () => {
+  it("lets five-second readings be kept for a week and minutes for a year, with caps that leave room for them", () => {
     const limits = historyLimits();
     const detailed = historyPreset("detailed");
     assert.deepEqual([detailed.fineHours, detailed.minuteHours, detailed.hourMonths, detailed.dayYears], [24, 720, 36, 10]);
-    assert.deepEqual([limits.fineHours, limits.minuteHours, limits.hourMonths, limits.dayYears, limits.deviceMonths, limits.cellMonths], [48, 1440, 36, 10, 36, 36]);
+    assert.deepEqual([limits.fineHours, limits.minuteHours, limits.hourMonths, limits.dayYears, limits.deviceMonths, limits.cellMonths], [168, 8760, 36, 10, 36, 36]);
     const longest = { ...detailed, fineHours: limits.fineHours, minuteHours: limits.minuteHours };
     assert.deepEqual(readHistoryPolicy(longest), longest);
-    // The form's estimate of the longest history stays well inside the cap it is shown against
+    // The form's estimate covers what the benchmark measured at these limits (55.3 MiB, and 72 MiB with full
+    // minutes), and stays well inside the cap it is shown against
     const estimate = historyEstimate(longest);
-    assert.ok(estimate.bytes > historyEstimate(detailed).bytes && estimate.bytes < limits.maxBytes / 2);
-    assert.deepEqual([limits.maxBytes, limits.maxPlainBytes], [128 * 1024 * 1024, 192 * 1024 * 1024]);
+    assert.ok(estimate.bytes > historyEstimate(detailed).bytes && estimate.bytes > 72 * 1024 * 1024 && estimate.bytes < limits.maxBytes * 0.6);
+    assert.deepEqual([limits.maxBytes, limits.maxPlainBytes], [192 * 1024 * 1024, 448 * 1024 * 1024]);
     // The live demo keeps its own short limits
     assert.deepEqual([historyLimits(true).fineHours, historyLimits(true).minuteHours], [3, 48]);
-    assert.equal(initialHistory(100000).minuteHours, 1440);
+    assert.equal(initialHistory(100000).minuteHours, 8760);
   });
 });
 

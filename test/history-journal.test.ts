@@ -1400,11 +1400,11 @@ describe("calendar history from observed samples", () => {
     assert.equal(ring.journal.days(T + 15_000).at(-1)?.traffic?.bytes, 12);
   });
 
-  it("counts affected device and cell periods even when a scan found no clients or cells", () => {
+  it("counts affected device and cell periods even when a scan found no clients or cells", async () => {
     const ring = new TimeSeriesRingBuffer();
     ring.journal.topology(hosts(T, []));
     ring.journal.neighbors(driverNeighbourSnapshot([], T));
-    const change = ring.review(historyPreset("compact"), [], T + 80 * DAY);
+    const change = await ring.review(historyPreset("compact"), [], T + 80 * DAY);
     assert.equal(change.devicePeriods, 2);
     assert.equal(change.cellPeriods, 1);
     assert.equal(change.devices, 0);

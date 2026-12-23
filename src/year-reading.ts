@@ -7,12 +7,12 @@ import { coversDate } from "./year-trend.ts";
 
 /** The same calendar views and saved records back REST and MCP. Agents can ask for one day's detail at a time
  * so a summary doesn't fill the conversation with thousands of hourly data points. */
-export function readYearReports(
+export async function readYearReports(
   archive: YearArchive | undefined, source: ReportSource, { id, date, year }: ReturnType<typeof readYearQuery>, redact: boolean, summary = false,
-): YearReportResponse {
+): Promise<YearReportResponse> {
   const list = { ok: true, reports: archive?.list() ?? [], limit: archive?.limit ?? 0 } as const;
   if (!id && year === undefined) return { ...list, detail: "list", report: null };
-  const live = year === undefined ? undefined : archive?.preview(source, year);
+  const live = year === undefined ? undefined : await archive?.read(source, year);
   const selected = id ? archive?.get(id) : live?.report;
   if (!selected) throw new CpeControlValidationError("This year report is no longer available.");
   if (date && (!date.startsWith(`${selected.year}-`) || date > selected.through)) {

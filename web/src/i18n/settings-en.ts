@@ -18,7 +18,7 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   history_detailed: "Detailed",
   history_custom: "Custom",
   history_estimate: "Estimated size",
-  history_hint: "The estimate assumes a full history. Actual size depends on sampling and device count. Encrypted history is capped at {size}. Device and cell details expire with their daily summaries at the latest. Everything kept also stays in memory, so longer periods use more of it.",
+  history_hint: "The estimate assumes a full history. Actual size depends on sampling and device count. Encrypted history is capped at {size}. Device and cell details expire with their daily summaries at the latest. Older five-second and minute readings load from disk, a bit slower.",
   history_demo: "The demo caps history at {size} and uses shorter windows.",
   history_fineHours: "5-second samples (hours)",
   history_minuteHours: "Minute samples (hours)",

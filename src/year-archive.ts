@@ -7,13 +7,15 @@ import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
 import { validReport } from "./year-validation.ts";
 import type { TimeSeriesRingBuffer } from "./timeseries.ts";
 import type { TimeSeriesCompression } from "./timeseries-store.ts";
-import { type YearReport, buildYearReport } from "./year-report.ts";
+import { type Steps, finish, inTurns } from "./turns.ts";
+import { type YearReport, yearReportSteps } from "./year-report.ts";
 
 export const YEAR_ARCHIVE_VERSION = 1;
 const MAX_ENTRIES = 48;
 const MAX_DOCUMENT = 32 * 1024 * 1024;
 const MAX_REPORT = 3 * 1024 * 1024;
 export interface ReportCalendar { currentYear: number; years: number[] }
+export interface YearView { report: YearReport; calendar: ReportCalendar }
 export interface ReportRef { id: string; year: number; generatedAtMs: number }
 type StoredReport = ReportRef & ({ gzip: string } | { text: string });
 export type ReportSource = { timeseries: TimeSeriesRingBuffer; getCachedTelemetry(): GlobalTelemetrySnapshot | null };
@@ -115,7 +117,19 @@ export class YearArchive {
 
   /** Read retained history on demand. A saved copy outlives the source rows but
    * never silently fills gaps in this view or re-enables a disabled category. */
-  preview(source: ReportSource, year: number | "auto", now = Date.now()): { report: YearReport; calendar: ReportCalendar } {
+  preview(source: ReportSource, year: number | "auto", now = Date.now()): YearView { return finish(this.#view(source, year, now)); }
+
+  /** The same view, letting polls and other requests in while old minutes are read from disk. The daemon uses this one. */
+  async read(source: ReportSource, year: number | "auto", now = Date.now()): Promise<YearView> {
+    for (;;) {
+      const { edits } = source.timeseries;
+      const view = await inTurns(this.#view(source, year, now));
+      // New history settings or a corrected clock in a pause would show in only part of the report: start again
+      if (source.timeseries.edits === edits) return view;
+    }
+  }
+
+  *#view(source: ReportSource, year: number | "auto", now: number): Steps<YearView> {
     const clock = new Date(now), currentYear = clock.getFullYear();
     const chosen = year === "auto" ? currentYear - Number(clock.getMonth() === 0) : year;
     if (!Number.isInteger(chosen) || chosen < 1970 || chosen > currentYear) {
@@ -123,7 +137,8 @@ export class YearArchive {
     }
     const { journal, policy } = source.timeseries;
     // Retention is evaluated today, even when the report stops on December 31.
-    const days = journal.days(now), hours = journal.hours(now);
+    // Polls go on in the pauses below, and the report is of this moment.
+    const { usageDay: days, usageHour: hours } = journal.recentCopied(now);
     const years = new Set([currentYear]);
     if (clock.getMonth() === 0) years.add(currentYear - 1);
     for (const { year: saved } of this.#entries) if (saved >= 1970 && saved <= currentYear) years.add(saved);
@@ -135,7 +150,7 @@ export class YearArchive {
     if (chosen < currentYear - 1 && !years.has(chosen)) throw new CpeControlValidationError("No history for that year.");
     years.add(chosen);
     const through = chosen === currentYear ? now : new Date(chosen + 1, 0, 1).getTime() - 1;
-    const report = buildYearReport({
+    const report = yield* yearReportSteps({
       days, hours, current: chosen === currentYear ? source.getCachedTelemetry() : null,
       now: through, generatedAtMs: now, policy, since: since(this.#file), curve: source.timeseries,
     });
@@ -147,7 +162,7 @@ export class YearArchive {
     return this.#queue(async () => {
       if (this.#entries.length >= this.limit) throw full();
       const now = at ?? Date.now();
-      const { report, calendar } = this.preview(source, year ?? new Date(now).getFullYear(), now);
+      const { report, calendar } = await this.read(source, year ?? new Date(now).getFullYear(), now);
       if (report.year < calendar.currentYear - 1 && !report.firstDay && !report.trend) {
         throw new CpeControlValidationError("No retained data to save for that year.");
       }

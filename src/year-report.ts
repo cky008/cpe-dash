@@ -1,4 +1,5 @@
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
+import { finish } from "./turns.ts";
 import { type ClientDay, type HistoryDay, type HistoryPeriod, type Medium, calendarDate } from "./history-period.ts";
 import { HISTORY_CATEGORIES, type HistoryCategory, type HistoryPolicy } from "./history-retention.ts";
 import { latestUptime, recoverDay } from "./history-recovery.ts";
@@ -163,7 +164,10 @@ const recorded = (d: HistoryDay, key: HistoryCategory) => d[key] || (key === "tr
 
 /** Build once, only from observed periods and the switches in force now. No router requests,
  * no extrapolation and no references back into a journal still being updated by the poller. */
-export function buildYearReport({ days, hours, now, generatedAtMs = now, since, policy, current, curve }: YearInput) {
+export function buildYearReport(input: YearInput) { return finish(yearReportSteps(input)); }
+
+/** The same work, pausing whenever the curve had to be read from disk. */
+export function* yearReportSteps({ days, hours, now, generatedAtMs = now, since, policy, current, curve }: YearInput) {
   const date = new Date(now);
   const year = date.getFullYear();
   const fromMs = new Date(year, 0, 1).getTime();
@@ -234,7 +238,7 @@ export function buildYearReport({ days, hours, now, generatedAtMs = now, since, 
     date: label, usage: enabled.traffic && group.some(d => d.traffic && d.traffic.bytes !== null),
     statistics: HISTORY_CATEGORIES.filter(key => enabled[key] && group.some(d => recorded(d, key))),
   })).filter(d => d.statistics.length > 0).sort((a, b) => a.date.localeCompare(b.date));
-  const trend: YearTrend | null | undefined = curve && buildTrend({ curve, days, observed, enabled, fromMs, throughMs: now, generatedAtMs });
+  const trend: YearTrend | null | undefined = curve && (yield* buildTrend({ curve, days, observed, enabled, fromMs, throughMs: now, generatedAtMs }));
   if (since !== null && (!Number.isFinite(since) || since <= 0 || since > now)) since = null;
   if (current && (current.capturedAtMs < fromMs || current.capturedAtMs > now)) current = null;
   const { router, limited } = coverage.router ? health(days) : { router: null, limited: false };

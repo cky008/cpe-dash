@@ -339,7 +339,7 @@ export class FengSuiApi {
           recentAlerts: core.scheduler.getRecentAlerts(),
         }) satisfies TelemetryEndpointResponse,
       yearReports: (query, call) => readYearReports(core.reports, core.monitor, query, call.redact),
-      timeseries: (window) => ({ ok: true, ...core.monitor.queryTimeSeries(window) }) satisfies TimeSeriesEndpointResponse,
+      timeseries: async (window) => ({ ok: true, ...await core.monitor.readTimeSeries(window) }) satisfies TimeSeriesEndpointResponse,
       neighbors: () => ({ ok: true, schedulerStatus: core.scheduler.getStatus(), neighbors: core.monitor.getCachedNeighbors() }) satisfies NeighborsEndpointResponse,
       topology: (_input, call) => ({ ok: true, schedulerStatus: core.scheduler.getStatus(), topology: topologyForOutput(core.monitor.getCachedTopology(), call.redact) }) satisfies TopologyEndpointResponse,
       settings: () =>

@@ -1,6 +1,7 @@
 import { type Extremes, type HistoryDay, calendarDate } from "./history-period.ts";
 import { HOUR, type HistoryCategory } from "./history-retention.ts";
 import type { TimeSeriesRingBuffer, TimeSeriesSlotRecord } from "./timeseries.ts";
+import type { Steps } from "./turns.ts";
 import { combine } from "./year-stats.ts";
 
 /**
@@ -153,7 +154,7 @@ interface TrendInput {
  * bucket is left the day still appears, marked as shared. Nothing is counted twice.
  * Dates use the daemon's present time zone, because a curve never kept the one it was recorded in.
  */
-export function buildTrend({ curve, days, observed, enabled, fromMs, throughMs, generatedAtMs }: TrendInput): YearTrend | null {
+export function* buildTrend({ curve, days, observed, enabled, fromMs, throughMs, generatedAtMs }: TrendInput): Steps<YearTrend | null> {
   const active = TREND_KEYS.filter(key => enabled[METRICS[key].category])
     .map(key => ({ key, ...METRICS[key], spans: spansOf(observed, METRICS[key].measured) }));
   if (!active.length) return null;
@@ -171,7 +172,7 @@ export function buildTrend({ curve, days, observed, enabled, fromMs, throughMs, 
   };
   const groups = new Map<string, TrendDay & { buckets: Set<number> }>();
   const cut = new Set<TrendKey>();
-  curve.curve(generatedAtMs, fromMs, toMs, (row, start, bucketEnd) => {
+  yield* curve.curve(generatedAtMs, fromMs, toMs, (row, start, bucketEnd) => {
     const end = endOf(bucketEnd);
     if (end <= start) return "skip";
     const states = active.filter(m => row[m.channel].count).map(m => overlap(m.spans, start, end));
@@ -207,9 +208,9 @@ export function buildTrend({ curve, days, observed, enabled, fromMs, throughMs, 
   });
   if (!groups.size) return null;
   // The curve kept running beside the statistics, so on its own it also holds each reading once.
-  const wholeCurve = () => {
+  const wholeCurve = function* (): Steps<YearTrend["metrics"]> {
     const out: YearTrend["metrics"] = {};
-    curve.curve(generatedAtMs, fromMs, toMs, (_, start, bucketEnd) =>
+    yield* curve.curve(generatedAtMs, fromMs, toMs, (_, start, bucketEnd) =>
       start < fromMs || endOf(bucketEnd) > toMs ? "split" : "keep", (row, start, bucketEnd) => {
       const end = endOf(bucketEnd), when = { from: start, to: end };
       if (start < fromMs || end > toMs || end <= start) return;
@@ -223,7 +224,7 @@ export function buildTrend({ curve, days, observed, enabled, fromMs, throughMs, 
   const list = [...groups.values()].sort((a, b) => a.fromMs - b.fromMs)
     .map(({ buckets, ...group }): TrendDay => ({ ...group, hours: group.hours === null ? null : buckets.size }));
   const metrics = trendOver(list.filter(d => !d.shared)), combined: YearTrend["combined"] = {};
-  const whole = cut.size ? wholeCurve() : {};
+  const whole = cut.size ? yield* wholeCurve() : {};
   for (const { key, measured } of active) {
     if (!list.some(d => d.metrics[key])) continue;
     const reading = combine(days.map(measured));
