@@ -1526,7 +1526,7 @@ describe("local network and access control in a browser", () => {
       const cpe = d.router.cpe;
       assert.ok(cpe);
       const { monitor, scheduler } = d.stack;
-      await until(() => scheduler.device.writeState("firewallMacFilter") === "enabled", "the identification to find the list");
+      await until(() => scheduler.device.writeState("firewallMacFilter") === "verified" && d.stack.monitor.getDeviceProbe() !== null, "the identification");
       const toggle = "[...document.querySelectorAll('#controlsDialog label')].find(label => label.textContent.trim().startsWith('Firewall MAC filter'))?.querySelector('input')";
       const posts = () => cpe.count("/api/security/firewall-switch", "POST");
       // The list as the router's own page left it, dormant while its switch is off; then the click on that switch

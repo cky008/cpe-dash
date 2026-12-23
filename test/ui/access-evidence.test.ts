@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
 import { PHONE, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
+import { withoutRegistrations } from "../helpers/registrations.ts";
 
 describe("what an access change proves, in a browser", () => {
   let chrome: ChromeHandle | null = null;
@@ -120,6 +121,8 @@ describe("what an access change proves, in a browser", () => {
   });
 
   it("offers the firewall list on an H168-383 by default, and only shows it once turned off", async () => {
+    // Verified on it by now (issue #109): the panel for a list nobody filed, or one turned off, is tested without the entry
+    const fileAgain = withoutRegistrations("H168-383", ["firewallMacFilter"]);
     const d = await world();
     try {
       const { monitor, scheduler } = d.stack;
@@ -138,10 +141,12 @@ describe("what an access change proves, in a browser", () => {
       await openAccess();
       await page.waitUntil("document.querySelector('#accessDialog [data-firewall-readonly]')", "the read-only note");
       assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-section=firewall]') === null"), true, "nothing to edit");
-    } finally { await closeDialogs(page); await d.close(); }
+    } finally { fileAgain(); await closeDialogs(page); await d.close(); }
   });
 
   it("says that a firewall list the router did not offer is not read, instead of leaving it out", async () => {
+    // Verified on it by now (issue #109): the panel for a list nobody filed, or one turned off, is tested without the entry
+    const fileAgain = withoutRegistrations("H168-383", ["firewallMacFilter"]);
     const d = await world();
     try {
       const { monitor, scheduler } = d.stack;
@@ -170,6 +175,6 @@ describe("what an access change proves, in a browser", () => {
       await openAccess();
       await page.waitUntil("document.querySelector('#accessDialog')?.textContent.includes('Wi-Fi access list')", "the panel");
       assert.equal(await page.evaluate("document.querySelector('#accessDialog [data-firewall-unread]') === null"), true);
-    } finally { await closeDialogs(page); await d.close(); }
+    } finally { fileAgain(); await closeDialogs(page); await d.close(); }
   });
 });

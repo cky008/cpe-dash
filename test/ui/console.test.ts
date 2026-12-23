@@ -13,6 +13,7 @@ import { FEATURE_COLUMNS } from "../../src/features.ts";
 import { THEME_META, type ThemeId } from "../../web/src/core/prefs.ts";
 import { DESKTOP, PHONE, TOKEN, closeDialogs, isOpen, literal, sidewaysOverflow, signIn, until, visible, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
+import { withoutRegistrations } from "../helpers/registrations.ts";
 
 /**
  * The console in a real browser: a headless Chrome (scripts/cdp.ts) against the real daemon and the
@@ -608,7 +609,9 @@ describe("the console in a browser", () => {
     assert.match(await page.evaluate<string>(`${fw}.textContent`), /wired and wireless devices under Connected devices → Access control/);
     await closeDialogs(page);
 
-    // Turned off, only the Wi-Fi list is left: a wired device's cell says why it has no button
+    // Turned off, only the Wi-Fi list is left: a wired device's cell says why it has no button. The list is verified
+    // on this model (issue #109), so it has no switch there: tested as on a model where nobody filed it
+    const fileAgain = withoutRegistrations("H168-383", ["firewallMacFilter"]);
     try {
       scheduler.device.setDisabledWrites([{ model: "H168-383", feature: "firewallMacFilter" }]);
       await signIn(page, d);
@@ -622,6 +625,7 @@ describe("the console in a browser", () => {
       assert.match(await page.evaluate<string>(`${hint}.textContent`), /is wired, so the Wi-Fi list cannot keep it out\. .*Security → MAC address filter/);
       await closeDialogs(page);
     } finally {
+      fileAgain();
       scheduler.device.setDisabledWrites(settings.disabledWrites);
     }
     assert.equal(writes(), before, "nothing reached the router");
