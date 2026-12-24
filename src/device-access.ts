@@ -1,8 +1,8 @@
 import type { LanSection } from "./lan-settings.ts";
 import { type DeviceProbeResult, type EndpointState, experimentalEvidence, experimentalVerdicts, isRouterErrorCode, lanSectionFeature, lanSectionsOf, lockFreqRatsOf, unaskedWrites } from "./device-profile.ts";
 import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteFormAttempt, WriteFormResult, WriteReason, WriteResultRecord } from "./device-states.ts";
-import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, isCellularWriteFeature, sectionFeature } from "./features.ts";
-import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isProtocolVerified, isUnsupportedFeature, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
+import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, SECURITY_SWITCHES, type SecuritySwitch, WRITE_FEATURES, type WriteFeature, isCellularWriteFeature, sectionFeature } from "./features.ts";
+import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isProtocolVerified, isUnsupportedFeature, isVerifiedFeature, isVerifiedModel, verificationCovers, verifiedSwitches } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
 export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteFormAttempt, WriteFormResult, WriteReason, WriteResultRecord } from "./device-states.ts";
@@ -216,6 +216,8 @@ export interface DeviceAccessSnapshot {
   reads: Record<ReadSection, ReadCapability>;
   /** Per write feature, what it is on this router (one nobody verified here is on by default, off where its owner turned it off). */
   features: Record<WriteFeature, WriteFeatureState>;
+  /** The security switches verified on this model, where not all three are: `features.securitySwitches` speaks for the others. */
+  verifiedSwitches?: SecuritySwitch[];
   /** Per read section, when this run last read it from this router (a section it has not read is left out). */
   readAtIso?: Partial<Record<ReadSection, string>>;
   /** Per write feature, why it is in that state: an explanation, never what the gate goes by. */
@@ -514,7 +516,19 @@ export class DeviceAccess {
     return this.#disabled.some(d => d.model === model && d.feature === feature);
   }
 
-  writeState(feature: WriteFeature): WriteFeatureState {
+  /** The security switches users verified on the current model where they verified only some (`null`: all, none, or a verified model). */
+  get verifiedSwitches(): SecuritySwitch[] | null {
+    const current = this.current;
+    if (!current || isVerifiedModel(current.model)) return null;
+    const some = verifiedSwitches(this.#family, current.model, this.#verifiedFeatures);
+    return some.length > 0 && some.length < SECURITY_SWITCHES.length ? some : null;
+  }
+
+  /**
+   * What a write feature is on this router. With `switches` (the ones a change of the security switches
+   * is about), what that change is: verified only when each of them is. Without, the feature as a whole.
+   */
+  writeState(feature: WriteFeature, switches?: ReadonlyArray<SecuritySwitch>): WriteFeatureState {
     const current = this.current;
     if (!current) return "unknown";
     // First what is on record as verified on a verified model: it needs no evidence and no switch turns
@@ -525,7 +539,7 @@ export class DeviceAccess {
     if (!familyCapabilities(this.#family, this.variant).writes.includes(feature)) return "not_implemented";
     // A write whose brand names a sign for it (HiLink's generic writes) opens once the identification
     // probe showed that sign; one users verified (on a router of any brand: VERIFIED_FEATURES) needs none
-    const usersVerified = isVerifiedFeature(this.#family, current.model, feature, "write", this.#verifiedFeatures);
+    const usersVerified = isVerifiedFeature(this.#family, current.model, feature, "write", this.#verifiedFeatures, switches);
     if (ROUTER_FAMILY_FACTS[this.#family].probe?.[feature] !== undefined && !usersVerified) {
       const capability = this.#capability?.model === current.model ? this.#capability : null;
       // This model was never identified, or before an upgrade by a version that did not ask, or while its
@@ -559,8 +573,8 @@ export class DeviceAccess {
    * the cell lock is open, an unlock is not refused for the band lock's sake: a lock nobody may undo
    * is worse than either write. With both closed it is refused, as turned off when either lock was.
    */
-  actionAccess(action: ControlAction): FeatureWriteAccess {
-    const access = this.writeAccess(CONTROL_FEATURES[action]);
+  actionAccess(action: ControlAction, switches?: ReadonlyArray<SecuritySwitch>): FeatureWriteAccess {
+    const access = this.writeAccess(CONTROL_FEATURES[action], switches);
     if (!gateRefuses(access) || !UNLOCK_ACTIONS.has(action)) return access;
     // A model is known here (the band lock was refused for it), so the cell lock's answer is one too
     const cell = this.writeAccess("cellLock");
@@ -579,8 +593,8 @@ export class DeviceAccess {
     return access === "unknown" && this.current !== null ? "unknown" : null;
   }
 
-  writeAccess(feature: WriteFeature): FeatureWriteAccess {
-    const state = this.writeState(feature);
+  writeAccess(feature: WriteFeature, switches?: ReadonlyArray<SecuritySwitch>): FeatureWriteAccess {
+    const state = this.writeState(feature, switches);
     if (state === "unknown") return "unknown";
     if (state === "verified") return "allowed";
     if (state === "enabled") return "experimental";
@@ -678,6 +692,7 @@ export class DeviceAccess {
 
   snapshot(): DeviceAccessSnapshot {
     const current = this.current;
+    const switches = this.verifiedSwitches;
     return {
       family: this.#family,
       model: current ? modelLabel(current.model) : null,
@@ -687,6 +702,7 @@ export class DeviceAccess {
       reads: Object.fromEntries(READ_SECTIONS.map((section) => [section, this.readState(section)])) as Record<ReadSection, ReadCapability>,
       features: Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, this.writeState(feature)])) as Record<WriteFeature, WriteFeatureState>,
       writeReasons: Object.fromEntries(WRITE_FEATURES.map((feature) => [feature, this.writeReason(feature)])) as Record<WriteFeature, WriteReason>,
+      ...(switches ? { verifiedSwitches: switches } : {}),
       readAtIso: { ...this.#readTimes() },
       lteBands: this.experimentalLteBands,
       lockRats: this.experimentalLockRats,

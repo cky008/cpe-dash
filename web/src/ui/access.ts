@@ -15,7 +15,7 @@ import {
   wifiFilterMode,
 } from "../../../src/access-plan.ts";
 import { accessHosts, routerLabel, firewallDenies, type FirewallTable } from "../../../src/access-state.ts";
-import { canWrite, firewallEditor, unconfirmedWrite, writeReason } from "../core/device-access-view.ts";
+import { canWrite, firewallEditor, unconfirmedSwitch, unconfirmedWrite, writeReason } from "../core/device-access-view.ts";
 import type { AccessScheduleResponse, TerminalHostEntry } from "../../../src/api-contract.ts";
 import { QUARTER_TIMES, dayNames, formatWeekMask, hostLink, isOvernight, previewGuard, rulesByDevice, sameScheduleTarget, scheduleTargets, wifiListCandidates, wifiListNote } from "../core/access-view.ts";
 import { DASH } from "../core/format.ts";
@@ -607,7 +607,7 @@ export function mountAccessPanel(ctx: AppContext, host: HTMLElement): { show(): 
         if (!(await listsCurrent(ctx))) return;
         const accept = settingsReply(ctx);
         const body = [t("fw_switch_note"), ...firewallImpact(ctx, f), t("fw_warn")];
-        if (unconfirmedWrite(ctx.store.state.scheduler, ["securitySwitches"])) body.push(ctx.t("ctl.experimental_note"));
+        if (unconfirmedSwitch(ctx.store.state.scheduler, "firewall")) body.push(ctx.t("ctl.experimental_note"));
         if (!await ctx.confirm({ title, body, confirmLabel: title, tone: "warning" })) return;
         try {
           const res = await ctx.api.security({ expectedRouter: ac.routerRevision, expectedRevision: f.revision, firewall: { [key]: true } });

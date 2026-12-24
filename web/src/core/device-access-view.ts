@@ -1,4 +1,5 @@
 import { hasFeatureReports, isVerifiedFeature } from "../../../src/firmware.ts";
+import type { SecuritySwitch } from "../../../src/features.ts";
 import type { WriteReason } from "../../../src/device-states.ts";
 import type { ReadSection, SchedulerStatusSnapshot, WriteFeature, WriteFeatureState, WriteResultRecord } from "../../../src/api-contract.ts";
 
@@ -117,6 +118,11 @@ export function unconfirmedWrite(scheduler: SchedulerStatusSnapshot | null, feat
     const state = scheduler?.device.features?.[feature];
     return state === "enabled" || (state === "unknown" && scheduler?.device.model != null);
   });
+}
+
+/** The same for one security switch: a report may have verified only some of them on this model. */
+export function unconfirmedSwitch(scheduler: SchedulerStatusSnapshot | null, name: SecuritySwitch): boolean {
+  return !scheduler?.device.verifiedSwitches?.includes(name) && unconfirmedWrite(scheduler, ["securitySwitches"]);
 }
 
 /**

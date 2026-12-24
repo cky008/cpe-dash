@@ -8,9 +8,9 @@ Use the FengSui release named in the current request on #71. Download one script
 
 ## Previous results · 已有结果
 
-On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester. SMS worked only with 5G mode set to SA on that network. The new options depend on the firmware and what FengSui observed. Check the report before testing. No new SMS round trip is needed.
+On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester, and a retest on 1.12.0 brought that to 22. SMS worked only with 5G mode set to SA on that network. The new options depend on the firmware and what FengSui observed. Check the report before testing. No new SMS round trip is needed.
 
-烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上已确认 14 项。报告人的网络上仅在 5G 模式为 SA 时能收发短信。本轮无需收发短信。新增项目是否可用，请以本机报告为准。
+烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上已确认 14 项，1.12.0 的复测之后是 22 项。报告人的网络上仅在 5G 模式为 SA 时能收发短信。本轮无需收发短信。新增项目是否可用，请以本机报告为准。
 
 ## Start offline · 先离线比较
 

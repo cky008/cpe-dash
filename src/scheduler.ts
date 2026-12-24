@@ -6,7 +6,7 @@ import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, LOGIN
 import { CpeControlValidationError, type GlobalTelemetrySnapshot, type PersistedLockState, sectionUnavailableCode } from "./cpe-domain.ts";
 import { DeviceAccess, type DeviceAccessSnapshot, RESTORE_FORM, type WriteCheck, type WriteFormAttempt, type WriteResultRecord, modelLabel, newWriteCheck, withKnownForm } from "./device-access.ts";
 import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, hardwareSeenIn, isRouterErrorCode, isDeviceProbeResult, withNicknameRow } from "./device-profile.ts";
-import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
+import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type SecuritySwitch, type WriteFeature } from "./features.ts";
 import { verifiedModelsLabel } from "./firmware.ts";
 import { type I18nKey, t } from "./i18n.ts";
 import { ListenerFailureLog } from "./listener-failures.ts";
@@ -169,6 +169,12 @@ export class DeviceWriteDisabledError extends DeviceReadOnlyError {
     super(model, feature, true);
     this.name = "DeviceWriteDisabledError";
   }
+}
+
+/** What the write gate judges a write by: its action, and of the security switches the ones it is about. */
+interface WriteGate {
+  action: ControlAction;
+  switches?: ReadonlyArray<SecuritySwitch>;
 }
 
 /** A refusal after an earlier independent operation in the same request went through. */
@@ -564,7 +570,7 @@ export class MutexSessionScheduler extends EventEmitter {
   checkNicknameAccess(hasRows: boolean): void {
     if (hasRows && !this.device.disabledByOwner("deviceNickname")) return;
     const action = "set_device_nickname";
-    try { this.#assertWritable(action); }
+    try { this.#assertWritable({ action }); }
     catch (error) {
       this.#audit(currentActor(), action, "refused", error instanceof Error ? error.message : null);
       throw error;
@@ -963,23 +969,23 @@ export class MutexSessionScheduler extends EventEmitter {
    * router has what the write needs (an identification stored before an upgrade), nothing is written
    * until the router is identified again.
    */
-  #assertWritable(action: ControlAction): void {
+  #assertWritable({ action, switches }: WriteGate): void {
     const current = this.device.current;
     if (!current) return;
-    const access = this.device.actionAccess(action);
+    const access = this.device.actionAccess(action, switches);
     if (access === "disabled") throw new DeviceWriteDisabledError(modelLabel(current.model), CONTROL_FEATURES[action]);
     if (access === "unavailable") throw new DeviceReadOnlyError(modelLabel(current.model), CONTROL_FEATURES[action]);
     if (access === "unknown" && this.device.confirmed) throw new DeviceNotIdentifiedError();
   }
 
   /** A write while this run has not seen the router's model: read it in the write's own session first. */
-  async #confirmModel(session: RouterSession, action: ControlAction): Promise<void> {
+  async #confirmModel(session: RouterSession, writeGate: WriteGate): Promise<void> {
     const reported = await session.readModel();
     if (!reported) throw new DeviceNotIdentifiedError();
     // The form of its brand's interface it speaks comes with the model: what it may write goes by both
     this.device.noteVariant(reported.model, reported.variant);
     this.#seeModel(reported.model, reported.softwareVersion, reported.identifier);
-    this.#assertWritable(action);
+    this.#assertWritable(writeGate);
   }
 
   isCircuitTripped(): boolean {
@@ -1339,15 +1345,16 @@ export class MutexSessionScheduler extends EventEmitter {
    * surprise mutation. Writes are never replayed (`retriesOnOccupied: 0`). A summary function that
    * returns `null` (the session decided not to write) suppresses the broadcast. On a brand with no
    * verified model every write is experimental: what it sent (command names) and its read-back are
-   * recorded, and a mismatch alerts.
+   * recorded, and a mismatch alerts. `switches`: the security switches the write is about (one nobody
+   * verified makes all of it experimental).
    */
-  async control<T>(actionName: ControlAction, fn: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null), purpose?: "restoreBands"): Promise<T> {
+  async control<T>(actionName: ControlAction, fn: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null), purpose?: "restoreBands", switches?: ReadonlyArray<SecuritySwitch>): Promise<T> {
     const actor = currentActor();
     try {
       // Keep the rollback's audit name. A watched band setting requires the band switch at
       // all three gates, even when the cell switch would allow an unlock.
       const gateAction = actionName === "auto_unlock_rf_locks" && purpose === "restoreBands" ? "lock_band" : actionName;
-      return await this.#runControl(actor, actionName, gateAction, fn, summary);
+      return await this.#runControl(actor, actionName, { action: gateAction, ...(switches ? { switches } : {}) }, fn, summary);
     } catch (err) {
       this.#audit(actor, actionName, isRefusal(err) ? "refused" : "failed", err instanceof Error ? err.message : String(err));
       throw err;
@@ -1369,27 +1376,27 @@ export class MutexSessionScheduler extends EventEmitter {
   async #runControl<T>(
     actor: AuditActor,
     actionName: ControlAction,
-    gateAction: ControlAction,
+    writeGate: WriteGate,
     fn: (session: RouterSession, write: WriteContext) => Promise<T>,
     summary?: ControlSummary | ((value: T) => ControlSummary | null)
   ): Promise<T> {
     const connection = this.#connection;
     if (!connection.client.configured) throw new CpeNotConfiguredError();
     const feature = CONTROL_FEATURES[actionName];
-    return await this.#runGatedControl(actor, actionName, gateAction, feature, summary, this.#routerEpoch, (gate) =>
+    return await this.#runGatedControl(actor, actionName, writeGate, feature, summary, this.#routerEpoch, (gate) =>
       connection.open(
         async (session) => {
           // A read that ended just before this session notes the model it saw only after the
           // queue's look, so look again here, right before the write
-          if (this.device.confirmed) this.#assertWritable(gateAction);
-          else await this.#confirmModel(session, gateAction);
+          if (this.device.confirmed) this.#assertWritable(writeGate);
+          else await this.#confirmModel(session, writeGate);
           // A brand with no verified model writes experimentally on every model (no LTE band list to go by)
           const verified = connection.driver.hasVerifiedModel;
           const related = new Set<WriteFeature>();
           const verify = () => {
             const device = this.device.current;
             if (!device || !this.device.confirmed) throw new DeviceNotIdentifiedError();
-            this.#assertWritable(gateAction);
+            this.#assertWritable(writeGate);
             for (const other of related) {
               const access = this.device.writeAccess(other);
               if (access === "disabled") throw new DeviceWriteDisabledError(modelLabel(device.model), other);
@@ -1398,7 +1405,7 @@ export class MutexSessionScheduler extends EventEmitter {
             }
           };
           const write: WriteContext = {
-            generic: verified ? this.device.writesGeneric(gateAction) : true, lteBands: verified ? this.device.experimentalLteBands : null,
+            generic: verified ? this.device.writesGeneric(writeGate.action) : true, lteBands: verified ? this.device.experimentalLteBands : null,
             check: newWriteCheck(), requireFeature: feature => related.add(feature), verify,
             forms: { known: kind => this.#knownForm(kind), took: (kind, form) => this.#noteForm(kind, form) },
             recheck: () => {
@@ -1428,14 +1435,14 @@ export class MutexSessionScheduler extends EventEmitter {
   async #runGatedControl<T>(
     actor: AuditActor,
     actionName: ControlAction,
-    gateAction: ControlAction,
+    writeGate: WriteGate,
     feature: WriteFeature,
     summary: ControlSummary | ((value: T) => ControlSummary | null) | undefined,
     epoch: number,
     open: (gate: { write: WriteContext | null }) => Promise<SessionExecutionOutcome<T>>
   ): Promise<T> {
     // The write gate: a router whose model does not allow this write gets no session at all
-    this.#assertWritable(gateAction);
+    this.#assertWritable(writeGate);
     // A paused connection takes no write, neither now nor when a waiting one's turn comes
     this.#assertNotPaused();
     return await this.#enqueue("high", async () => {
@@ -1446,7 +1453,7 @@ export class MutexSessionScheduler extends EventEmitter {
       // again (new credentials) is still the one it was asked of: the write confirms its model first
       if (this.#routerEpoch !== epoch) throw new ConnectionChangedError();
       // The model may have changed while this write waited
-      this.#assertWritable(gateAction);
+      this.#assertWritable(writeGate);
       const wasTripped = this.#active().getCircuitBreakerState().tripped;
       /** Set once the gate let this write through in its session: which implementation applies. */
       const gate: { write: WriteContext | null } = { write: null };
@@ -1473,7 +1480,7 @@ export class MutexSessionScheduler extends EventEmitter {
         const doubtful = record !== null && (record.readback === "mismatch" || record.readback === "unknown");
         // A verified write says only what was read back; that a write leaves nothing to read is news for an experimental one
         const said = record !== null && (checked?.generic === true || doubtful || record.readback === "match");
-        const suffix = record && said ? readbackSuffix(record, this.device.actionAccess(actionName) !== "allowed") : { zh: "", en: "" };
+        const suffix = record && said ? readbackSuffix(record, this.device.actionAccess(actionName, writeGate.switches) !== "allowed") : { zh: "", en: "" };
         const appliedEvent: ControlAppliedEvent = {
           action: actionName,
           tsIso: resolvedSummary?.lockState?.updatedAtIso ?? new Date().toISOString(),

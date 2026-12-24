@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
 import type { DeviceAccessSnapshot, SchedulerStatusSnapshot, WriteResultRecord } from "../src/api-contract.ts";
-import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, WRITE_FEATURES } from "../src/features.ts";
+import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, SECURITY_SWITCHES, WRITE_FEATURES } from "../src/features.ts";
 import { FAMILY_WRITE_FEATURES } from "../src/router-family.ts";
 import { DeviceAccess } from "../src/device-access.ts";
 import { VERIFIED_FEATURES } from "../src/firmware.ts";
@@ -9,7 +9,7 @@ import { deviceSupportRow } from "../src/device-catalog.ts";
 import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
 import { cellularOpen } from "../web/src/core/cellular-view.ts";
-import { canEditNickname, canWrite, experimentalOffer, experimentalWrites, firewallEditor, hasSwitch, isExperimentalWrite, locksGuarded, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, versionLabel, writeReason, writeState } from "../web/src/core/device-access-view.ts";
+import { canEditNickname, canWrite, experimentalOffer, experimentalWrites, firewallEditor, hasSwitch, isExperimentalWrite, locksGuarded, readbackTone, unavailableSection, unconfirmedSwitch, unconfirmedWrite, unlockTextKeys, unverifiedModel, versionLabel, writeReason, writeState } from "../web/src/core/device-access-view.ts";
 import { deviceFeatureKey, featureKey, FORM_RESULT_KEYS, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, supportCells, switchScope, writeFormsText, writeResultDetail, writeStateKey, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 import { withoutRegistrations } from "./helpers/registrations.ts";
@@ -168,6 +168,21 @@ describe("console: the later writes of a verified model, and why a write is clos
     assert.ok(reported, "a Huawei model with a reported band lock");
     assert.equal(isExperimentalWrite(off(reported.model), "bandLock"), false);
     assert.equal(isExperimentalWrite(off("B535-232"), "bandLock"), true);
+  });
+
+  it("words a security switch's confirmation by the switch it is about", () => {
+    const seen = (model: string, state: "enabled" | "verified" | "unknown", verified?: DeviceAccessSnapshot["verifiedSwitches"]) =>
+      status({ family: "huawei", model, writes: "experimental", features: { securitySwitches: state } as DeviceAccessSnapshot["features"], ...(verified ? { verifiedSwitches: verified } : {}) });
+    const says = (scheduler: SchedulerStatusSnapshot | null) => SECURITY_SWITCHES.map((name) => unconfirmedSwitch(scheduler, name));
+    assert.deepEqual(says(seen("H165-383", "enabled", ["upnp"])), [false, true, true]);
+    assert.deepEqual(says(seen("H165-383", "unknown", ["upnp"])), [false, true, true], "not identified yet: a verified one is still verified");
+    assert.deepEqual(says(seen("H158-381", "enabled")), [true, true, true]);
+    assert.deepEqual(says(seen("H158-381", "verified")), [false, false, false], "a report that names no switch covers all three");
+    assert.deepEqual(says(status({ features: { securitySwitches: "verified" } as DeviceAccessSnapshot["features"] })), [false, false, false], "the H168-383");
+    assert.deepEqual(says(null), [false, false, false], "nothing known: the daemon decides");
+    // The one switch over the three calls the feature experimental, on and off
+    const off = status({ family: "huawei", model: "H165-383", writes: "experimental", features: { securitySwitches: "disabled" } as DeviceAccessSnapshot["features"] });
+    assert.deepEqual([isExperimentalWrite(seen("H165-383", "enabled", ["upnp"]), "securitySwitches"), isExperimentalWrite(off, "securitySwitches"), hasSwitch(off, "securitySwitches")], [true, true, true]);
   });
 
   it("has no words left for a write kept closed until somebody checks it", () => {

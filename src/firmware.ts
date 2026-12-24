@@ -1,6 +1,6 @@
-import type { DeviceFeature } from "./features.ts";
+import type { DeviceFeature, SecuritySwitch } from "./features.ts";
 import { type RouterFamily, familyFeatures, routerVariant } from "./router-family.ts";
-import { featureAccess, isStatusReadFeature } from "./features.ts";
+import { SECURITY_SWITCHES, featureAccess, isStatusReadFeature } from "./features.ts";
 import type { SupportedLocale } from "./types.ts";
 
 /**
@@ -44,12 +44,17 @@ export interface VerifiedFeature {
   softwareVersion: string;
   feature: DeviceFeature;
   access: "read" | "write";
+  /**
+   * `securitySwitches` only: the switches that were checked, where that was not all three (left out: all
+   * three). The feature then stays experimental, and only a change to these alone counts as verified.
+   */
+  switches?: ReadonlyArray<SecuritySwitch>;
   /** The cky008/cpe-dash issue that reported it. */
   issue: number;
 }
 
 /** Individual device reports for display. A report never changes which protocol or write gate a model uses. */
-export type VerifiedFeatureReport = Omit<VerifiedFeature, "feature" | "access"> & { features: DeviceFeature[] };
+export type VerifiedFeatureReport = Omit<VerifiedFeature, "feature" | "access" | "switches"> & { features: DeviceFeature[] };
 
 export function hasFeatureReports(family: RouterFamily, model: string | null, list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES): boolean {
   return list.some(row => row.family === family && row.model === model);
@@ -100,20 +105,47 @@ export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "mobileData", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "networkMode", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "roaming", access: "write", issue: 71 },
+  // Its retest on FengSui 1.12.0 (2026-12-23): of the security switches only UPnP was switched, and the antenna only between automatic and internal
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "routerLog", access: "read", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "deviceNickname", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "firewallMacFilter", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "accessControl", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "ipFilter", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "portForward", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "securitySwitches", access: "write", switches: ["upnp"], issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "antenna", access: "write", issue: 71 },
 ];
+
+/** The security switches these entries of one model confirm between them: an entry that names none confirms all three. */
+export function confirmedSwitches(entries: ReadonlyArray<VerifiedFeature>): SecuritySwitch[] {
+  const rows = entries.filter((entry) => entry.feature === "securitySwitches");
+  return SECURITY_SWITCHES.filter((name) => rows.some((entry) => entry.switches?.includes(name) ?? true));
+}
+
+/** The security switches someone verified on this model. */
+export function verifiedSwitches(family: RouterFamily, model: string, list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES): SecuritySwitch[] {
+  const name = model.trim();
+  return name === "" ? [] : confirmedSwitches(list.filter((entry) => entry.family === family && entry.model === name));
+}
 
 /**
  * Someone verified this feature of this model on a router of this brand (the model as the router reports
- * it, surrounding spaces ignored; the same name on another brand is another router).
+ * it, surrounding spaces ignored; the same name on another brand is another router). The security
+ * switches count once every one asked about was checked: `switches`, or all three where none is named.
  */
 export function isVerifiedFeature(
   family: RouterFamily,
   model: string,
   feature: DeviceFeature,
   access: VerifiedFeature["access"],
-  list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES
+  list: ReadonlyArray<VerifiedFeature> = VERIFIED_FEATURES,
+  switches: ReadonlyArray<SecuritySwitch> = []
 ): boolean {
   const name = model.trim();
+  if (feature === "securitySwitches") {
+    const confirmed = access === "write" ? verifiedSwitches(family, name, list) : [];
+    return (switches.length > 0 ? switches : SECURITY_SWITCHES).every((asked) => confirmed.includes(asked));
+  }
   return name !== "" && list.some((entry) => entry.family === family && entry.model === name && entry.feature === feature && entry.access === access);
 }
 
@@ -137,7 +169,7 @@ export const UNSUPPORTED_FEATURES: ReadonlyArray<UnsupportedFeature> = [
   { family: "zte-zwrt", model: "MC8512", feature: "neighbors", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", feature: "topology", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", feature: "bandLock", issue: 45 },
-  // The H165-383 reports USSD switched off as well (`ussd_enabled` 0 on 4.4.0.1(H1600SP1C983)); the rest of #71 is verified
+  // The H165-383 reports USSD switched off as well (`ussd_enabled` 0 on 4.4.0.1(H1600SP1C983))
   { family: "huawei", model: "H165-383", feature: "ussd", issue: 71 },
 ];
 

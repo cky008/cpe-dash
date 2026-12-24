@@ -4876,7 +4876,7 @@ describe("the console on routers of other brands", () => {
       const text = await page.evaluate<string>(confirmText);
       assert.match(text, /Switch to “Automatic”/);
       assert.match(text, /5G mode becomes “SA only \(standalone\)”/);
-      assert.match(text, /never checked on a real router/);
+      assert.match(text, /checked on a real H165-383; SA only was not/);
       await page.click("#confirmOk");
       await until(() => demo.stack.scheduler.genericWrites.some((w) => w.feature === "networkMode"), "the mode write");
       const mode = demo.stack.scheduler.genericWrites.find((w) => w.feature === "networkMode");

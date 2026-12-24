@@ -39,7 +39,7 @@ export const CELLULAR_OPERATIONS = {
       annotations: REPEATABLE,
       properties: {
         mode: { type: "string", enum: [...NETWORK_MODES], description: "The network mode to set; it must be one get_cellular_settings lists under networkMode.options." },
-        fiveGMode: { type: "string", enum: [...FIVE_G_MODES], description: "How 5G attaches, only where get_cellular_settings lists networkMode.fiveGMode; left out, it stays as it is. This part was never checked on a real router: ask first." },
+        fiveGMode: { type: "string", enum: [...FIVE_G_MODES], description: "How 5G attaches, only where get_cellular_settings lists networkMode.fiveGMode; left out, it stays as it is. Switching between nsa and sa_nsa was checked on a real router, sa was not: ask first." },
       },
       required: ["mode"],
     },

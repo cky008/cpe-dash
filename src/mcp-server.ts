@@ -1,7 +1,7 @@
 import { TOKEN_PERMISSIONS, type TokenPermission, permissionsForScope } from "./console-policy.ts";
 import type { FengSuiCore } from "./core.ts";
 import { gateRefuses } from "./device-access.ts";
-import { CONTROL_FEATURES, isCellularWriteFeature, WRITE_FEATURES, type WriteFeature } from "./features.ts";
+import { CONTROL_FEATURES, isCellularWriteFeature, SECURITY_SWITCHES, type SecuritySwitch, WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { parseJsonSafeNullProto } from "./json-safe.ts";
 import { type AgentExperimentalOptions, CoreMcpTools } from "./mcp-core-tools.ts";
 import { MCP_META_PROTOCOL_VERSION, MCP_META_SERVER_INFO, decodeMcpHeaderValue, mcpNameOf } from "./mcp-headers.ts";
@@ -38,6 +38,11 @@ export const MCP_HEADER_MISMATCH = -32020;
 export const MCP_UNSUPPORTED_PROTOCOL_VERSION = -32022;
 /** Resource not found: `-32002` up to 2025-11-25, `-32602` (Invalid params) since 2026-07-28. */
 export const MCP_LEGACY_RESOURCE_NOT_FOUND = -32002;
+
+/** The security switches in a sentence: "the DMZ and the firewall". */
+function switchList(names: ReadonlyArray<SecuritySwitch>, word: "and" | "or"): string {
+  return names.map((name) => (name === "upnp" ? "UPnP" : name === "dmz" ? "the DMZ" : "the firewall")).join(` ${word} `);
+}
 
 /** Removed by 2026-07-28 (stateless core): a modern request for one is an unknown method. */
 const REMOVED_IN_MODERN: ReadonlySet<string> = new Set(["initialize", "ping", "logging/setLevel"]);
@@ -247,6 +252,20 @@ export class FengSuiMcpServer {
     // model known at all, the original writes and the cellular settings still show: their session confirms the model
     const waits = ({ access, feature }: (typeof needs)[number]): boolean =>
       access === "unknown" && (device.current !== null || !(isProtocolVerified(feature) || isCellularWriteFeature(feature)));
+    const some = needs.some((need) => need.feature === "securitySwitches") ? device.verifiedSwitches : null;
+    // Part of the security switches is verified: the tool stays while its owner leaves the write on, and says which part is what
+    if (some && needs.every((need) => need.access !== "disabled")) {
+      const open = needs.every((need) => need.access === "experimental");
+      const others = SECURITY_SWITCHES.filter((name) => !some.includes(name));
+      const either = switchList(others, "or");
+      const known = switchList(some, "and");
+      const are = (names: ReadonlyArray<SecuritySwitch>): string => (names.length > 1 ? "are" : "is");
+      const model = routerModelForAgents(device.snapshot().model);
+      const description = `${known.charAt(0).toUpperCase()}${known.slice(1)} ${are(some)} VERIFIED BY USERS on this router; ${switchList(others, "and")} ${are(others)} ${open
+        ? `EXPERIMENTAL on it (${model}, verification is per feature; FengSui sends this write once, in the form its interface notes give, and reads every result back). A call with ${either} in it is an experimental write as a whole.`
+        : `not open on it (${model}, FengSui has not found what they need), and a call with ${either} in it is refused.`} ${tool.description} Pass confirm: true only when the user explicitly asked for this exact change.`;
+      return { definition: { ...tool, description }, refused: null, disabled: false };
+    }
     const closed = needs.find((need) => gateRefuses(need.access) || waits(need)) ?? null;
     if (closed) return { definition: null, refused: closed.feature, disabled: closed.access === "disabled", waiting: closed.access === "unknown" };
     const experimental = needs.some((need) => need.access === "experimental");
@@ -395,14 +414,16 @@ export class FengSuiMcpServer {
     if (open.length === 0 && device.current !== null && WRITE_FEATURES.some((feature) => device.writeAccess(feature) === "unknown")) {
       unverified = [`FengSui has not finished identifying this router (${model}): list the tools again in a moment for the changes it can make.`];
     } else if (device.writes === "experimental" && device.hasFeatureReports) {
-      const verified = open.filter(feature => device.writeState(feature) === "verified");
-      const experimental = open.filter(feature => device.writeState(feature) === "enabled");
+      const some = device.writeState("securitySwitches") === "disabled" ? null : device.verifiedSwitches;
+      const part = (feature: WriteFeature, names: ReadonlyArray<SecuritySwitch>): string => (some && feature === "securitySwitches" ? `${feature} [${names.join(", ")}]` : feature);
+      const verified = WRITE_FEATURES.filter(feature => device.writeState(feature) === "verified" || (some && feature === "securitySwitches")).map(feature => part(feature, some ?? []));
+      const experimental = open.filter(feature => device.writeState(feature) === "enabled").map(feature => part(feature, SECURITY_SWITCHES.filter(name => !some?.includes(name))));
       unverified.push(device.reportVerified
         ? `Device reports for this router (${model}) confirm every feature FengSui does on it. Check the firmware in the report.`
         : `Device reports for this router (${model}) confirm individual features. Check the firmware in the report.`);
       if (verified.length) unverified.push(`Writes verified by users (${verified.join(", ")}).`);
       if (experimental.length) unverified.push(`Experimental writes (${experimental.join(", ")}) still need confirmation on this model.`);
-      unverified.push(open.length
+      unverified.push(verified.length + experimental.length
         ? "Each request is sent once and read back. The owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change."
         : "No write is open on it. No tool can change it.");
     } else if (device.writes === "experimental") {

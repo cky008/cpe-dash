@@ -46,7 +46,7 @@ After saving, FengSui checks the reservation table. A new address may take effec
 
 This option is available on some HiLink routers. Changes require a complete reservation table and device list.
 
-On the H168-383, this write is [verified on a real one](https://github.com/cky008/cpe-dash/issues/999), and so are device names, IP filters, domain filters, port forwarding, SIP ALG and the firewall list. On other Huawei models they are experimental and on by default. You can turn each one off under FengSui settings → Device, and it stays off across upgrades and restarts. Each change is sent once and read back after saving. If the router did not show the interface a write needs, the write is marked "not on this router".
+On the H168-383, this write is [verified on a real one](https://github.com/cky008/cpe-dash/issues/999), and so are device names, IP filters, domain filters, port forwarding, SIP ALG and the firewall list. On the H165-383, reports confirm device names, IP filters, port forwarding and the firewall list ([#71](https://github.com/cky008/cpe-dash/issues/71)). On other Huawei models, and for the rest on the H165-383, they are experimental and on by default. You can turn each one off under FengSui settings → Device, and it stays off across upgrades and restarts. Each change is sent once and read back after saving. If the router did not show the interface a write needs, the write is marked "not on this router".
 
 Where a card in the **Firewall** or **Ports & LAN** group of **Router settings** can only be viewed, it says why: the write is turned off, FengSui did not read what it needs to change it, or FengSui cannot change it on this router.
 

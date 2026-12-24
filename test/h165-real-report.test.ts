@@ -208,7 +208,7 @@ describe("the issue 71 tools on reports this version makes", () => {
   it("say why a write did not read back as written and which code the router gave, and tell a router that lacks a write from one that was not read enough", async () => {
     let saved = false;
     const cpe = h165((p, method) => {
-      if (p === "/api/security/virtual-servers") return { httpStatus: 500 };
+      if (p === "/api/dhcp/static-addr-info") return { httpStatus: 500 };
       if (p === "/api/security/lan-ip-filter" && method === "POST") return { cpeError: "9003" };
       if (p === "/api/security/sip" && method === "POST") return { body: "<response>OK</response>" };
       if (p === "/api/security/url-filter" && method === "POST") saved = true;
@@ -232,7 +232,7 @@ describe("the issue 71 tools on reports this version makes", () => {
         { action: "set_sip_alg", result: "mismatch", reason: "differs" },
       ]);
       for (const feature of ["ipFilter", "domainFilter", "sipAlg"]) assert.equal(summary.routerReview[feature], "inspect all results", feature);
-      assert.deepEqual([summary.writeAccess.portForward, summary.whyUnavailable.portForward], ["unsupported", WHY.insufficient[0]]);
+      assert.deepEqual([summary.writeAccess.dhcpReservation, summary.whyUnavailable.dhcpReservation], ["unsupported", WHY.insufficient[0]]);
       assert.match(zh, /"错误码": "9003"/);
       for (const out of [en, zh]) assert.doesNotMatch(out, PRIVATE);
     });
@@ -258,8 +258,12 @@ describe("the issue 71 tools on reports this version makes", () => {
       assert.match(await early.text(), /"errorCode":"DEVICE_NOT_IDENTIFIED"/);
       assert.equal(cpe.stats.writes.length, 0);
       assert.ok(await fx.stack.monitor.identifyDevice());
-      // No device in the list yet: whether renaming works is not known
-      const { summary, zh } = await retest((await fx.exportReport()).file);
+      // Renaming is verified on this model by now, so an empty device list no longer leaves it open; a report from before that says it is not known
+      const { file, report } = await fx.exportReport();
+      assert.equal(report.access?.features?.deviceNickname, "verified");
+      const access = { ...report.access, features: { ...report.access?.features, deviceNickname: "unknown" }, writeReasons: { ...report.access?.writeReasons, deviceNickname: "unknown" } };
+      fs.writeFileSync(file, JSON.stringify({ ...report, access }));
+      const { summary, zh } = await retest(file);
       assert.deepEqual([summary.writeAccess.deviceNickname, summary.whyUnavailable.deviceNickname], ["unknown", WHY.unknown[0]]);
       assert.ok(zh.includes(WHY.unknown[1]));
     } finally {

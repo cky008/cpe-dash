@@ -16,6 +16,7 @@ import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { SmsService } from "../src/sms/service.ts";
 import { type AlertEventRecord, EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
+import { unconfirmedWrite } from "../web/src/core/device-access-view.ts";
 import { type FamilySms, type FamilyWrites, blockNetwork, createCpeFamily } from "./helpers/cpe-family.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { passRadioWaits } from "./helpers/radio-waits.ts";
@@ -2375,7 +2376,9 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     const { cpe, fx } = await h165();
     try {
       const { features } = fx.core.scheduler.getStatus().device;
-      assert.deepEqual([features.cellLock, features.securitySwitches, features.wifi, features.antenna, features.accessControl], Array.from({ length: 5 }, () => "enabled"));
+      // Its retest confirmed the antenna and the access control, and of the security switches UPnP; the rest stays open as experimental writes
+      assert.deepEqual([features.cellLock, features.securitySwitches, features.wifi, features.antenna, features.accessControl], ["enabled", "enabled", "enabled", "verified", "verified"]);
+      assert.deepEqual(fx.core.scheduler.getStatus().device.verifiedSwitches, ["upnp"]);
       assert.deepEqual(fx.core.scheduler.getStatus().device.lockRats, ["LTE", "NR"]);
 
       // A band lock with 5G bands: LTE through net-mode, 5G through lock-freq, one record for both
@@ -2424,6 +2427,108 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       // Every field but the record's own id and time, which are random digits and can hold "211" by chance
       const json = JSON.stringify(fx.core.scheduler.genericWrites.map((r) => [r.action, r.feature, r.model, r.endpoints, r.outcome, r.code, r.readback, r.reason]));
       for (const value of ["211", '"300"', "650000", "00:00:5E:00:53:03", "UpnpStatus"]) assert.ok(!json.includes(value), `no payload value: ${value}`);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("offers the cell lock and Wi-Fi 7, which had no effect in the retest, as experimental writes its owner can turn off", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      const { device } = fx.core.scheduler;
+      const writes = [
+        ["cellLock", () => fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 })],
+        ["wifi", () => fx.core.controls.setWifi7Settings({ mloEnable: true })],
+      ] as const;
+      for (const [feature, write] of writes) {
+        assert.deepEqual([device.writeState(feature), device.writeReason(feature)], ["enabled", "open"], feature);
+        assert.equal(unconfirmedWrite(fx.core.scheduler.getStatus(), [feature]), true, `${feature}: the console's confirmation says it was never checked`);
+        await write();
+        assert.match(fx.applied.at(-1)?.summaryEn ?? "", /Experimental write/i, feature);
+      }
+      device.setDisabledWrites(writes.map(([feature]) => ({ model: "H165-383", feature })));
+      const sent = cpe.stats.requests.length;
+      for (const [feature, write] of writes) await assert.rejects(write(), (err: unknown) => err instanceof DeviceWriteDisabledError && err.feature === feature, feature);
+      assert.equal(cpe.stats.requests.length, sent, "nothing was sent");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  /** Each security switch alone, and two together. */
+  const SWITCHES = [
+    ["upnp", { upnpEnabled: false }, ["/api/security/upnp"]],
+    ["dmz", { dmz: { enabled: true, ipAddress: "192.168.8.100" } }, ["/api/security/dmz"]],
+    ["firewall", { firewall: { wanPortPingSwitch: true } }, ["/api/security/firewall-switch"]],
+    ["upnp and dmz", { upnpEnabled: true, dmz: { enabled: false } }, ["/api/security/upnp", "/api/security/dmz"]],
+    ["upnp and firewall", { upnpEnabled: false, firewall: { wanPortPingSwitch: false } }, ["/api/security/upnp", "/api/security/firewall-switch"]],
+  ] as const;
+
+  it("writes UPnP as verified, and a change with a switch nobody tried in it as experimental, UPnP or not", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      for (const [name, command, endpoints] of SWITCHES) {
+        const sent = cpe.stats.writes.length;
+        await fx.core.controls.setSecuritySwitches(command);
+        const event = fx.applied.at(-1);
+        const experimental = name !== "upnp";
+        assert.equal(event?.action, "set_security_switches", name);
+        assert.deepEqual([/Experimental write/i.test(event?.summaryEn ?? ""), /实验性写入/.test(event?.summaryZh ?? "")], [experimental, experimental], `${name}: ${event?.summaryEn}`);
+        assert.equal(fx.audits.at(-1)?.detail, event?.summaryEn, "the audit says the same");
+        // Either way each part goes out once, is read back and recorded
+        assert.deepEqual(cpe.stats.writes.slice(sent).map((w) => w.path), endpoints, name);
+        assert.deepEqual(event?.check, { endpoints, readback: "match", reason: null }, name);
+        assert.deepEqual(record(fx).at(-1), ["set_security_switches", "securitySwitches", endpoints.join(" "), "applied", "match"], name);
+      }
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("keeps the one switch over all three: turned off, every change is refused before any session", async () => {
+    const { cpe, fx } = await h165();
+    try {
+      fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "securitySwitches" }]);
+      assert.equal(fx.core.scheduler.getStatus().device.features.securitySwitches, "disabled");
+      const sent = cpe.stats.requests.length;
+      for (const [name, command] of SWITCHES) {
+        await assert.rejects(fx.core.controls.setSecuritySwitches(command), (err: unknown) => err instanceof DeviceWriteDisabledError && err.errorCode === "DEVICE_WRITE_DISABLED" && err.feature === "securitySwitches", name);
+        assert.equal(fx.audits.at(-1)?.outcome, "refused", name);
+      }
+      assert.equal(cpe.stats.requests.length, sent, "nothing was sent");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("asks of a switch nobody tried what it asks of any experimental write: that the identification found its endpoints", async () => {
+    const { "/api/system/HostInfo": hosts } = H165_ENDPOINTS;
+    // No switch endpoint answered the probe: the DMZ and the firewall stay closed, alone and with UPnP
+    const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", endpoints: { ...ENDPOINTS, "/api/system/HostInfo": hosts ?? "[]" }, writes: {} });
+    const fx = fixture(cpe);
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      const { device } = fx.core.scheduler;
+      assert.deepEqual([device.writeState("securitySwitches"), device.writeState("securitySwitches", ["upnp"])], ["unsupported", "verified"]);
+      const sent = cpe.stats.requests.length;
+      for (const [name, command] of SWITCHES.slice(1)) await assert.rejects(fx.core.controls.setSecuritySwitches(command), DeviceReadOnlyError, name);
+      assert.equal(cpe.stats.requests.length, sent, "nothing was sent");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("drops the rest of a change with a switch nobody tried once its owner turns the write off", async () => {
+    let off = () => {};
+    const { cpe, fx } = await h165({}, (f) => async (input, init) => {
+      const res = await f(input, init);
+      if (init?.method === "POST" && String(input).endsWith("/api/security/upnp")) off();
+      return res;
+    });
+    try {
+      off = () => fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "securitySwitches" }]);
+      await assert.rejects(fx.core.controls.setSecuritySwitches({ upnpEnabled: false, dmz: { enabled: true, ipAddress: "192.168.8.100" } }));
+      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/security/upnp"]);
     } finally {
       await fx.cleanup();
     }

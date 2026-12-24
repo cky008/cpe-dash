@@ -224,7 +224,7 @@ export const cellular = {
   fiveg_sa: "仅 SA（独立组网）",
   fiveg_nsa: "仅 NSA（4G 锚点）",
   fiveg_sa_nsa: "SA + NSA",
-  fiveg_unverified: "切换 5G 模式还从没在真机上验证过：烽燧按这台路由器自己管理页的写法发送一次，再读回核对。",
+  fiveg_checked: "仅 NSA 与 SA + NSA 之间的切换在 H165-383 真机上核对过，仅 SA 没有试过。烽燧按这台路由器自己管理页的写法发送一次，再读回核对。",
   operator: "运营商",
   operator_auto: "自动选择",
   operator_manual: "手动选定",

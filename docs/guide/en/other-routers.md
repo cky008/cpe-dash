@@ -5,7 +5,7 @@ section: Manage
 order: 19
 ---
 
-**FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1).** Device reports confirm 14 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) lists the results and any limits for each model.
+**FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1).** Device reports confirm 22 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) lists the results and any limits for each model.
 
 FengSui also works with other Huawei HiLink routers, ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link, TP-Link and OpenWrt with Quectel or Fibocom modules. For writes that FengSui implements on a router, they are on by default, and you can turn each one off under FengSui settings → Device.
 
@@ -167,7 +167,7 @@ The agent never logs in to the router itself: every request goes through FengSui
 
 ## H165-383 retest for issue #71
 
-The retest on firmware 4.4.0.1(H1600SP1C983) confirmed every feature FengSui did on this model at the time. 5G band locking, cell locking, the router switches, Wi-Fi 7, antennas and access control came later: they use the H168-383’s requests and still need a report. If SMS fails on the router’s own page as well, check the router’s 5G mode: on the tester’s network, SMS worked only with it set to SA, though Huawei says some of its older 5G CPEs cannot do SMS on SA at all. FengSui can switch the 5G mode beside the network mode, with the automatic mode only (never checked on a real router yet). FengSui can also read a monthly allowance if the router supplies one. Changing that allowance remains unavailable.
+Reports on firmware 4.4.0.1(H1600SP1C983) confirm 22 features; [Supported devices](supported-devices.md) lists them. With FengSui 1.12.0, the router refused the 5G band lock and both the 4G and 5G cell locks with error `-1`, and it took the Wi-Fi 7 switches without effect. FengSui now sends a lock in two forms in turn and goes by what the router reads back, which awaits a retest; why Wi-Fi 7 had no effect is still being looked into. Cell locking and Wi-Fi 7 stay available as experimental writes. IP reservations, domain filters and SIP ALG still need a test. If SMS fails on the router’s own page as well, check the router’s 5G mode: on the tester’s network, SMS worked only with it set to SA, though Huawei says some of its older 5G CPEs cannot do SMS on SA at all. FengSui can switch the 5G mode beside the network mode, with the automatic mode only (NSA only to SA + NSA and back was checked on a real router). FengSui can also read a monthly allowance if the router supplies one. Changing that allowance remains unavailable.
 
 If a message is still pending when the check ends, or the router lists a recipient under both success and failure, the result stays unconfirmed. Check the router’s sent folder before trying again.
 

@@ -9,6 +9,7 @@ import { StorageCipher } from "../src/encrypted-file.ts";
 import { AccessControlMcpTools } from "../src/mcp-access-tools.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import type { McpToolDefinition } from "../src/mcp-tool-provider.ts";
+import { toolDefinition } from "../src/operations/registry.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
 import { SmsMcpTools } from "../src/sms/mcp-tools.ts";
 import { SmsMirrorStore } from "../src/sms/mirror.ts";
@@ -125,6 +126,10 @@ describe("MCP and experimental writes", () => {
       assert.doesNotMatch(settled, /Experimental writes|a model FengSui was not verified on/);
       for (const name of ["reboot_cpe", "reconnect_cellular", "send_sms"]) assert.match(tools.find(t => t.name === name)?.description ?? "", /^VERIFIED BY USERS/, name);
       for (const tool of tools) assert.doesNotMatch(tool.description, /a model FengSui was not verified on/);
+      // UPnP was switched on one, so that much is offered; the DMZ and the firewall wait for an identification that finds them
+      const switches = tools.find(t => t.name === "set_security_switches")?.description ?? "";
+      assert.match(switches, /^UPnP is VERIFIED BY USERS on this router; the DMZ and the firewall are not open on it/);
+      assert.match(settled, /verified by users[^.]*securitySwitches \[upnp\]/i);
 
       // As after the first report only (FengSui 1.9.6): the writes it did not confirm stay experimental
       const firstReport = VERIFIED_FEATURES.filter(entry => entry.issue !== 71 || ["telemetry", "neighbors", "topology", "smsRead", "bandLock", "reboot", "operatorSelect", "trafficReset"].includes(entry.feature));
@@ -142,7 +147,7 @@ describe("MCP and experimental writes", () => {
     } finally { await fx.cleanup(); }
   });
 
-  it("lists the H168-383's lock, switch and access tools on an H165-383 that has their endpoints, as experimental writes (#71)", async () => {
+  it("lists the H168-383's lock, switch and access tools on an H165-383 that has their endpoints, verified where a report confirmed them (#71)", async () => {
     const endpoints = {
       ...ENDPOINTS,
       "/api/wlan/multi-macfilter-settings-ex": "<response><Ssids><Ssid><Index>0</Index></Ssid></Ssids><wifimacfilterstatus>2</wifimacfilterstatus><enable>0</enable></response>",
@@ -153,16 +158,35 @@ describe("MCP and experimental writes", () => {
       assert.ok(await fx.core.monitor.identifyDevice());
       const tools = await fx.tools();
       const tool = (name: string) => tools.find((t) => t.name === name);
-      for (const name of ["lock_cell", "set_security_switches", "set_wifi_and_antenna", "set_wifi_mac_filter", "manage_internet_time_rule"]) {
-        assert.match(tool(name)?.description ?? "", /^EXPERIMENTAL on this router/, name);
+      for (const name of ["set_wifi_mac_filter", "manage_internet_time_rule"]) {
+        assert.match(tool(name)?.description ?? "", /^VERIFIED BY USERS on this router/, name);
       }
+      // The cell lock and Wi-Fi 7 had no effect in its retest and stay experimental; the antenna, in one tool with Wi-Fi 7, is verified
+      for (const name of ["lock_cell", "set_wifi_and_antenna"]) assert.match(tool(name)?.description ?? "", /^EXPERIMENTAL on this router/, name);
+      // Of the security switches it only switched UPnP: the tool says which is which, and never calls itself verified as a whole
+      const switches = tool("set_security_switches");
+      assert.match(switches?.description ?? "", /^UPnP is VERIFIED BY USERS on this router; the DMZ and the firewall are EXPERIMENTAL on it \(model "H165-383" as the router reports it[^)]*sends this write once[^)]*reads every result back\)\. A call with the DMZ or the firewall in it is an experimental write as a whole\. /);
+      assert.doesNotMatch(switches?.description ?? "", /^VERIFIED|^EXPERIMENTAL/);
+      assert.deepEqual(switches?.inputSchema, toolDefinition("securitySwitches").inputSchema, "the arguments stay as they are");
       // Its lock-freq has a 5G part: the band lock takes 5G bands, and the unlock takes every lock off
       const lock = tool("lock_band");
       assert.match(lock?.description ?? "", /^VERIFIED BY USERS[\s\S]*5G NR bands/);
       assert.ok(lock?.inputSchema.properties["nrBands"], "nrBands offered");
       assert.equal(tool("unlock_rf_locks")?.title, "Clear Band and Cell Locks");
       const instructions = (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
-      assert.match(instructions, /Experimental writes \([^)]*cellLock[^)]*securitySwitches[^)]*wifi[^)]*antenna[^)]*accessControl[^)]*\)/);
+      assert.match(instructions, /Experimental writes \([^)]*cellLock[^)]*securitySwitches \[dmz, firewall\][^)]*wifi[^)]*\)/);
+      assert.match(instructions, /verified by users \([^)]*securitySwitches \[upnp\][^)]*\)/);
+      assert.doesNotMatch(instructions, /Experimental writes \([^)]*(?:antenna|accessControl)/);
+      // The gate judges the call, not the tool: UPnP goes out as verified, with the DMZ it is an experimental write
+      const said: string[] = [];
+      fx.core.scheduler.on("control:applied", (event: { summaryEn: string }) => said.push(event.summaryEn));
+      assert.equal((await fx.call("set_security_switches", { upnpEnabled: false, confirm: true }))["ok"], true);
+      assert.equal((await fx.call("set_security_switches", { upnpEnabled: true, dmzEnabled: true, dmzIpAddress: "192.168.8.100", confirm: true }))["ok"], true);
+      assert.deepEqual(said.map((text) => /Experimental write/i.test(text)), [false, true], said.join(" | "));
+      // Turned off, the tool goes with all three
+      fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "securitySwitches" }]);
+      assert.equal((await fx.tools()).some((t) => t.name === "set_security_switches"), false);
+      for (const args of [{ upnpEnabled: false }, { dmzEnabled: false }]) assert.equal((await fx.call("set_security_switches", { ...args, confirm: true }))["errorCode"], "DEVICE_WRITE_DISABLED");
     } finally {
       await fx.cleanup();
     }

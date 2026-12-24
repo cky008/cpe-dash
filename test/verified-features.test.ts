@@ -2,14 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import { describe, it } from "node:test";
 import { type DeviceProfile } from "../src/device-profile.ts";
-import { DEVICE_FEATURES, type DeviceFeature, isStatusReadFeature, FEATURE_COLUMNS } from "../src/features.ts";
+import { DEVICE_FEATURES, type DeviceFeature, SECURITY_SWITCHES, isStatusReadFeature, FEATURE_COLUMNS, securitySwitchesIn } from "../src/features.ts";
 import { DeviceAccess } from "../src/device-access.ts";
 import { deviceSupportRow, supportMark, supportedDevicesSection } from "../src/device-catalog.ts";
 import type { SchedulerStatusSnapshot } from "../src/scheduler.ts";
-import { experimentalOffer, experimentalWrites, hasReportedFeatures, reportVerified, unconfirmedWrite } from "../web/src/core/device-access-view.ts";
+import { experimentalOffer, experimentalWrites, hasReportedFeatures, reportVerified, unconfirmedSwitch, unconfirmedWrite } from "../web/src/core/device-access-view.ts";
 import { WRITE_STATE_KEYS, verificationNotice, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
-import { UNSUPPORTED_FEATURES, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isProtocolVerified, isReportVerifiedModel, isVerifiedFeature, isVerifiedModel, reportVerifiedModels } from "../src/firmware.ts";
+import { UNSUPPORTED_FEATURES, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isProtocolVerified, isReportVerifiedModel, isVerifiedFeature, isVerifiedModel, reportVerifiedModels, verifiedSwitches } from "../src/firmware.ts";
 import { ROUTER_FAMILY_FACTS, familyFeatures, isRouterFamily } from "../src/router-family.ts";
 
 /**
@@ -60,6 +60,9 @@ describe("verified features of other models", () => {
       const writes: ReadonlyArray<string> = ROUTER_FAMILY_FACTS[entry.family].writes;
       assert.ok(entry.access === "read" || writes.includes(entry.feature), `${entry.model} ${entry.feature}: nothing implemented on ${entry.family} to verify`);
       assert.ok(Number.isSafeInteger(entry.issue) && entry.issue > 0);
+      // Naming switches means some of the three: none would verify nothing, and all of them is what leaving it out says
+      const named = entry.switches;
+      assert.ok(named === undefined || (entry.feature === "securitySwitches" && named.length > 0 && named.length < SECURITY_SWITCHES.length && new Set(named).size === named.length), `${entry.model} ${entry.feature}: switches`);
     }
     const keys = VERIFIED_FEATURES.map((e) => `${e.family}|${e.model}|${e.feature}|${e.access}`);
     assert.equal(new Set(keys).size, keys.length, "one entry per brand, model, feature and access");
@@ -73,6 +76,25 @@ describe("verified features of other models", () => {
     assert.equal(isVerifiedFeature("huawei", "B535-233", "bandLock", "write", SAMPLE), false, "the exact model");
     assert.equal(isVerifiedFeature("zte-goform", "B535-232", "bandLock", "write", SAMPLE), false, "the same name on another brand is another router");
     assert.equal(isVerifiedFeature("huawei", "B535-232", "bandLock", "write"), VERIFIED_FEATURES.some((e) => e.model === "B535-232" && e.feature === "bandLock" && e.access === "write"));
+  });
+
+  it("verifies the security switches a report names, and all three where it names none", () => {
+    const base = { family: "huawei", model: "B535-232", softwareVersion: "11.0.1.2(H7SP2C00)", feature: "securitySwitches", access: "write", issue: 12 } as const;
+    const says = (list: ReadonlyArray<VerifiedFeature>, ...switches: Array<(typeof SECURITY_SWITCHES)[number]>) => isVerifiedFeature("huawei", "B535-232", "securitySwitches", "write", list, switches);
+    const whole = [base];
+    const part: VerifiedFeature[] = [{ ...base, switches: ["upnp"] }];
+    for (const name of SECURITY_SWITCHES) assert.equal(says(whole, name), true, name);
+    assert.deepEqual([verifiedSwitches("huawei", "B535-232", whole), verifiedSwitches("huawei", "B535-232", part), verifiedSwitches("huawei", "B535-232", [])], [["upnp", "dmz", "firewall"], ["upnp"], []]);
+    assert.deepEqual([says(part, "upnp"), says(part, "dmz"), says(part, "firewall"), says(part, "upnp", "dmz"), says(part, "upnp", "firewall"), says(part, "upnp", "dmz", "firewall")], [true, false, false, false, false, false]);
+    // Asked without naming a switch, a part is not the feature: the table, the gate and the model's verdict go by that
+    assert.deepEqual([isVerifiedFeature("huawei", "B535-232", "securitySwitches", "write", whole), isVerifiedFeature("huawei", "B535-232", "securitySwitches", "write", part), says(part)], [true, false, false]);
+    assert.deepEqual([supportMark("huawei", "B535-232", "securitySwitches", whole), supportMark("huawei", "B535-232", "securitySwitches", part)], ["✓", "△"]);
+    const settled = (switches?: VerifiedFeature["switches"]) => familyFeatures("huawei").filter(({ feature }) => !isStatusReadFeature(feature))
+      .map(({ feature, access }): VerifiedFeature => ({ ...base, feature, access, ...(feature === "securitySwitches" && switches ? { switches } : {}) }));
+    assert.deepEqual([isReportVerifiedModel("huawei", "B535-232", settled(), []), isReportVerifiedModel("huawei", "B535-232", settled(["upnp"]), [])], [true, false], "a model with a switch nobody tried is not settled");
+    // Which switches a change is about: every key that is there, whatever it asks for
+    assert.deepEqual([{ upnpEnabled: false }, { dmz: { enabled: false } }, { firewall: { mainSwitch: false } }, { upnpEnabled: true, dmz: { enabled: true }, firewall: {} }, { upnpEnabled: undefined }].map(securitySwitchesIn),
+      [["upnp"], ["dmz"], ["firewall"], ["upnp", "dmz", "firewall"], []]);
   });
 
   it("carries one registered report from the entry to the table, the gate and the console, on a router of another brand", () => {
@@ -129,29 +151,37 @@ describe("verified features of other models", () => {
   it("registers exactly the H165-383 results reported in #71", () => {
     const model = "H165-383";
     const firmware = "4.4.0.1(H1600SP1C983)";
-    // The first report (FengSui 1.9.6), then its retest on 1.11.5, which confirmed what had failed before
+    // The first report (FengSui 1.9.6), its retest on 1.11.5, which confirmed what had failed before, and the one on 1.12.0
     const reports = [
       { reads: ["telemetry", "neighbors", "topology", "smsRead"], writes: ["bandLock", "reboot", "operatorSelect", "trafficReset"] },
       { reads: ["simCard"], writes: ["smsWrite", "reconnect", "mobileData", "networkMode", "roaming"] },
+      { reads: ["routerLog"], writes: ["deviceNickname", "firewallMacFilter", "accessControl", "ipFilter", "portForward", "securitySwitches", "antenna"] },
     ] as const;
     const reads = reports.flatMap((report) => report.reads);
     const writes = reports.flatMap((report) => report.writes);
     assert.deepEqual(
       VERIFIED_FEATURES.filter((entry) => entry.issue === 71),
       reports.flatMap((report) => [...report.reads.map((feature) => ({ feature, access: "read" })), ...report.writes.map((feature) => ({ feature, access: "write" }))])
-        .map((entry) => ({ family: "huawei", model, softwareVersion: firmware, ...entry, issue: 71 }))
+        .map((entry) => ({ family: "huawei", model, softwareVersion: firmware, ...entry, issue: 71, ...(entry.feature === "securitySwitches" ? { switches: ["upnp"] } : {}) }))
     );
-    // USSD: the router reports it switched off, as the H168-383 does
+    assert.equal(new Set([...reads, ...writes]).size, 22, "the count the guide, the READMEs and the site give");
+    // USSD: the router reports it switched off, as the H168-383 does. Both cell locks were refused and Wi-Fi 7 was taken
+    // without effect, but that was FengSui's request, not proof the router lacks them: neither is registered, both stay experimental
     assert.deepEqual(UNSUPPORTED_FEATURES.filter((entry) => entry.issue === 71), [{ family: "huawei", model, feature: "ussd", issue: 71 }]);
-    // The H168-383's locks, switches and access control came after its retest: they still await one, so the model is not settled
+    // IP reservations, the domain filter and SIP ALG were not run, and the UPnP mappings stayed `unknown` after a read: the model is not settled
     assert.equal(isReportVerifiedModel("huawei", model), false);
     assert.deepEqual(reportVerifiedModels(), []);
     const access = new DeviceAccess({ family: "huawei" });
     access.see(model, firmware);
-    for (const feature of writes) assert.equal(access.writeState(feature), "verified", feature);
+    // Of the security switches it only switched UPnP: that one is verified, and the feature is not
+    const whole = writes.filter((feature) => feature !== "securitySwitches");
+    for (const feature of whole) assert.equal(access.writeState(feature), "verified", feature);
+    assert.deepEqual([access.writeState("securitySwitches", ["upnp"]), access.writeState("securitySwitches")], ["verified", "unknown"], "the others go by what the identification finds");
     assert.deepEqual([access.snapshot().verification, access.reportVerified, access.generic], ["unverified-model", false, true]);
-    for (const feature of [...reads, ...writes]) assert.equal(supportMark("huawei", model, feature), "✓", feature);
-    for (const feature of ["cellLock", "securitySwitches", "wifi", "antenna", "accessControl"] as const) assert.notEqual(supportMark("huawei", model, feature), "✓", feature);
+    const seen = { device: access.snapshot() } as unknown as SchedulerStatusSnapshot;
+    assert.deepEqual(SECURITY_SWITCHES.map((name) => unconfirmedSwitch(seen, name)), [false, true, true], "the console's confirmation goes by the switch it is about");
+    for (const feature of [...reads, ...whole]) assert.equal(supportMark("huawei", model, feature), "✓", feature);
+    for (const feature of ["cellLock", "wifi", "securitySwitches", "dhcpReservation", "domainFilter", "sipAlg", "upnpMappings"] as const) assert.equal(supportMark("huawei", model, feature), "△", feature);
     assert.equal(supportMark("huawei", model, "ussd"), "—");
     for (const lang of ["en", "zh-CN"] as const) {
       const row = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("| H165-383 |"));
@@ -159,10 +189,19 @@ describe("verified features of other models", () => {
       const cells = row.split("|").slice(1, -1).map((cell) => cell.trim());
       const mark = (feature: DeviceFeature): string | undefined => cells[2 + FEATURE_COLUMNS.findIndex((column) => column.features.includes(feature))];
       assert.deepEqual(
-        (["telemetry", "neighbors", "topology", "smsRead", "bandLock", "reboot", "mobileData", "networkMode", "ussd"] as const).map(mark),
-        ["✓", "✓", "✓", "✓", "✓", "✓", "✓", "✓", "—"]
+        (["telemetry", "neighbors", "topology", "smsRead", "bandLock", "cellLock", "reboot", "mobileData", "securitySwitches", "accessControl", "networkMode", "ussd", "deviceNickname"] as const).map(mark),
+        ["✓", "✓", "✓", "✓", "✓", "△", "✓", "✓", "△/△/✓", "✓", "✓", "—", "✓/△/✓/△/✓/△/△/✓"]
       );
+      // What the retest covered in part, or saw refused, is said under the table
+      const note = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("- ") && line.includes(firmware)) ?? "";
+      assert.match(note, lang === "en" ? /5G band lock and the 4G and 5G cell locks[\s\S]*`-1`[\s\S]*only UPnP was switched[\s\S]*Wi-Fi 7[\s\S]*no effect\. Cell locking and Wi-Fi 7 are still offered as experimental writes/ : /5G 锁频和 4G、5G 锁小区[\s\S]*`-1`[\s\S]*只切换过 UPnP[\s\S]*Wi-Fi 7[\s\S]*没有生效。锁小区和 Wi-Fi 7 仍作为实验性写入提供/);
+      assert.doesNotMatch(note, /never checked on a real router|没有在真机上验证过/);
       assert.match(cells.at(-1) ?? "", /issues\/71|issues\/new/, "a model partly verified still asks for a report");
+      assert.equal(supportedDevicesSection(lang).split(lang === "en" ? "only UPnP was switched" : "只切换过 UPnP").length, 2, "said once");
+      // The console's row for this router is the table's
+      const shown = deviceSupportRow("huawei", model);
+      assert.deepEqual(shown.modules.map((module) => module.mark), cells.slice(2, -1));
+      assert.equal(shown.notes.filter((entry) => entry[lang === "en" ? "en" : "zh"].includes("UPnP") && /only UPnP was switched|只切换过 UPnP/.test(entry[lang === "en" ? "en" : "zh"])).length, 1);
     }
   });
 
@@ -206,7 +245,7 @@ describe("verified features of other models", () => {
     assert.equal(isReportVerifiedModel("zte-zwrt", "MU5250", [], familyFeatures("zte-zwrt").map(({ feature }) => ({ family: "zte-zwrt" as const, model: "MU5250", feature, issue: 42 }))), false);
     assert.equal(isReportVerifiedModel("huawei", "H168-383", []), false, "the verified model is verified another way");
     assert.deepEqual(reportVerifiedModels(all), [{ family: "zte-zwrt", model: "MU5250" }]);
-    assert.deepEqual(reportVerifiedModels(), [], "none in the real list: the H165-383's newer writes await a retest");
+    assert.deepEqual(reportVerifiedModels(), [], "none in the real list: some of the H165-383's writes still await a test");
 
     // The gate and the console call it verified, and it is still written the way its brand is
     const access = new DeviceAccess({ family: "zte-zwrt", verifiedFeatures: all });

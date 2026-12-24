@@ -260,9 +260,10 @@ describe("device report: one line per feature to register from", () => {
     const probe = await probeDevice(session, { nowIso: NOW, origin: "startup" });
     for (const [family, model, softwareVersion, verification, expected] of [
       ["zte-zwrt", "MC8512", "BD_FLYMODEMCNMC8512V1.0.0B04", "unverified-model", ["telemetry", "simCard", "networkMode", "dataLimit"]],
-      // Its reports confirm what it was tested with; the H168-383's locks and switches are newer than its retest
+      // Its reports confirm what it was tested with; the cell locks and Wi-Fi 7 had no effect there and stay experimental, and of the security switches only UPnP was tried
       ["huawei", "H165-383", "4.4.0.1(H1600SP1C983)", "unverified-model", [
         "telemetry", "neighbors", "topology", "smsRead", "smsWrite", "bandLock", "reboot", "reconnect", "mobileData", "simCard", "networkMode", "operatorSelect", "roaming", "trafficReset",
+        "deviceNickname", "firewallMacFilter", "accessControl", "ipFilter", "portForward", "antenna", "routerLog",
       ]],
       ["huawei", "MC8512", "other", "unverified-model", []],
     ] as const) {

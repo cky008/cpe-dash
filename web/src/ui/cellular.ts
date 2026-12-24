@@ -301,9 +301,9 @@ export function mountCellular(ctx: AppContext, host: HTMLElement, counters: HTML
     const apply = button(t("mode_apply"), "btn-warning");
     apply.addEventListener("click", () => {
       const mode = select.value as NetworkMode;
-      // The 5G mode is sent only where it changes: that part was never checked on a real router, whatever the mode's state
+      // The 5G mode is sent only where it changes: its confirmation says which of its modes were checked on a real router
       const fiveGMode = fiveGSelect && mode === "auto" && fiveGSelect.value !== fiveGNow ? (fiveGSelect.value as FiveGMode) : undefined;
-      const body = [t("mode_body", { mode: modeName(mode) }), ...(fiveGMode ? [t("fiveg_body", { mode: fiveGName(fiveGMode) }), t("fiveg_unverified")] : []), rollback()];
+      const body = [t("mode_body", { mode: modeName(mode) }), ...(fiveGMode ? [t("fiveg_body", { mode: fiveGName(fiveGMode) }), t("fiveg_checked")] : []), rollback()];
       write("networkMode", apply, { title: t("mode_title"), body, confirmLabel: t("mode_apply"), tone: "warning" }, () =>
         ctx.api.networkMode(mode, fiveGMode).then((res) => ({ cellular: res.cellular, verdict: modeVerdict({ mode, fiveGMode }, res.readback, res.cellular), ...(res.readback === "match" ? { known: keepReadBack(cellular, { mode }) } : {}) }))
       );

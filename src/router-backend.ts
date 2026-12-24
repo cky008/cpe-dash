@@ -31,7 +31,7 @@ import {
   type SecurityUpdateCommand,
   type TerminalTopologySnapshot,
 } from "./cpe-domain.ts";
-import { type ControlAction, CONTROL_FEATURES } from "./features.ts";
+import { type ControlAction, CONTROL_FEATURES, type SecuritySwitch, securitySwitchesIn } from "./features.ts";
 import { type ReadbackOutcome, gateRefuses } from "./device-access.ts";
 import type { DeviceProbeResult } from "./device-profile.ts";
 import { type DiscoveredEndpoint, discoverEndpoints } from "./endpoint-discovery.ts";
@@ -258,9 +258,9 @@ export class SessionBackend implements RouterBackend {
   }
 
   /** A write: refused before anything is queued where no form of the brand's interface has it. */
-  #write<T>(action: ControlAction, run: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null), purpose?: "restoreBands"): Promise<T> {
+  #write<T>(action: ControlAction, run: (session: RouterSession, write: WriteContext) => Promise<T>, summary?: ControlSummary | ((value: T) => ControlSummary | null), purpose?: "restoreBands", switches?: ReadonlyArray<SecuritySwitch>): Promise<T> {
     if (!this.#driver.writes(CONTROL_FEATURES[action])) return this.#scheduler.refuse(action);
-    return this.#scheduler.control(action, run, summary, purpose);
+    return this.#scheduler.control(action, run, summary, purpose, switches);
   }
 
   identify(priority: SchedulerPriority): Promise<DeviceProbeResult | null> {
@@ -441,7 +441,7 @@ export class SessionBackend implements RouterBackend {
   }
 
   setSecuritySwitches(command: SecurityUpdateCommand, summary: ControlSummary, ctx: AccessRequestContext): Promise<void> {
-    return this.#write("set_security_switches", (session, write) => session.setSecuritySwitches(command, write, ctx), summary);
+    return this.#write("set_security_switches", (session, write) => session.setSecuritySwitches(command, write, ctx), summary, undefined, securitySwitchesIn(command));
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, summary: (done: AcceptedSetting<Wifi7Outcome>) => ControlSummary): Promise<AcceptedSetting<Wifi7Outcome>> {

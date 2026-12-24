@@ -1145,6 +1145,45 @@ H165-383 的另一台真机使用同系列固件 `4.4.0.1(H1600SP2…)`。根据
 - **天线**：huawei-lte-api 只读 `device/antenna_set_type`。[alrescha79-cmd/huawei-manager-mobile 的接口说明](https://github.com/alrescha79-cmd/huawei-manager-mobile/blob/b532b2097e95263bcd22eac3de41bd574c15cce2/docs/API_REFERENCE.md)（MIT，`b532b20`）写 `0` 自动、`1` 内置、`2` 外置，和 H168-383 相同；但同一提交的[代码](https://github.com/alrescha79-cmd/huawei-manager-mobile/blob/b532b2097e95263bcd22eac3de41bd574c15cce2/src/services/modem.service.ts#L498-L575)读写时把 `1` 当外置、`2` 当内置，[cpemanager 的命令行帮助](https://github.com/yuan-666/cpemanager/blob/09f3c5c00d951639b640eec8310e6f0f52738e77/src/cpemanager/cli.py#L84-L94)（未声明许可证，`09f3c5c`）也写「0=自动，1=外置，2=内置，3=混合」。这两处都没有真机记录，H168-383 的编号是唯一实测过的，但别的型号是不是同一套，没有记录能定（#71 的两份报告读得到 `antennasettype`，没有记下取值）。PlayFaster 在 H165-383 上做过对照：`antenna_type` 的 `antenna1type` / `antenna2type` 是正在用的天线，`0` 内置、`1` 外置，自动时都读 1，两者不同就是「混合」；`antenna1insertstatus` / `antenna2insertstatus` 在任何设置下都是 1，不说明有没有插外置天线（[第 600–602 行](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L600-L602)）。所以烽燧只在选内置或外置时核对这两项（路由器不报告这两项时，回读记为「未知」：单看设置分不出编号是哪一套），控制台在其他型号上不显示「是否插入」；「混合」没有记录的编号，不发，读到 0、1、2 以外的设置也不写。
 - **访问控制**：H165-383 的 `system/HostInfo` 是 JSON 数组（PlayFaster [第 297 行](https://github.com/PlayFaster/ha-huawei-router-5g-monitor/blob/797e6946b8accf79e474f18baf1b05dda5b725c3/docs/huawei_how_to_access.md#L297)），和 H168-383 一样。烽燧照旧要求设备列表标出运行烽燧的机器和发出请求的设备，标不出时可能断开设备的改动不发。
 
+### 华为 H165-383 复测（#71，烽燧 1.12.0）
+
+报告人 2026-12-23 在 `4.4.0.1(H1600SP1C983)` 上用烽燧 1.12.0 复测，逐项写入、回读、改回原样。下面只记报告里写明的结果，通过的登记见 `VERIFIED_FEATURES`。依据是报告人用复测工具整理的逐项摘要。完整的 JSON 报告按我们的请求留在他本机，烽燧这边没有见到 `checks` 原文。
+
+**通过，已登记：**
+
+- **设备改名**（`lan/changedevicename`）：改名和还原各写一次，都回读一致。名称存在路由器里，不是烽燧自己的昵称。
+- **断外网**（`security/mac-filter`）：拦截和放行都回读一致。备用手机关掉移动数据后，Wi-Fi 和局域网照常，新打开的网站加载不出来。
+- **Wi-Fi 名单和上网时段**（`wlan/multi-macfilter-settings`、`timerule/timerule`）：加入黑名单后，备用手机约 10 秒内掉线，也连不回来；还原后重新连上。每周 15 分钟的时段规则新建一条、删除一条，都回读一致。时段到点有没有断网，报告没有写。
+- **IP 过滤**（`security/lan-ip-filter`）：在原有的黑名单模式下加一条停用的规则再删掉，都回读一致。
+- **端口转发**（`security/virtual-servers`）：加一条停用的规则再删掉，都回读一致，没有开放端口。
+- **安全开关**：只切换了 UPnP（`security/upnp`，关 → 开 → 关），两次都回读一致。DMZ 和防火墙开关没有动，所以登记时写了 `switches: ["upnp"]`：只改 UPnP 算已验证，带上 DMZ 或防火墙的改动仍是实验性写入。
+- **天线**（`device/antenna_set_type`）：没有接外置天线，自动 → 内置 → 自动。切到内置后立即回读记为不一致（`differs`，读到的值为空），13 秒后再读是内置（`rawCode` 为 1），信号和联网正常，说明这台路由器上编号 `1` 是内置。切回自动时立即回读一致。第一次不一致看起来是回读太早。外置没有试。
+- **路由器日志**：按需读取有应答，正文已脱敏。
+
+**没有成功，不登记，仍是实验性：**
+
+这两项没有写进 `UNSUPPORTED_FEATURES`。那份清单记的是路由器做不到的功能，而这次只说明烽燧 1.12.0 发的请求没起作用。这台路由器自己的管理页有锁小区和 Wi-Fi 7 的两个开关，查到的线索是烽燧的写法和原厂页面不一样。所以表里仍标 `△`，写入默认开着、可以关闭，等复测再定。
+
+- **锁小区**（`net/lock-freq`）：4G 和 5G 各锁一个正在用的小区，都被路由器以 `-1` 拒绝，锁定状态仍是未锁定，联网不受影响。锁现在按 `all_bands` 的两种写法依次发送、以回读为准，见第 37 节；这台路由器上哪一种生效要等复测。
+- **Wi-Fi 7**（`wlan/wlandbho`）：多链路（MLO）和双频优选（DBHO）两项写入路由器都收下了，回读不一致，45 秒后再读仍是关。
+
+**没有单独登记：**
+
+- **5G 锁频**（`net/lock-freq`）：同样以 `-1` 被拒，什么也没变。`bandLock` 按之前的 4G 实测保持登记。
+- **5G 模式**：自动制式下从仅 NSA 切到 SA + NSA 再切回来，都回读一致。切换后连续两次读到 5G SA，超过 3 分钟，断网观察正常结束，没有触发回退。仅 SA 没有试。它属于已登记的 `networkMode`。
+- **UPnP 端口映射**：读取有应答，`enabled` 跟着 UPnP 开关变，但读过之后 `access.reads.upnpMappings.state` 仍是 `unknown`，所以不登记。摘要没有写有没有映射条目。
+- **固定 IP、域名过滤**：没有做。智能体的令牌拿到的 MAC 地址是遮住的，这两项（域名过滤按设备限定时）要完整的 MAC。
+- **SIP ALG**：没有发出写入。上行只有 IPv6，烽燧在发送前以 `VALIDATION_ERROR` 拒绝。
+- **原厂页面对照（HAR）**：没有做。
+
+**其他记录：**
+
+- 这次一共写了 24 次，写入记录只留 20 条，最早的 4 条（改名和断外网各两条）被挤掉，最后那份报告里这两项显示 `untested`。登记依据是报告人在过程中看到的结果：4 次都已写入、回读一致。
+- 5G SA 下 `GET /api/device/ri` 答 `100002`（48 次）。它是遥测的可缺项。从 SA + NSA 切回仅 NSA 时，`net/ca-scell-info` 答过一次 `100003`。
+- 5G SA 下信号格数现在是 5。1.11.5 上是 0，改读 `SignalIconNr` 的修复在真机上得到确认。
+
+**还缺什么：** 烽燧在这台路由器的 `net/lock-freq` 上发的是 H168-383 的请求，三次都被拒，原因还不知道。未锁定时两边的 `all_bands` 都是空的，看不出它用哪种写法。要定下来，需要它自己的管理页锁一次 5G 频段或小区时发出的请求，只要结构（字段名、层次、取值的写法），不要真实的频点和 PCI。
+
 ## 27. 断外网、两个 MAC 过滤和路由器「安全」菜单（2026-12-20 起）
 
 依据是主人在自己的 H168-383（固件 4.4.0.1）上抓的三份官方管理页 HAR（2026-10-30、10-31、12-20，本地，不公开），以及 HAR 里的页面脚本。下面只记事实，样本里的地址一律换成占位值。

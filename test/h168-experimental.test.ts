@@ -180,6 +180,11 @@ describe("H168-383: what was not verified on it is experimental, and on by defau
     await withH168(async ({ device }) => {
       assert.deepEqual(WRITE_FEATURES.filter((feature) => device.writeState(feature) === "enabled"), WRITE_FEATURES.filter((feature) => (OPEN as ReadonlyArray<string>).includes(feature)));
       for (const feature of OPEN) assert.deepEqual([device.writeAccess(feature), device.writesGeneric(WRITES[feature].action)], ["experimental", true], feature);
+      // Its protocol verification covers all three security switches, named or not: nothing is told apart there
+      for (const switches of [undefined, ["upnp"], ["dmz"], ["firewall"], ["upnp", "dmz", "firewall"]] as const) {
+        assert.deepEqual([device.writeState("securitySwitches", switches), device.actionAccess("set_security_switches", switches)], ["verified", "allowed"], String(switches));
+      }
+      assert.deepEqual([device.writesGeneric("set_security_switches"), device.verifiedSwitches, "verifiedSwitches" in device.snapshot()], [false, null, false]);
       assert.deepEqual(
         WRITE_FEATURES.filter((feature) => device.writeState(feature) === "verified").toSorted(),
         ["accessControl", "antenna", "bandLock", "cellLock", "mobileData", "networkMode", "operatorSelect", "reboot", "reconnect", "roaming", "securitySwitches", "smsWrite", "trafficReset", "wifi"]

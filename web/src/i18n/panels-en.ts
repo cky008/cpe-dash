@@ -223,7 +223,7 @@ export const cellular: PanelWords["cellular"] = {
   fiveg_sa: "SA only (standalone)",
   fiveg_nsa: "NSA only (4G anchor)",
   fiveg_sa_nsa: "SA + NSA",
-  fiveg_unverified: "Switching the 5G mode was never checked on a real router: FengSui sends it once, the way the router's own page does, and reads it back.",
+  fiveg_checked: "NSA only to SA + NSA and back was checked on a real H165-383; SA only was not. FengSui sends it once, the way the router's own page does, and reads it back.",
   operator: "Operator",
   operator_auto: "Chosen automatically",
   operator_manual: "Chosen by hand",

@@ -4,12 +4,12 @@ import { H168_383_LTE_BANDS, H168_383_NR_BANDS, bandsToHexMask } from "../../../
 import { VERIFIED_FIRMWARE } from "../../../src/firmware.ts";
 import { ApiError } from "../core/api.ts";
 import type { DriverFamily } from "../../../src/router-family.ts";
-import type { WriteFeature } from "../../../src/features.ts";
+import type { SecuritySwitch, WriteFeature } from "../../../src/features.ts";
 import type { LanSection } from "../../../src/lan-settings.ts";
 import { cellularOpen } from "../core/cellular-view.ts";
 import { writing } from "../core/endpoints.ts";
 import { BLOCK_TEXT, type ControlsBlock, type EffectNote, type RedialSeen, activatesUnseen, agedRedial, controlsBlock, firewallActivation, mobileDataUnsure, redialNote, redialSeen, settingWriteNote, shownRedial } from "../core/controls-block.ts";
-import { canWrite, experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel } from "../core/device-access-view.ts";
+import { canWrite, experimentalWrites, firewallEditor, locksGuarded, reportVerified, unavailableSection, unconfirmedSwitch, unconfirmedWrite, unlockTextKeys, unverifiedModel } from "../core/device-access-view.ts";
 import { lazyLoad, loaded } from "../core/feedback.ts";
 import { AUTO_READ_MS, FILTER_SWITCH, FRESH_READ_MS, LAN_ASKED, ROUTER_GROUPS, sameReading } from "../core/router-groups.ts";
 import { bandText, cellLockEffect, driverFamilyOf, lockScopeText, locksNrBands, parseBandText } from "../core/lock-form.ts";
@@ -737,6 +737,10 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
   const confirmExperimental = (features: ReadonlyArray<WriteFeature>, options: Parameters<AppContext["confirm"]>[0], untested = false): Promise<boolean> =>
     ctx.confirm(untested || unconfirmedWrite(ctx.store.state.scheduler, features) ? { ...options, body: [...options.body, ctx.t("ctl.experimental_note")] } : options);
 
+  /** The same for one of the security switches, which are verified one by one. */
+  const confirmSwitch = (name: SecuritySwitch, options: Parameters<AppContext["confirm"]>[0]): Promise<boolean> =>
+    confirmExperimental([], options, unconfirmedSwitch(ctx.store.state.scheduler, name));
+
   /**
    * Mobile data off cuts the way back for an owner who reaches FengSui over it, so a word is typed
    * first, as for a reboot (which at least comes back on its own).
@@ -1122,7 +1126,7 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
         dmzInput.focus();
         return;
       }
-      void confirmExperimental(["securitySwitches"], {
+      void confirmSwitch("dmz", {
           title: ctx.t(next ? "ctl.dmz_on_title" : "ctl.dmz_off_title"),
           body: [ctx.t(next ? "ctl.dmz_on_body" : "ctl.dmz_off_body", { ip })],
           confirmLabel: switchAction(ctx, next, ctx.t("ctl.dmz")),
@@ -1170,7 +1174,7 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
       switchRow(
         withHelp(ctx, ctx.t("ctl.upnp"), "upnp"),
         settingToggle("upnp", settings?.upnpEnabled ?? false, (next, input) => {
-          void confirmExperimental(["securitySwitches"], {
+          void confirmSwitch("upnp", {
               title: ctx.t(next ? "ctl.upnp_on_title" : "ctl.upnp_off_title"),
               body: [ctx.t(next ? "ctl.upnp_on_body" : "ctl.upnp_off_body")],
               confirmLabel: switchAction(ctx, next, ctx.t("ctl.upnp")),
@@ -1203,7 +1207,7 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
         const list = next && settings && (key === "mainSwitch" || key === "macFilterSwitch")
           ? firewallActivation(key, settings.firewall, ctx.store.state.accessControl, ctx.store.state.scheduler) : null;
         const tone = (!next && key !== "wanPortPingSwitch") || (next && key === "macFilterSwitch") || list?.note ? ("warning" as const) : undefined;
-        void confirmExperimental(["securitySwitches"], {
+        void confirmSwitch("firewall", {
             title: ctx.t(next ? conf.onTitle : conf.offTitle),
             body: [ctx.t(next ? conf.onBody : conf.offBody), ...(next && settings && activatesUnseen(key, settings.firewall) ? [ctx.t("ctl.fw_unseen")] : []), ...(list?.note ? [ctx.t(list.note.key, { count: list.note.count })] : [])],
             confirmLabel: switchAction(ctx, next, ctx.t(label)),

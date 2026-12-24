@@ -1,6 +1,6 @@
 import { deviceIssueUrl } from "./feedback.ts";
-import { UNSUPPORTED_FEATURES, type UnsupportedFeature, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, isProtocolVerified, isReportVerifiedModel, isVerifiedModel, reportVerifiedModels } from "./firmware.ts";
-import { type DeviceFeature, FEATURE_COLUMNS, type FeatureColumn, featureAccess } from "./features.ts";
+import { UNSUPPORTED_FEATURES, type UnsupportedFeature, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, confirmedSwitches, isProtocolVerified, isReportVerifiedModel, isVerifiedModel, reportVerifiedModels } from "./firmware.ts";
+import { type DeviceFeature, FEATURE_COLUMNS, type FeatureColumn, SECURITY_SWITCHES, featureAccess } from "./features.ts";
 import { DETECTION_ORDER, ROUTER_FAMILY_FACTS, ROUTER_FAMILY_LABELS, type RouterFamily, familyImplements, routerVariant } from "./router-family.ts";
 import type { SupportedLocale } from "./types.ts";
 
@@ -487,8 +487,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     family: "huawei",
     models: ["H165-383"],
     features: [],
-    zh: "实测固件是 4.4.0.1(H1600SP1C983)：附近的基站在 4G 和 5G SA 下都读到了，锁频只测了 4G。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发；设为 NSA 或只用 4G 时，路由器自己的管理页也收发不了。烽燧可以在网络制式旁边切换 5G 模式（仅 SA、仅 NSA、SA + NSA），这部分还没有在真机上验证过。这个固件关着 USSD",
-    en: "Tested on build 4.4.0.1(H1600SP1C983): nearby cells on 4G and 5G SA, band locking on 4G only. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. FengSui can switch the 5G mode (SA only, NSA only, SA + NSA) beside the network mode; that part was never checked on a real router. This build has USSD switched off",
+    zh: "实测固件是 4.4.0.1(H1600SP1C983)：附近的基站在 4G 和 5G SA 下都读到了，4G 锁频可用。5G 锁频和 4G、5G 锁小区在烽燧 1.12.0 上都被路由器以错误码 `-1` 拒绝，路由器上什么也没变。烽燧现在会依次用两种写法发出锁定请求，以回读为准，等复测。安全开关只切换过 UPnP，没有动 DMZ 和防火墙。IP 过滤和端口转发各只加过一条停用的规则，加完就删了。上网时段只新建、删除过一条规则，没有核对到点会不会断网。天线只在自动和内置之间切换过，没有试外置。Wi-Fi 7 的两个开关（多链路和双频优选）在烽燧 1.12.0 上路由器收下了，但没有生效。锁小区和 Wi-Fi 7 仍作为实验性写入提供，Wi-Fi 7 为什么没生效还在查。报告人的网络上，路由器的「5G 模式」设为 SA 时短信才能收发；设为 NSA 或只用 4G 时，路由器自己的管理页也收发不了。烽燧可以在网络制式旁边切换 5G 模式（仅 SA、仅 NSA、SA + NSA），从仅 NSA 切到 SA + NSA 再切回来已在真机上核对过。这个固件关着 USSD",
+    en: "Tested on build 4.4.0.1(H1600SP1C983): nearby cells were read on 4G and 5G SA, and 4G band locking worked. With FengSui 1.12.0, the router refused the 5G band lock and the 4G and 5G cell locks with error `-1`, and nothing changed on it. FengSui now sends a lock in two forms in turn and goes by what the router reads back; this awaits a retest. Of the security switches, only UPnP was switched, not DMZ or the firewall. For IP filters and port forwarding, one disabled rule each was added and then deleted. One time rule was created and deleted; nobody checked whether the internet stops at the set time. The antenna was switched between automatic and internal only; external was not tried. With FengSui 1.12.0, the router took both Wi-Fi 7 switches (multi-link and dual-band steering), but they had no effect. Cell locking and Wi-Fi 7 are still offered as experimental writes, and we are still looking into why Wi-Fi 7 had no effect. On the tester’s network, SMS went out and came in only with the router’s 5G mode set to SA; on NSA or 4G only, the router’s own page could not send or receive either. FengSui can switch the 5G mode (SA only, NSA only, SA + NSA) beside the network mode; NSA only to SA + NSA and back was checked on a real router. This build has USSD switched off",
   },
   {
     family: "openwrt",
@@ -1025,12 +1025,15 @@ function featureMark(subject: Subject, feature: DeviceFeature, records: Records)
   if (family === null) return { mark: "", facts: [] };
   const access = featureAccess(feature);
   if (records.unsupported.some((e) => e.family === family && e.feature === feature && named(subject, e.model))) return { mark: "—", facts: [] };
-  if (records.verified.some((e) => e.family === family && e.feature === feature && e.access === access && named(subject, e.model))) return { mark: "✓", facts: [] };
+  const confirmed = records.verified.filter((e) => e.family === family && e.feature === feature && e.access === access && named(subject, e.model));
+  // Some of the security switches only: supported in part, and the model's facts say which
+  const inPart = feature === "securitySwitches" && confirmedSwitches(confirmed).length < SECURITY_SWITCHES.length;
+  if (confirmed.length > 0 && !inPart) return { mark: "✓", facts: [] };
   const facts = factsFor(subject).filter((fact) => fact.features.includes(feature));
   const absent = facts.filter((fact) => fact.effect === "absent");
   if (absent.length > 0) return { mark: "—", facts: absent };
   if (!familyImplements(family, feature, subject.variant)) return { mark: "", facts: [] };
-  return facts.length > 0 ? { mark: "△", facts } : { mark: "?", facts: [] };
+  return facts.length > 0 || confirmed.length > 0 ? { mark: "△", facts } : { mark: "?", facts: [] };
 }
 
 /** A note under a table: a condition of some cells, or something said of the models it names. */

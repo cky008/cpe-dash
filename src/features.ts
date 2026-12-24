@@ -169,6 +169,16 @@ export function isWriteFeature(value: unknown): value is WriteFeature {
   return isDeviceFeature(value) && FEATURES[value].access === "write";
 }
 
+/** The switches `securitySwitches` holds: the DMZ with its address, the firewall with its filters and the WAN ping. */
+export const SECURITY_SWITCHES = ["upnp", "dmz", "firewall"] as const;
+export type SecuritySwitch = (typeof SECURITY_SWITCHES)[number];
+
+/** The switches a change is about: every part it carries, whatever it asks for. */
+export function securitySwitchesIn(change: { upnpEnabled?: unknown; dmz?: unknown; firewall?: unknown }): SecuritySwitch[] {
+  const parts = { upnp: change.upnpEnabled, dmz: change.dmz, firewall: change.firewall };
+  return SECURITY_SWITCHES.filter((name) => parts[name] !== undefined);
+}
+
 export function isStatusReadFeature(feature: string): feature is StatusReadFeature {
   return (STATUS_READ_FEATURES as ReadonlyArray<string>).includes(feature);
 }
