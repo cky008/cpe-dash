@@ -1,9 +1,12 @@
+import assert from "node:assert/strict";
+import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type { Page, Viewport } from "../../scripts/cdp.ts";
 import { type DemoDaemon, startDemoDaemon } from "../../scripts/demo-router.ts";
 import type { LanSection } from "../../src/lan-settings.ts";
 import { type RouterGroup, lanGroup } from "../../web/src/core/router-groups.ts";
 
+export const ROOT = path.resolve(import.meta.dirname, "..", "..");
 export const TOKEN = "fengsui-ui-test";
 export const DESKTOP: Viewport = { width: 1280, height: 900, scale: 1, mobile: false };
 export const PHONE: Viewport = { width: 390, height: 844, scale: 2, mobile: true };
@@ -54,6 +57,27 @@ export async function signIn(page: Page, demo: DemoDaemon, viewport: Viewport = 
 
 export async function closeDialogs(page: Page): Promise<void> {
   await page.evaluate("for (const d of document.querySelectorAll('dialog[open]')) d.close(); true");
+}
+
+/** The tabs of FengSui's own settings, by their names. */
+export const SETTINGS_TABS = ["Router", "Device", "General", "History", "Sign-in", "Tokens & AI", "Telegram", "Security", "Audit"] as const;
+
+/** Show a tab of FengSui's own settings, opening them when they are closed. */
+export async function openSettings(page: Page, tab: (typeof SETTINGS_TABS)[number]): Promise<void> {
+  if (!(await page.evaluate<boolean>(isOpen("settingsDialog")))) {
+    await page.click('[data-action="open-settings"]');
+    // It opens at once and loads in place: the tabs come with the settings
+    await page.waitUntil(`${isOpen("settingsDialog")} && document.querySelector('#settingsDialog nav') !== null`, "the settings dialog");
+  }
+  await page.click(`#settingsDialog nav button[aria-label=${JSON.stringify(tab)}]`);
+  // A tab that loads its data shows a spinner until it is there
+  await page.waitUntil("!document.querySelector('#settingsDialog .loading')", `the ${tab} tab`);
+  // The tab on screen is said to be the current one, not only drawn in its colour; "true", not "page":
+  // it is a part of one dialog, not a page of the site
+  assert.deepEqual(
+    await page.evaluate<string[]>(`[...document.querySelectorAll('#settingsDialog nav button[aria-current="true"]')].map((b) => b.getAttribute('aria-label'))`),
+    [tab]
+  );
 }
 
 /** How far the page, or an open dialog, scrolls sideways (0: it fits). */

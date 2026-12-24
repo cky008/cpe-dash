@@ -234,6 +234,16 @@ export interface ChromeHandle {
   profile: string;
 }
 
+/**
+ * The address of Chrome's DevTools socket from the text of its `DevToolsActivePort` file (the port, then
+ * the browser's path), or `null` while the file is not whole: Chrome creates it before it writes the
+ * two lines, so a file that exists may still be empty.
+ */
+export function devToolsEndpoint(portFile: string): string | null {
+  const [port = "", wsPath = ""] = portFile.trim().split(/\r?\n/);
+  return /^\d+$/.test(port) && wsPath.startsWith("/") ? `ws://127.0.0.1:${port}${wsPath}` : null;
+}
+
 export async function launchChrome(): Promise<ChromeHandle> {
   const profile = fs.mkdtempSync(path.join(os.tmpdir(), "fengsui-chrome-"));
   const child = spawn(
@@ -255,14 +265,24 @@ export async function launchChrome(): Promise<ChromeHandle> {
     { stdio: "ignore" }
   );
   const portFile = path.join(profile, "DevToolsActivePort");
-  for (let i = 0; i < 300 && !fs.existsSync(portFile); i++) await sleep(100);
-  if (!fs.existsSync(portFile)) {
+  const written = (): string | null => {
+    try {
+      return devToolsEndpoint(fs.readFileSync(portFile, "utf8"));
+    } catch {
+      return null; // Chrome has not created the file yet
+    }
+  };
+  let endpoint = written();
+  for (let i = 0; i < 300 && endpoint === null; i++) {
+    await sleep(100);
+    endpoint = written();
+  }
+  if (endpoint === null) {
     child.kill();
     throw new Error("Chrome did not open its DevTools port within 30 s");
   }
-  const [port, wsPath] = fs.readFileSync(portFile, "utf8").trim().split("\n");
   try {
-    return { cdp: await Cdp.connect(`ws://127.0.0.1:${port}${wsPath}`), process: child, profile };
+    return { cdp: await Cdp.connect(endpoint), process: child, profile };
   } catch (err: unknown) {
     child.kill();
     try {

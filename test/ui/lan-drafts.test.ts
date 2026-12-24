@@ -70,6 +70,8 @@ describe("local network drafts on a phone", () => {
       await page.waitUntil(target + "?.lastElementChild.querySelector('button')", "initial topology and access list");
       assert.ok(await page.evaluate(target + ".lastElementChild.querySelector('button').disabled"), "no blocking while protection is unknown");
       await page.evaluate("window.ready = true; window.releaseGuard?.(); true");
+      // Out of sight the page has no ticks: the open group's own read would bring the router's lists, without this caller or this window
+      await page.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true }); true");
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
       await page.waitUntil(accessShown, "device lists");
       await page.evaluate("[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Add window').click(); true");
@@ -208,7 +210,8 @@ describe("local network drafts on a phone", () => {
           const send = window.fetch;
           window.fetch = async (...request) => {
             const result = await send(...request);
-            if (new URL(result.url).pathname !== '/api/access-control') return result;
+            // The daemon names the same caller in both answers, and the open group asks for the second by itself within a second
+            if (!['/api/access-control', '/api/access-control/refresh'].includes(new URL(result.url).pathname)) return result;
             const data = await result.json();
             data.guard.requesterMac = window.moved ? null : '02:00:5E:10:00:03';
             return Response.json(data);

@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import http from "node:http";
 import type { Duplex } from "node:stream";
 import { after, before, describe, it } from "node:test";
-import { Cdp, withDeadline } from "../scripts/cdp.ts";
+import { Cdp, devToolsEndpoint, withDeadline } from "../scripts/cdp.ts";
 
 /**
  * The deadlines of the Chrome DevTools driver (scripts/cdp.ts) without a Chrome: a stand-in server on
@@ -122,5 +122,20 @@ describe("a DevTools call", () => {
     } finally {
       cdp.close();
     }
+  });
+});
+
+describe("Chrome's DevTools port file", () => {
+  it("devToolsEndpoint is null until Chrome has written both lines, then gives the socket's address", () => {
+    // Chrome creates DevToolsActivePort before it writes into it: a launcher that read the file as
+    // soon as it existed built its address from an empty string, and the browser tests failed on it.
+    assert.equal(devToolsEndpoint(""), null);
+    assert.equal(devToolsEndpoint("\n"), null);
+    assert.equal(devToolsEndpoint("9222"), null);
+    assert.equal(devToolsEndpoint("9222\n"), null);
+    assert.equal(devToolsEndpoint("9222\ndevtools/browser/0000"), null);
+    assert.equal(devToolsEndpoint("port\n/devtools/browser/0000"), null);
+    assert.equal(devToolsEndpoint("9222\n/devtools/browser/0000\n"), "ws://127.0.0.1:9222/devtools/browser/0000");
+    assert.equal(devToolsEndpoint("9222\r\n/devtools/browser/0000\r\n"), "ws://127.0.0.1:9222/devtools/browser/0000");
   });
 });
