@@ -19,7 +19,7 @@ import type { RouterCertificate } from "./router-trust.ts";
 import type { ControlSummary, PublicProbePath, SchedulerPriority, WriteContext } from "./router-contract.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext } from "./router-session.ts";
 import type { SessionClient } from "./session-client.ts";
-import { type AlertEventRecord, type EncryptedStateStore, MAX_GENERIC_WRITES, MAX_IDENTIFIED_ROUTERS } from "./state-store.ts";
+import { type AlertEventRecord, type EncryptedStateStore, MAX_IDENTIFIED_ROUTERS, keptWrites } from "./state-store.ts";
 import type { CircuitBreakerState, CpeLoginState, SessionExecutionOutcome } from "./types.ts";
 
 export type SchedulerMode =
@@ -1517,7 +1517,7 @@ export class MutexSessionScheduler extends EventEmitter {
     });
   }
 
-  /** The last writes that read themselves back, on any model, oldest first (the device report's "recent write results"). */
+  /** The writes kept that read themselves back, on any model, oldest first (`keptWrites`; the device report's "recent write results"). */
   get genericWrites(): WriteResultRecord[] {
     return this.stateStore.getState().genericWrites.map((r) => ({ ...r, endpoints: [...r.endpoints] }));
   }
@@ -1548,8 +1548,8 @@ export class MutexSessionScheduler extends EventEmitter {
   }
 
   #storeWrites(records: ReadonlyArray<WriteResultRecord>): void {
-    const kept = records.slice(-MAX_GENERIC_WRITES);
-    for (const record of records.slice(0, -MAX_GENERIC_WRITES)) this.#safeEmit("write:retired", record);
+    const kept = keptWrites(records);
+    for (const record of records) if (!kept.includes(record)) this.#safeEmit("write:retired", record);
     for (const id of this.#pendingRestarts.keys()) if (!kept.some((r) => r.id === id)) this.#pendingRestarts.delete(id);
     this.stateStore.update({ genericWrites: kept });
     void this.stateStore.flushAsync().catch(() => undefined);

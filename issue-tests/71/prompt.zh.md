@@ -31,7 +31,7 @@
 5. 每项恢复核对后立即导出 after.json。同一台机器、同一固件，保留时间和时区，新的放前面。
    python3 retest-h165.py --lang zh after.json before.json
    node --experimental-strip-types retest-h165.ts --lang zh after.json before.json
-   检查 actions、writeSequence、writeDetails 和 routerReview。writeDetails 列出没有回读一致的写入、原因和错误码。readTimes 说明读数是不是这次读的。写入记录最多保留最近 20 条，满了要说明证据可能不全。两次回读一致也不能自动证明改动生效或原值还原。请与我的观察对照。没有路由器写入记录时，区分本地保存、未测、拒绝及资料不足。
+   检查 actions、writeSequence、writeDetails 和 routerReview。writeDetails 列出没有回读一致的写入、原因和错误码。readTimes 说明读数是不是这次读的。烽燧保留最近 20 条写入，加上最后写过的这台路由器上每项功能最新的一条，同一功能更早的写入可能已经不在。满 20 条就要说明证据可能不全。两次回读一致也不能自动证明改动生效或原值还原。请与我的观察对照。没有路由器写入记录时，区分本地保存、未测、拒绝及资料不足。
 
 6. 每项给我一行摘要，含测试项、通过／失败／不确定／不可用／跳过、回读、实际效果、是否恢复和错误码。加型号、固件、烽燧版本和频段格式，省略所有标识符、地址、名称、频点、PCI、规则内容和日志。核对原设置、轮询、网络和待恢复项目。我决定在 #71 发什么。不要上传或发信。
 ```

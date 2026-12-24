@@ -572,7 +572,7 @@ describe("the agent test at one click", () => {
   });
 
   for (const missed of [false, true]) {
-    it(`keeps an earlier ${missed ? "failure" : "pass"} beyond the last 20 writes and after a restart`, async () => {
+    it(`keeps an earlier ${missed ? "failure" : "pass"} that left the write record, and after a restart`, async () => {
       const writes: FamilyWrites = { ignore: missed };
       const fx = await fixture(DEFAULT_BEHAVIOUR, writes);
       try {
@@ -587,9 +587,10 @@ describe("the agent test at one click", () => {
         await controls.lockBands({ lteBands: ["B1"] });
         assert.equal(scheduler.genericWrites[0]?.readback, missed ? "mismatch" : "match");
         writes.ignore = false;
-        if (missed) await controls.lockBands({ lteBands: ["B1"] });
-        for (let i = 0; i < (missed ? 19 : 21); i++) await controls.setNetworkMode(i % 2 ? "auto" : "lte", { confirm: true });
-        assert.equal(scheduler.genericWrites.length, 20);
+        // Locked again, the first result is no longer its feature's latest: it leaves once twenty newer writes follow it
+        await controls.lockBands({ lteBands: ["B3"] });
+        for (let i = 0; i < 20; i++) await controls.setNetworkMode(i % 2 ? "auto" : "lte", { confirm: true });
+        assert.deepEqual(scheduler.genericWrites.map(w => w.feature), ["bandLock", ...Array.from({ length: 20 }, () => "networkMode")]);
         assert.ok(scheduler.genericWrites.every(w => w.readback === "match"));
         assert.equal(fx.service.status().current?.passed, !missed);
         fx.service.stop();

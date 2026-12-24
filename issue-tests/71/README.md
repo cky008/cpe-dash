@@ -40,9 +40,9 @@ Use `--lang en` for English or `--lang zh` for Chinese. On Windows, `py -3` can 
 | `routerReview` | Review firewall MAC filtering, nicknames, DHCP, IP and domain filters, port forwarding and SIP ALG. Check both effect and restoration yourself, even after several matches. | 复核外网 MAC 名单、昵称、固定 IP、IP 过滤、域名过滤、端口转发和 SIP ALG。多次回读一致仍需核对实际效果与恢复。 |
 | `lockFreqAllBands` | A text field alone cannot distinguish a list from a mask with a prefix. A hex shape means a mask. Two known locked bands can disambiguate digits. | 仅凭文本长度无法区分列表和带前缀的掩码。十六进制形状表示掩码。只有数字时，可用已有双频段锁定记录帮助识别。 |
 
-A local nickname can work without a router write. Record the storage location. An absent entry leaves the router result unknown. Only the latest 20 writes are kept, and a report can exclude other models. Save a fresh pair for each test. A full history can hide earlier events. Without a baseline, old results may predate the release.
+A local nickname can work without a router write. Record the storage location. An absent entry leaves the router result unknown. FengSui keeps the latest 20 writes, plus the latest one of each feature on the router written last, so an earlier write of the same feature may be gone. A report can exclude other models. Save a fresh pair for each test. A full history can hide earlier events. Without a baseline, old results may predate the release.
 
-本地昵称可能没有路由器写入记录，请单列保存位置。不能单凭缺记录判断成败。只保留最近 20 条写入，报告还会过滤其他型号。每项分别保存前后报告，记录满了可能缺失早期结果。缺基线时，旧记录可能来自早期版本。
+本地昵称可能没有路由器写入记录，请单列保存位置。不能单凭缺记录判断成败。烽燧保留最近 20 条写入，加上最后写过的这台路由器上每项功能最新的一条，同一功能更早的写入可能已经不在。报告还会过滤其他型号。每项分别保存前后报告，记录满了可能缺失早期结果。缺基线时，旧记录可能来自早期版本。
 
 ## Optional live summary · 可选的在线摘要
 

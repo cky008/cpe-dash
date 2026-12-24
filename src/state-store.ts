@@ -180,8 +180,22 @@ export function guardedCellsFor(watch: SelfHealLockWatchState | null, at: string
   return watch?.guard === true && !watch.settled && watch.lockUpdatedAtIso === at ? watch.guardedCells : undefined;
 }
 
-/** How many generic write results the state keeps (the device report shows them). */
+/** How many of the newest write results the state keeps whatever they wrote (the device report shows them). */
 export const MAX_GENERIC_WRITES = 20;
+
+/**
+ * The write results the state keeps, oldest first: the newest `MAX_GENERIC_WRITES`, and before them the
+ * latest of each feature on the router written last. A run that changes every feature and puts it back
+ * is longer than twenty writes, and the device report judges a feature by its latest write: without
+ * this, the features written first would read as never tried (#71). At most one more per write feature.
+ */
+export function keptWrites<T extends Pick<WriteResultRecord, "feature" | "model">>(records: ReadonlyArray<T>): T[] {
+  const model = records.at(-1)?.model;
+  const latest = new Map<string, T>();
+  for (const record of records) if (record.model === model) latest.set(record.feature, record);
+  const newest = records.length - MAX_GENERIC_WRITES;
+  return records.filter((record, i) => i >= newest || latest.get(record.feature) === record);
+}
 
 export const MAX_IDENTIFIED_ROUTERS = 512;
 
@@ -323,7 +337,7 @@ export class EncryptedStateStore {
         knownLoginScheme: KNOWN_LOGIN_SCHEMES.has(loaded.knownLoginScheme) ? (loaded.knownLoginScheme ?? null) : null,
         eccSigned: loaded.eccSigned === true,
         deviceReads: isReadRecord(loaded.deviceReads) ? loaded.deviceReads : null,
-        genericWrites: Array.isArray(loaded.genericWrites) ? loaded.genericWrites.filter(isWriteResultRecord).slice(-MAX_GENERIC_WRITES) : [],
+        genericWrites: Array.isArray(loaded.genericWrites) ? keptWrites(loaded.genericWrites.filter(isWriteResultRecord)) : [],
         recentAlerts: Array.isArray(loaded.recentAlerts) ? loaded.recentAlerts.slice(-100) : [],
         selfHealLinkWatches: Array.isArray(loaded.selfHealLinkWatches) ? loaded.selfHealLinkWatches.filter(isLinkWatchState).slice(-LINK_CHANGE_KINDS.length) : [],
         connectionPause: isPauseRecord(loaded.connectionPause) ? loaded.connectionPause : null,

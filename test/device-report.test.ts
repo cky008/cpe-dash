@@ -5,9 +5,11 @@ import { describe, it } from "node:test";
 import type { DeviceProfileResponse, DeviceReportResponse } from "../src/api-contract.ts";
 import { createFengSuiRuntime } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
-import { ApiErrorTally, DEVICE_PROBE_PATHS, type ProbeSession, buildDeviceReport, deviceProfileOf, experimentalProbePaths, probeDevice } from "../src/device-profile.ts";
-import { DEVICE_FEATURES } from "../src/features.ts";
+import type { WriteResultRecord } from "../src/device-access.ts";
+import { ApiErrorTally, DEVICE_PROBE_PATHS, type ProbeSession, buildDeviceReport, deviceProfileOf, deviceReportChecks, experimentalProbePaths, probeDevice } from "../src/device-profile.ts";
+import { CONTROL_FEATURES, type ControlAction, DEVICE_FEATURES, WRITE_FEATURES, type WriteFeature } from "../src/features.ts";
 import { sanitizeDeviceReport } from "../src/sanitize.ts";
+import { EncryptedStateStore, MAX_GENERIC_WRITES, keptWrites } from "../src/state-store.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
@@ -293,6 +295,70 @@ describe("device report: one line per feature to register from", () => {
     const noIdentity = buildDeviceReport({ ...base, probe: null, writes });
     assert.ok(noIdentity.checks.every(c => c.result === "untested"));
     assert.equal(writes.length, 2);
+  });
+
+  describe("a run of writes longer than the record", () => {
+    const WRITTEN = WRITE_FEATURES;
+    const actionOf = (feature: WriteFeature): ControlAction => {
+      const action = (Object.keys(CONTROL_FEATURES) as ControlAction[]).find((name) => CONTROL_FEATURES[name] === feature);
+      assert.ok(action, feature);
+      return action;
+    };
+    const write = (id: number, feature: WriteFeature, model: string, readback: WriteResultRecord["readback"] = "match"): WriteResultRecord => ({
+      id: String(id), atIso: NOW, action: actionOf(feature), feature, model, endpoints: [], outcome: "applied", code: null, readback, reason: null,
+    });
+    /** Appended one at a time, as the scheduler stores them. */
+    const stored = (records: WriteResultRecord[]) => records.reduce<WriteResultRecord[]>((kept, record) => keptWrites([...kept, record]), []);
+
+    it("keeps the latest result of each feature: twelve features, each changed and put back (#71)", () => {
+      const features = WRITTEN.slice(0, 12);
+      const kept = stored(features.flatMap((feature, i) => [write(2 * i, feature, "H165-383"), write(2 * i + 1, feature, "H165-383")]));
+      const checks = deviceReportChecks(null, kept);
+      for (const feature of features) assert.equal(checks.find(check => check.feature === feature)?.result, "works", feature);
+      // The newest twenty, oldest first, and before them only what is still a feature's latest
+      assert.deepEqual(kept.slice(-MAX_GENERIC_WRITES).map(w => w.id), Array.from({ length: MAX_GENERIC_WRITES }, (_, i) => String(i + 4)));
+      assert.deepEqual(kept.slice(0, -MAX_GENERIC_WRITES).map(w => w.id), ["1", "3"]);
+    });
+
+    it("keeps one result for every write feature there is, however long the run", () => {
+      const kept = stored([...WRITTEN, ...WRITTEN, ...WRITTEN].map((feature, i) => write(i, feature, "H165-383")));
+      assert.ok(WRITTEN.length > MAX_GENERIC_WRITES, "more write features than the record's newest twenty");
+      assert.deepEqual(new Set(kept.map(w => w.feature)), new Set(WRITTEN));
+      assert.ok(kept.length <= MAX_GENERIC_WRITES + WRITTEN.length);
+      assert.ok(deviceReportChecks(null, kept).filter(check => check.access === "write").every(check => check.result === "works"));
+    });
+
+    it("lets a feature's earlier failure go once the same feature was written again", () => {
+      const [first, second] = WRITTEN as [WriteFeature, WriteFeature];
+      const kept = stored([write(0, first, "H165-383", "mismatch"), write(1, first, "H165-383"), ...Array.from({ length: MAX_GENERIC_WRITES }, (_, i) => write(i + 2, second, "H165-383"))]);
+      assert.deepEqual(kept.map(w => w.id), ["1", ...Array.from({ length: MAX_GENERIC_WRITES }, (_, i) => String(i + 2))]);
+    });
+
+    it("keeps only the newest twenty of a router written before the one written last", () => {
+      const earlier = WRITTEN.slice(0, 5).map((feature, i) => write(i, feature, "MC8512"));
+      const later = Array.from({ length: MAX_GENERIC_WRITES + 2 }, (_, i) => write(i + 5, WRITTEN[5]!, "H165-383"));
+      const kept = stored([...earlier, ...later]);
+      assert.deepEqual(kept.map(w => w.model), Array.from({ length: MAX_GENERIC_WRITES }, () => "H165-383"));
+    });
+
+    it("still has the latest result of each feature after a restart", async () => {
+      const dir = tempDir("fengsui-writes-");
+      try {
+        const options = { filePath: path.join(dir, "state.json"), encryptionKey: "writes_key" };
+        const before = new EncryptedStateStore(options);
+        before.load();
+        const kept = stored([...WRITTEN, ...WRITTEN].map((feature, i) => write(i, feature, "H165-383")));
+        assert.ok(kept.length > MAX_GENERIC_WRITES);
+        before.update({ genericWrites: kept });
+        await before.flushAsync();
+        const after = new EncryptedStateStore(options);
+        after.load();
+        assert.deepEqual(after.getState().genericWrites, kept);
+        assert.deepEqual(new Set(after.getState().genericWrites.map(w => w.feature)), new Set(WRITTEN));
+      } finally {
+        removeTempDir(dir);
+      }
+    });
   });
 
   it("lists every feature as VERIFIED_FEATURES names it, with what the reads answered and the latest write's read-back", () => {
