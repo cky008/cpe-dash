@@ -2251,6 +2251,84 @@ describe("the console in a browser", () => {
     }
   });
 
+  it("shows a month by the router's own count where FengSui's record of it has gaps, and says where the number is from", async (t) => {
+    const d = live();
+    await signIn(page, d);
+    const { journal, policy } = d.stack.timeseries;
+    // A month has a gap once ten minutes of it are unmeasured. Before that the month before stands in. In the
+    // first minutes of a year there is none, and the page shows only what FengSui recorded
+    const started = new Date(), begun = started.getTime() - new Date(started.getFullYear(), started.getMonth(), 1).getTime();
+    const early = begun < 11 * 60_000, none = early && started.getMonth() === 0;
+    const at = early && !none ? started.getTime() - begun - 30 * 60_000 : started.getTime();
+    const time = new Date(at);
+    t.mock.method(journal, "telemetry", () => {});
+    t.mock.method(journal, "topology", () => {});
+    t.mock.method(d.stack.timeseries, "curve", function* () {});
+    const previous = journal.snapshot(Date.now());
+    // FengSui measured 32 MiB on one day of the month. The router counted 5 GiB by then, and with `seen`
+    // FengSui had read its counter before and after the clear at the start of the month
+    const recorded = (read: Date, seen: boolean) => {
+      const first = new Date(read.getFullYear(), read.getMonth(), 1).getTime(), start = calendarDate(new Date(first));
+      const row = (at: number, more: object) => ({ first: at, last: at, date: calendarDate(new Date(at)), epochMs: dayStart(new Date(at)), hour: 0, ...more });
+      const reading = (at: number, bytes: string, more: object = {}) => ({ at, start, bytes, over: null, limit: null, cleared: null, ...more });
+      const cleared = Math.min(read.getTime(), first + 2000), sameDay = calendarDate(read) === start;
+      return { usageHour: [], usageDay: [
+        ...(seen ? [row(first - 3000, { cycles: [reading(first - 3000, "9000000000", { start: null })] })] : []),
+        ...(seen && !sameDay ? [row(cleared, { cycles: [reading(cleared, "1")] })] : []),
+        row(read.getTime(), {
+          traffic: { bytes: 33554432, down: 31457280, up: 2097152, measuredMs: 0, resets: 0 },
+          cycles: [reading(read.getTime(), "5368709120", { downloadBytes: "4294967296", uploadBytes: "1073741824", ...(seen && sameDay ? { firstBytes: "1", firstAt: cleared } : {}) })],
+        }),
+      ] };
+    };
+    const body = () => page.evaluate<string>("document.getElementById('yearDialog').innerText");
+    const open = async () => {
+      await page.click('#analysisCard [data-action="open-year"]');
+      await page.waitUntil(`${isOpen("yearDialog")} && !!document.querySelector('#yearDialog [data-chart=months] output')`, "the months of the year");
+    };
+    const row = (read: Date, mark: string) => new RegExp(`${read.toLocaleDateString("en", { month: "long" })}\\s*5\\.00 GiB\\s*${mark} · Downloaded 4\\.00 GiB · Uploaded 1\\.00 GiB · FengSui recorded 32\\.00 MiB`);
+    try {
+      // A cycle start on the 1st alone does not show when the counter began: FengSui's own number, unmarked
+      journal.restore(recorded(time, false), policy, Date.now());
+      await open();
+      assert.match(await page.evaluate<string>('document.querySelector("#yearDialog .yr-total").innerText'), /32\.00\s*MiB/);
+      assert.doesNotMatch(await body(), /The router's count|as the router counted them/);
+      await closeDialogs(page);
+      if (none) return;
+      journal.restore(recorded(time, true), policy, Date.now());
+      await open();
+      // The year is the months as they are shown, and the month says whose count it is
+      assert.match(await page.evaluate<string>('document.querySelector("#yearDialog .yr-total").innerText'), /5\.00\s*GiB/);
+      assert.match(await page.evaluate<string>('document.querySelector("#yearDialog [data-chart=months] output").innerText'), /5\.00 GiB[\s\S]*4\.00 GiB[\s\S]*1\.00 GiB[\s\S]*The router's count for the month/);
+      const text = await body();
+      assert.match(text, row(time, "The router's count for the month"));
+      assert.match(text, /Annual data usage\s*5\.00 GiB\s*Months shown as the router counted them: 1/);
+      assert.match(text, /Recorded by FengSui\s*32\.00 MiB/);
+      // Said once, under the months
+      assert.equal(text.split("has gaps: it had not begun recording").length - 1, 1);
+      // The days are still only what FengSui recorded
+      await page.click('#yearDialog [data-year="usage"]');
+      assert.match(await page.evaluate<string>('document.querySelector("#yearDialog .yr-day-sum strong").textContent'), /32\.00 MiB/);
+      assert.equal(await sidewaysOverflow(page), 0);
+      // Last read days before the month or the report ends, the count is the month's up to that day, and says so.
+      // On the first two days of a year there is no such day in it
+      const earlier = time.getDate() >= 3 ? new Date(time.getFullYear(), time.getMonth(), time.getDate() - 2, 18)
+        : time.getMonth() > 0 ? new Date(time.getFullYear(), time.getMonth() - 1, 10, 18) : null;
+      if (earlier) {
+        await closeDialogs(page);
+        journal.restore(recorded(earlier, true), policy, Date.now());
+        await open();
+        const until = "The router's count of the month up to " + earlier.toLocaleDateString("en", { month: "long", day: "numeric" });
+        assert.match(await body(), row(earlier, until));
+        assert.match(await page.evaluate<string>('document.querySelector("#yearDialog [data-chart=months] output").innerText'), new RegExp(until));
+      }
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      journal.restore(previous, policy, Date.now());
+      await closeDialogs(page);
+    }
+  });
+
   it("validates custom history durations alongside the estimate while editing", async () => {
     const d = live();
     await signIn(page, d);

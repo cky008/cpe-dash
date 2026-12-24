@@ -5,9 +5,9 @@ import type { TrendKey } from "../../../src/year-trend.ts";
 import type { HourUsage, Usage } from "../../../src/year-usage.ts";
 import { DASH, formatBitRate, formatDuration, joinScaled } from "../core/format.ts";
 import type { Locale } from "../core/i18n.ts";
-import { type Scene, curveOf, dateCounts, onlyCurve, yearHighlights } from "../core/year-highlights.ts";
+import { type Scene, curveOf, dateCounts, onlyCurve, shownMonth, shownYear, yearHighlights } from "../core/year-highlights.ts";
 import { type Child, h, icon } from "./dom.ts";
-import { type Chapter, type OpenTrend, type Words, type YearWord, bytes, connectionCharts, curveSpan, dailyCharts, hour, moment, monthly, panel, ranking, slotLabel, trendLink } from "./year-charts.ts";
+import { type Chapter, type OpenTrend, type Words, type YearWord, bytes, connectionCharts, curveSpan, dailyCharts, hour, moment, monthly, panel, ranking, routerMark, routerMonths, slotLabel, trendLink } from "./year-charts.ts";
 import { amount, breakdown } from "./year-story.ts";
 import type { landscape } from "./year-landscape.ts";
 
@@ -80,19 +80,24 @@ export function yearPage(
   const deviceLabel = d?.distinct == null && d?.peak != null ? "peak" : d?.truncated ? "partial_devices" : "active_routers";
   const leading = download ?? upload;
   const rateLabel = download || !upload ? "fast" : "peak_upload";
-  const hero = (scene: Scene, label: string, value: Child, below: Child) => {
+  const hero = (scene: Scene, label: string, value: Child, below: Child, more?: Child) => {
     if (!standalone) return;
     content.append(h("div", { class: "yr-hero", data: { scene } },
       h("div", { class: "yr-copy" }, h("h2", { class: "yr-kicker" }, label),
-        typeof value === "string" ? h("p", { class: "yr-big" }, value) : value, below),
+        typeof value === "string" ? h("p", { class: "yr-big" }, value) : value, below, more),
       art?.(scene)));
   };
+  // The year as its months are shown: a month FengSui has gaps in can show the router's own count of it
+  const annual = u ? shownYear(u) : null;
+  // Said beside the year's figure when it is not all FengSui's own
+  const viaRouter = u ? routerMonths(u, t) : false;
   if (chapter === "overview" || chapter === "usage") {
-    if (u?.total.bytes == null && leading) hero("speed", t(rateLabel), speed(leading.peak),
+    if (annual?.bytes == null && leading) hero("speed", t(rateLabel), speed(leading.peak),
       info(t("avg_rate", { value: speed(leading.mean) })));
     else hero(chapter === "overview" ? "usage" : "day", t("annual_volume"),
-      u?.total.bytes != null ? amount(u.total.bytes) : DASH,
-      u?.total.bytes != null ? breakdown(r, t) : info(t(r.enabled.traffic ? absent : "disabled")));
+      annual?.bytes != null ? amount(annual.bytes) : DASH,
+      annual?.bytes != null ? breakdown(r, t) : info(t(r.enabled.traffic ? absent : "disabled")),
+      viaRouter && info(viaRouter));
   }
   if (chapter === "overview") {
     const figure = (value: string) => {
@@ -108,8 +113,8 @@ export function yearPage(
         h("span", null, t(label), h("small", null, hint)), h("strong", null, value), icon("chevron-left"));
     const first = d?.top[0];
     const shorter = (date: string) => new Date(date).toLocaleDateString(locale, { timeZone: "UTC", month: "short", day: "numeric", weekday: "short" });
-    if (!standalone && u?.total.bytes != null) {
-      content.append(h("div", { class: "yr-total" }, h("div", null, t("annual_volume"), amount(u.total.bytes)), breakdown(r, t)));
+    if (!standalone && annual?.bytes != null) {
+      content.append(h("div", { class: "yr-total" }, h("div", null, t("annual_volume"), amount(annual.bytes)), breakdown(r, t)));
     }
     content.append(h("div", { class: "yr-kpis" },
       kpi("zap", rateLabel, speed(leading?.peak), leading && t("avg_rate", { value: speed(leading.mean) }), "usage"),
@@ -124,13 +129,15 @@ export function yearPage(
             jump("radio", "fiveg_time", fiveG == null ? DASH : percent(fiveG), t("known_modes")),
             jump("devices", "longest_device", duration(first?.onlineMs), first && deviceName(first, 0))))));
     if (u && coverage) {
-      const byMonth = u.months.filter(m => m.bytes != null).map(m => row(
-        new Date(2024, m.month - 1, 1).toLocaleDateString(locale, { month: "long" }), bytes(m.bytes),
-        `${t("down")} ${bytes(m.down)} · ${t("up")} ${bytes(m.up)} · ${duration(m.measuredMs)}`));
+      const byMonth = u.months.map(m => ({ m, as: shownMonth(m) })).filter(({ as }) => as.bytes != null).map(({ m, as }) => row(
+        new Date(2024, m.month - 1, 1).toLocaleDateString(locale, { month: "long" }), bytes(as.bytes),
+        `${m.router ? routerMark(m.router, locale, t) + " · " : ""}${t("down")} ${bytes(as.down)} · ${t("up")} ${bytes(as.up)} · ` +
+          (m.router ? t("recorded_own", { value: bytes(m.bytes) }) : duration(m.measuredMs))));
       const months = fold(t("traffic_rows"), ...byMonth);
       months.open = !standalone;
-      content.append(area("traffic", "traffic", grid(measured(t("traffic"), u.total),
-        stat(t("down"), bytes(u.total.down)), stat(t("up"), bytes(u.total.up))),
+      content.append(area("traffic", "traffic", grid(
+        u.shown ? stat(t("annual_volume"), bytes(u.shown.bytes), viaRouter || undefined) : measured(t("traffic"), u.total),
+        stat(t("down"), bytes(annual?.down)), stat(t("up"), bytes(annual?.up)), u.shown && measured(t("recorded"), u.total)),
         byMonth.length > 0 && months));
     }
     content.append(grid(stat(t("often"), u?.favoriteHour ? hour(u.favoriteHour.hour) : DASH,
@@ -163,7 +170,7 @@ export function yearPage(
     }
     if (speeds && selected) content.append(speeds);
     content.append(area("traffic", "usage_detail", u && grid(
-      measured(t("traffic"), u.total), measured(t("week"), u.weekday), measured(t("weekend"), u.weekend),
+      measured(t(u.shown ? "recorded" : "traffic"), u.total), measured(t("week"), u.weekday), measured(t("weekend"), u.weekend),
       stat(t("top_day"), bytes(u.busiestDay?.bytes), u.busiestDay?.date),
       stat(t("top_hour"), bytes(u.busiestHour?.bytes), peakHour(u.busiestHour)),
       stat(t("fast_hour"), speed(u.fastestHour?.meanBps), peakHour(u.fastestHour))),

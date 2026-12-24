@@ -119,7 +119,7 @@ curl -X POST \
 | :--- | :--- | :--- | :--- |
 | `GET` | `/api/telemetry` | 任何令牌 | 最新的信号、载波、速率、流量和 WAN 状态，以及锁定状态和最近的告警 |
 | `GET` | `/api/timeseries` | 任何令牌 | 查看历史速率、RSRP 和 SINR。`?preset=1h`（或 `6h`、`12h`、`24h`、`7d`、`30d`、`1y`），或 `?preset=custom&fromMs=…&toMs=…` |
-| `GET` | `/api/year-reports` | 任何令牌 | 列出保存的副本。用 `?year=2026` 按自然年读取现有历史，`?year=auto` 在 1 月选上一年，其余月份选今年。`?id=…` 读取副本。加 `&date=YYYY-MM-DD` 只附上那一天的小时用量。`trend` 是只留下曲线的部分：速率、信号和温度，没有用量和在线时长，峰值可能只知道在哪个时段；`dates` 列出有统计的日期，`usage` 表示当天量到了用量。较早保存的副本没有这两个字段 |
+| `GET` | `/api/year-reports` | 任何令牌 | 列出保存的副本。用 `?year=2026` 按自然年读取现有历史，`?year=auto` 在 1 月选上一年，其余月份选今年。`?id=…` 读取副本。加 `&date=YYYY-MM-DD` 只附上那一天的小时用量。`trend` 是只留下曲线的部分：速率、信号和温度，没有用量和在线时长，峰值可能只知道在哪个时段；`dates` 列出有统计的日期，`usage` 表示当天量到了用量。较早保存的副本没有这两个字段。`traffic.total` 和 `traffic.months[].bytes` 是烽燧自己量到的；烽燧的记录有缺口、路由器的计数又算得上是这个月的月份另带 `router`（路由器记的当月用量，可能偏少，个别情况偏多），这时 `traffic.shown` 是控制台显示的年度用量 |
 | `GET` | `/api/neighbors` | 任何令牌 | 附近的基站（上一次扫描的结果） |
 | `GET` | `/api/topology` | 任何令牌 | 已连接设备 |
 | `GET` | `/api/settings` | 任何令牌 | 路由器设置：UPnP、DMZ、防火墙、Wi-Fi 7、天线、移动数据 |

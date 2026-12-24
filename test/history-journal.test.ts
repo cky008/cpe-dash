@@ -19,6 +19,8 @@ import { DAY, HOUR, historyPreset } from "../src/history-retention.ts";
 import type { DriverTraffic } from "../src/protocols/readings.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { buildYearReport } from "../src/year-report.ts";
+import { validReport } from "../src/year-validation.ts";
+import { calendarDate } from "../src/history-period.ts";
 import { YearArchive } from "../src/year-archive.ts";
 import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
@@ -413,6 +415,391 @@ describe("calendar history from observed samples", () => {
       assert.deepEqual(data.traffic?.cycles.map(c => c.bytes), ["1000", "2000"]);
       assert.deepEqual(data.traffic?.cycles.map(c => c.start), [start || null, start || null]);
       assert.equal(data.traffic?.total.bytes, null);
+    }
+  });
+
+  /** What a year's months show after the router was read every `step`, as `read` tells it: its monthly count, and the date it says it cleared. */
+  function monthsRead(from: number, to: number, step: number, read: (at: number) => [bytes: number, cleared: string] | null, now = to) {
+    const ring = new TimeSeriesRingBuffer();
+    for (let at = from; at < to; at += step) {
+      const counter = read(at);
+      if (!counter) continue;
+      const bytes = BigInt(Math.round(counter[0])), s = measured(at, bytes - bytes / 4n, bytes / 4n);
+      s.traffic.monthLastClearDate = counter[1];
+      s.traffic.billingStartDay = 1;
+      ring.journal.telemetry(s, step);
+    }
+    const data = buildYearReport({ days: ring.journal.days(to), hours: [], policy: ring.policy, now, generatedAtMs: to, since: null, current: null });
+    assert.equal(validReport(data), true);
+    return data.traffic!.months;
+  }
+
+  it("never gives an idle month the count of the next one, though the counter did not fall in between", () => {
+    const MIN = 60_000, january = new Date(2026, 0, 1).getTime(), february = new Date(2026, 1, 1).getTime();
+    // January counted nothing, or one byte, and has three days without a reading. Five minutes into February the count is far above it
+    for (const idle of [0, 1]) for (const end of [february + 10 * HOUR, february + 19 * DAY]) {
+      const months = monthsRead(january + MIN, end, 5 * MIN, at => at < february
+        ? at > january + 4 * DAY && at < january + 7 * DAY ? null : [idle, "2026-1-1"]
+        : at > february + 4 * DAY && at < february + 7 * DAY ? null : [at - february, "2026-2-1"]);
+      // The one byte is January's own. Nothing shows that the counter was cleared before February: it only rose
+      assert.deepEqual(months.map(m => m.router?.bytes), [idle || undefined, undefined], `idle at ${idle}`);
+    }
+    // Nor a small month, when nobody read the router from three minutes before midnight until ten in the morning.
+    // FengSui came on the 30th: January shows what the router says, and that is all January's
+    assert.deepEqual(monthsRead(january + 29 * DAY, february + 19 * DAY, MIN, at => at > february - 3 * MIN && at < february + 10 * HOUR ? null
+      : at < february ? [2_000_000, "2026-1-1"] : [at - february, "2026-2-1"]).map(m => m.router?.bytes), [2_000_000, undefined]);
+  });
+
+  it("never takes a counter that is not cleared for a month's, however slowly it is read and whenever FengSui came", () => {
+    const MIN = 60_000, used = new Date(2025, 5, 1).getTime();
+    const total = (at: number): [number, string] => [at - used, ""];
+    // The start is worked out from the billing day, and says the 1st of every month
+    for (const step of [5 * MIN, 10 * MIN + 300, 15 * MIN]) {
+      const months = monthsRead(new Date(2025, 11, 20).getTime(), new Date(2026, 3, 10).getTime(), step, total);
+      assert.ok(months.every(m => m.bytes! > 0 && m.router === undefined), `read every ${step} ms`);
+    }
+    // Installed on 23 December, and the year looked at in January
+    const year = new Date(2026, 0, 1).getTime();
+    const december = monthsRead(new Date(2025, 11, 23, 12).getTime(), year + 19 * DAY, 15 * MIN, total, year - 1);
+    assert.ok(december[11]!.bytes! > 0);
+    assert.equal(december[11]!.router, undefined);
+  });
+
+  it("does not take a counter for a month's that began 16 hours from it, after the daemon's time zone changed", () => {
+    const zone = process.env.TZ, MIN = 60_000;
+    try {
+      process.env.TZ = "Europe/Dublin";
+      const first = (m: number) => new Date(2026, m, 1).getTime();
+      const january = first(0), february = first(1), march = first(2);
+      const quiet = [[february + 4 * HOUR, february + 9 * HOUR], [february + 12 * DAY, february + 15 * DAY], [march - HOUR, march + 9 * HOUR]] as const;
+      // The router clears eight hours after midnight in Dublin, while nobody reads it. From 10 February the daemon
+      // keeps Shanghai's time, and by that February began eight hours before Dublin's
+      const read = (at: number): [number, string] | null => {
+        if (at >= january + 10 * DAY) process.env.TZ = at >= february + 9 * DAY ? "Asia/Shanghai" : "Europe/Dublin";
+        if (quiet.some(([from, to]) => at > from && at < to)) return null;
+        const cleared = [march, february, january, january - 31 * DAY].map(edge => edge + 8 * HOUR).find(edge => edge <= at)!;
+        return [at - cleared, ""];
+      };
+      const months = monthsRead(january - 2 * DAY, march + 2 * DAY, 20 * MIN, read);
+      assert.ok(months[1]!.bytes! > 0);
+      assert.equal(months[1]!.router, undefined);
+    } finally {
+      if (zone === undefined) delete process.env.TZ;
+      else process.env.TZ = zone;
+    }
+  });
+
+  /** The journal as 1.12.0 left it: neither the router's date, nor whose counter it is, nor the time of a first reading. */
+  function asEarlier(ring: TimeSeriesRingBuffer, now: number): void {
+    const data = ring.journal.snapshot(now);
+    for (const day of data.usageDay) for (const c of day.cycles ?? []) {
+      delete c.cleared;
+      delete c.source;
+      delete c.firstAt;
+    }
+    ring.journal.restore(data, ring.policy, now);
+  }
+
+  it("keeps showing a December that an earlier version began to read, over New Year and whenever FengSui was upgraded", () => {
+    const MIN = 60_000, december = new Date(2026, 11, 1).getTime(), year = new Date(2027, 0, 1).getTime();
+    const installed = december + 13.5 * DAY, daily = december + 21 * DAY;
+    // The router clears on the 1st and says so. It counts a byte a millisecond
+    const shown = (upgraded: number, looked: number[], dated = true) => {
+      const ring = new TimeSeriesRingBuffer(), seen: unknown[] = [];
+      for (let at = installed; at <= looked.at(-1)!; at += 5 * MIN) {
+        if (at === upgraded) {
+          asEarlier(ring, at);
+          // Usage by day began on the 22nd
+          const data = ring.journal.snapshot(at);
+          for (const day of data.usageDay) if (day.epochMs < daily) delete day.traffic;
+          ring.journal.restore(data, ring.policy, at);
+        }
+        const from = at < year ? december : year, bytes = BigInt(at - from), s = measured(at, bytes - bytes / 4n, bytes / 4n);
+        s.traffic.monthLastClearDate = !dated ? "" : at < year ? "2026-12-1" : "2027-1-1";
+        s.traffic.billingStartDay = 1;
+        ring.journal.telemetry(s, 5 * MIN);
+        if (looked.includes(at)) {
+          const data = buildYearReport({ days: ring.journal.days(at), hours: [], policy: ring.policy, now: Math.min(at, year - 1), generatedAtMs: at, since: null, current: null });
+          assert.equal(validReport(JSON.parse(JSON.stringify(data))), true);
+          const { bytes: own, router } = data.traffic!.months[11]!;
+          assert.ok(own! < 10.1 * DAY);
+          seen.push(router && { bytes: router.bytes, until: router.until });
+        }
+      }
+      return seen;
+    };
+    const last = year - 5 * MIN, whole = 31 * DAY - 5 * MIN;
+    // Upgraded on the 24th: the same number, and the same mark, in December's last minutes, just after midnight and days later
+    const same = { bytes: whole, until: undefined };
+    assert.deepEqual(shown(december + 23.5 * DAY, [last, year, year + HOUR, year + 5 * DAY]), [same, same, same, same]);
+    // Upgraded only on 3 January: all of December is the earlier version's, and it says up to when it goes
+    assert.deepEqual(shown(year + 2 * DAY, [year + 2 * DAY, year + 5 * DAY]), Array(2).fill({ bytes: whole, until: "2026-12-31" }));
+    // A router that names no date: what the earlier version read counts, up to the upgrade
+    const until = { bytes: 23.5 * DAY - 5 * MIN, until: "2026-12-24" };
+    assert.deepEqual(shown(december + 23.5 * DAY, [last, year + 5 * DAY], false), [until, until]);
+  });
+
+  it("shows what a counter that never clears held when an earlier version read it, until it is read on past a month's end", () => {
+    const MIN = 60_000, december = new Date(2026, 11, 1).getTime(), year = new Date(2027, 0, 1).getTime(), GB = 1e9;
+    // 800 GB since the SIM was first used, by the 14th, and 10 GB more every day. The start is worked out from the billing day
+    const ring = new TimeSeriesRingBuffer(), upgraded = december + 23.5 * DAY, seen: unknown[] = [];
+    for (let at = december + 13.5 * DAY; at <= year + DAY; at += 5 * MIN) {
+      if (at === upgraded) asEarlier(ring, at);
+      const bytes = BigInt(Math.round(800 * GB + (at - december - 13.5 * DAY) / DAY * 10 * GB)), s = measured(at, bytes - bytes / 4n, bytes / 4n);
+      s.traffic.billingStartDay = 1;
+      ring.journal.telemetry(s, 5 * MIN);
+      if (![upgraded, year - 5 * MIN, year + HOUR, year + DAY].includes(at)) continue;
+      const router = buildYearReport({ days: ring.journal.days(at), hours: [], policy: ring.policy, now: Math.min(at, year - 1), generatedAtMs: at, since: null, current: null }).traffic!.months[11]!.router;
+      seen.push(router && [Math.round(router.bytes / GB), router.until]);
+    }
+    // Nothing in December shows that the count is not December's. On 1 January it is not cleared: then it is known
+    assert.deepEqual(seen, [[900, "2026-12-24"], [900, "2026-12-24"], [900, "2026-12-24"], undefined]);
+  });
+
+  it("leaves an earlier version's readings as they are, and goes on beside them", () => {
+    const ring = new TimeSeriesRingBuffer();
+    for (const [i, bytes] of [100n, 150n].entries()) ring.journal.telemetry(measured(T + i * 5000, bytes, 0n));
+    asEarlier(ring, T + 5000);
+    const left = structuredClone(ring.journal.days(T + 5000)[0]!.cycles!);
+    for (const [i, bytes] of [210n, 260n].entries()) ring.journal.telemetry(measured(T + 10_000 + i * 5000, bytes, 0n));
+    const cycles = ring.journal.days(T + 15_000)[0]!.cycles!;
+    assert.deepEqual(cycles.slice(0, -1), left);
+    assert.equal(cycles.length, 2);
+    assert.deepEqual([cycles[1]!.firstBytes, cycles[1]!.bytes, cycles[1]!.separate, cycles[1]!.cleared], ["210", "260", false, null]);
+    // One counter all the same, as the list of cycles has it
+    const data = buildYearReport({ days: ring.journal.days(T + 15_000), hours: [], policy: ring.policy, now: T + 15_000, since: null, current: null });
+    assert.deepEqual(data.traffic!.cycles.map(c => c.bytes), ["260"]);
+  });
+
+  it("goes on in an earlier version's reading on a day that has room for no more", () => {
+    const ring = new TimeSeriesRingBuffer();
+    for (let i = 0; i < 8; i++) ring.journal.telemetry(measured(T + i * 5000, BigInt(100 - i), 0n));
+    asEarlier(ring, T + 35_000);
+    ring.journal.telemetry(measured(T + 40_000, 200n, 0n));
+    const day = ring.journal.days(T + 40_000)[0]!;
+    assert.deepEqual(day.cycles!.map(c => c.bytes), ["100", "99", "98", "97", "96", "95", "94", "200"]);
+    assert.equal(day.truncated, undefined);
+  });
+
+  it("notes with every reading what the router says of its last clear, and that it says nothing", () => {
+    const cleared = (...dates: string[]) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, date] of dates.entries()) {
+        const s = measured(T + i * 5000, BigInt(100 + i), 0n);
+        s.traffic.monthLastClearDate = date;
+        s.traffic.billingStartDay = 1;
+        ring.journal.telemetry(s);
+      }
+      return ring.journal.days(T + 60_000)[0]!.cycles!.map(c => c.cleared);
+    };
+    const first = calendarDate(new Date(new Date(T).getFullYear(), new Date(T).getMonth(), 1)), tomorrow = calendarDate(new Date(T + DAY));
+    assert.deepEqual(cleared(`${first} 00:00:05`), [first]);
+    // Told from the billing day, or still to come: the router has not said it
+    for (const date of ["", tomorrow, "2026-02-30", "soon"]) assert.deepEqual(cleared(date), [null], date);
+  });
+
+  it("keeps the date the router named for the month when a reading leaves it out, until the count falls or it names another", () => {
+    const MIN = 60_000, december = new Date(2026, 11, 1).getTime(), at = december + 20 * DAY;
+    const read = (dates: string[], counts: number[] = [], day: number | null = null) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, date] of dates.entries()) {
+        const bytes = BigInt(at + i * 5 * MIN - december + (counts[i] ?? 0)), s = measured(at + i * 5 * MIN, bytes, 0n);
+        s.traffic.monthLastClearDate = date;
+        s.traffic.billingStartDay = day;
+        ring.journal.telemetry(s, 5 * MIN);
+      }
+      const now = at + dates.length * 5 * MIN;
+      const month = buildYearReport({ days: ring.journal.days(now), hours: [], policy: ring.policy, now, since: null, current: null }).traffic!.months[11]!;
+      return { rows: ring.journal.days(now).flatMap(d => d.cycles!.map(c => [c.start, c.cleared])), router: month.router?.bytes, own: month.bytes };
+    };
+    const kept = [["2026-12-01", "2026-12-01"]];
+    for (const day of [null, 15]) {
+      const once = read(["2026-12-1", "", "2026-12-1", ""], [], day);
+      assert.deepEqual(once, { rows: kept, router: 20 * DAY + 15 * MIN, own: 15 * MIN });
+    }
+    // A lower count, another date, or one still to come
+    assert.deepEqual(read(["2026-12-1", ""], [0, -10 * DAY]).rows, [...kept, [null, null]]);
+    assert.deepEqual(read(["2026-12-1", "2026-12-5"]).rows, [...kept, ["2026-12-05", "2026-12-05"]]);
+    assert.deepEqual(read(["2026-12-1", "2027-1-1"]).rows, [...kept, [null, null]]);
+    assert.deepEqual(read(["", ""]).rows, [[null, null]]);
+    // Another card's higher count, and a router that gives totals only
+    const rows = (total: bigint, swap: boolean) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, bytes] of [9000n, total].entries()) {
+        const s = sample(at + i * 5000, { monthTotalBytes: bytes, monthDownloadBytes: null, monthUploadBytes: null });
+        s.traffic.monthLastClearDate = i ? "" : "2026-12-1";
+        s.traffic.billingStartDay = null;
+        if (i && swap) ring.journal.resetTrafficBaseline();
+        ring.journal.telemetry(s);
+      }
+      return ring.journal.days(at + 5000)[0]!.cycles!.map(c => c.cleared);
+    };
+    assert.deepEqual(rows(9100n, false), ["2026-12-01"]);
+    assert.deepEqual(rows(9100n, true), ["2026-12-01", null]);
+    assert.deepEqual(rows(8900n, false), ["2026-12-01", null]);
+  });
+
+  it("knows another SIM card, slot or router after a restart, and keeps no number of it", () => {
+    const card = "8935301000000000000", other = `${card.slice(0, -1)}1`, imei = "860000000000000";
+    const read = (ring: TimeSeriesRingBuffer, at: number, bytes: bigint, ids: { iccid?: string; imei?: string }) => {
+      const s = measured(at, bytes, 0n);
+      s.device.iccid = ids.iccid ?? "";
+      s.device.imei = ids.imei ?? "";
+      ring.journal.telemetry(s);
+    };
+    const cycles = (after: { iccid?: string; imei?: string }, between?: { iccid?: string; imei?: string }) => {
+      const ring = new TimeSeriesRingBuffer(), copy = new TimeSeriesRingBuffer();
+      read(ring, T, 100n, { iccid: card, imei });
+      if (between) read(ring, T + 1000, 101n, between);
+      const saved = ring.journal.snapshot(T + 1000);
+      assert.equal(/8600000|8935301/.test(JSON.stringify(saved)), false);
+      copy.journal.restore(saved, copy.policy, T + 1000);
+      read(copy, T + 5000, 900n, after);
+      return copy.journal.days(T + 5000)[0]!.cycles!.map(c => c.bytes);
+    };
+    assert.deepEqual(cycles({ iccid: card, imei }), ["900"]);
+    assert.deepEqual(cycles({}), ["900"]);
+    assert.deepEqual(cycles({ iccid: other }), ["100", "900"]);
+    assert.deepEqual(cycles({ iccid: card, imei: `${imei.slice(0, -1)}1` }), ["100", "900"]);
+    // A reading that names neither in between does not make it forget
+    assert.deepEqual(cycles({ iccid: other }, {}), ["101", "900"]);
+  });
+
+  it("takes neither a false reading of nothing nor a leap no line can carry for a counter's use", () => {
+    const TB = 1_000_000_000_000n, MIN = 60_000;
+    const read = (step: number, ...counts: bigint[]) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, n] of counts.entries()) ring.journal.telemetry(measured(T + i * step, n, 0n), step);
+      const day = ring.journal.days(T + counts.length * step)[0]!;
+      return { cycles: day.cycles!.map(c => c.bytes), own: day.traffic?.bytes ?? 0 };
+    };
+    // A router that restarts reads 0 for once, and then what it held before: only what it holds more was used
+    assert.deepEqual(read(5000, TB, 0n, TB + 7n, TB + 9n), { cycles: [TB, 0n, TB + 9n].map(String), own: 9 });
+    assert.deepEqual(read(5 * MIN, 5000n, 0n, 5007n, 5010n), { cycles: ["5000", "0", "5010"], own: 10 });
+    assert.deepEqual(read(5 * MIN, 5000n, 0n, 5000n), { cycles: ["5000", "0", "5000"], own: 0 });
+    // Fewer than before, or read only more than an hour after: the sum takes it for a counter cleared and used again
+    assert.deepEqual(read(5 * MIN, 5000n, 0n, 4990n), { cycles: ["5000", "0", "4990"], own: 4990 });
+    assert.equal(read(30 * MIN, 5000n, 0n, 5007n).own, 7);
+    assert.deepEqual(read(30 * MIN + 1, 5000n, 0n, 5007n), { cycles: ["5000", "0", "5007"], own: 5007 });
+    // Read as almost nothing for more than an hour, it was cleared
+    assert.deepEqual(read(30 * MIN, 5000n, 0n, 1n, 2n, 5007n).cycles, ["5000", "2", "5007"]);
+    assert.deepEqual(read(30 * MIN, 5000n, 0n, 1n, 2n, 3n, 5007n).cycles, ["5000", "5007"]);
+    // Cleared and used again, however soon it holds as much as before
+    assert.deepEqual(read(5 * MIN, 5000n, 0n, 5600n), { cycles: ["5000", "5600"], own: 5600 });
+    assert.deepEqual(read(5 * MIN, 5000n, 600n, 5007n), { cycles: ["5000", "5007"], own: 4407 });
+    // Another counter that holds more
+    assert.deepEqual(read(5000, 7n, TB, TB + 5n), { cycles: ["7", String(TB + 5n)], own: 5 });
+  });
+
+  it("knows a false reading of nothing over midnight, and in either direction, from a counter the router says it cleared", () => {
+    const midnight = new Date(2026, 4, 3).getTime(), GB = 1_000_000_000n;
+    const read = (step: number, counts: [number, bigint][], dates: string[] = []) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, [n, bytes]] of counts.entries()) {
+        const s = measured(midnight + n * step, bytes - bytes / 4n, bytes / 4n);
+        s.traffic.monthLastClearDate = dates[i] ?? "";
+        ring.journal.telemetry(s, step);
+      }
+      const days = ring.journal.days(midnight + DAY), sum = (key: "bytes" | "down" | "up") => days.reduce((n, d) => n + (d.traffic?.[key] ?? 0), 0);
+      return { cycles: days.flatMap(d => d.cycles!.map(c => [c.bytes, c.separate === true])), own: [sum("bytes"), sum("down"), sum("up")] };
+    };
+    const over = read(5000, [[-2, 120n * GB], [-1, 0n], [0, 0n], [1, 120n * GB + 400n], [2, 120n * GB + 800n]]);
+    assert.deepEqual(over.cycles, [[String(120n * GB), false], ["0", true], ["0", false], [String(120n * GB + 800n), true]]);
+    assert.deepEqual(over.own, [800, 600, 200]);
+    // Nothing was in the counter a day before as well: it was cleared then
+    const idle = read(5000, [[-2 * DAY / 5000, 4000n], [-DAY / 5000, 0n], [0, 0n], [1, 4100n]]);
+    assert.deepEqual([idle.cycles.length, idle.own[0]], [3, 4100]);
+    // Totals only, beside a counter of all time that reads as nothing too
+    const ring = new TimeSeriesRingBuffer();
+    for (const [i, bytes] of [5000n, 0n, 5010n].entries()) ring.journal.telemetry(sample(T + i * 5000, { monthTotalBytes: bytes, monthDownloadBytes: null, monthUploadBytes: null, totalDownloadBytes: bytes * 9n, totalUploadBytes: 0n }));
+    assert.equal(ring.journal.days(T + DAY)[0]!.traffic!.bytes, 10);
+    // The router says that it cleared, and has counted as much again within the minute
+    const cleared = read(5000, [[-1, 4000n], [0, 0n], [1, 4100n]], ["2026-4-1", "2026-5-3", "2026-5-3"]);
+    assert.deepEqual(cleared.own, [4100, 3075, 1025]);
+    assert.deepEqual(cleared.cycles.map(c => c[0]), ["4000", "4100"]);
+    assert.deepEqual(read(5000, [[-1, 4000n], [0, 0n], [1, 4100n]], ["2026-4-1", "2026-4-1", "2026-4-1"]).own, [100, 75, 25]);
+  });
+
+  it("counts nothing twice when slow polling meets the false reading twice, and takes any other count between for a clear", () => {
+    const newYear = new Date(2026, 0, 1).getTime(), midnight = new Date(2026, 4, 3).getTime(), MIN = 60_000, GB = 1_000_000_000n;
+    const own = (from: number, ...counts: [number, bigint][]) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [minute, bytes] of counts) ring.journal.telemetry(measured(from + minute * MIN, bytes, 0n), 5 * MIN);
+      return ring.journal.days(from + DAY).reduce((n, d) => n + (d.traffic?.bytes ?? 0), 0);
+    };
+    // Every five minutes, 0 twice in a row: a quarter of an hour from the reading before to the one after
+    assert.equal(own(midnight, [-10, 500n * GB], [-5, 0n], [0, 0n], [5, 500n * GB + 400n], [10, 500n * GB + 900n]), 900);
+    assert.equal(own(midnight + 60 * MIN, [-10, 5000n], [-5, 0n], [0, 0n], [5, 5400n]), 400);
+    // 600 in between is no false reading of nothing: cleared, used, cleared and used again
+    assert.equal(own(midnight + 60 * MIN, [-10, 5000n], [-5, 0n], [0, 600n], [5, 5400n]), 5400);
+    assert.equal(own(midnight + 60 * MIN, [-15, 5000n], [-10, 0n], [-5, 600n], [0, 0n], [5, 5400n]), 6000);
+    // Over New Year nobody can tell which year the difference belongs to
+    assert.equal(own(newYear, [-10, 5000n], [-5, 0n], [1, 0n], [5, 5400n], [10, 5500n]), 100);
+  });
+
+  it("counts all that was used after FengSui cleared the counters itself, however soon it is as much as before", () => {
+    const own = (...steps: (bigint | "clear")[]) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, step] of steps.entries()) {
+        if (step === "clear") ring.journal.resetTrafficBaseline();
+        else ring.journal.telemetry(measured(T + i * 5 * 60_000, step, 0n), 5 * 60_000);
+      }
+      return ring.journal.days(T + DAY)[0]!.traffic?.bytes ?? 0;
+    };
+    assert.equal(own(5000n, 0n, 5200n), 200);
+    assert.equal(own(5000n, "clear", 0n, 5200n), 5200);
+    // Cleared while it read as nothing already
+    assert.equal(own(5000n, 0n, "clear", 0n, 5200n), 5200);
+  });
+
+  it("does not let a clock set back by seconds over a restart leave a first reading after the last", async () => {
+    const ring = new TimeSeriesRingBuffer(), copy = new TimeSeriesRingBuffer();
+    ring.journal.telemetry(measured(T, 100n, 0n));
+    copy.journal.restore(ring.journal.snapshot(T), copy.policy, T);
+    copy.journal.telemetry(measured(T - 30_000, 105n, 0n));
+    assert.deepEqual(copy.journal.days(T)[0]!.cycles!.map(c => [c.firstAt, c.at]), [[T - 30_000, T - 30_000]]);
+    await new EncryptedTimeSeriesStore({ filePath: path.join(tempDir("fengsui-back-"), "timeseries.json"), cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries }).saveSeries(copy, T);
+  });
+
+  it("keeps when the first counter of a stretch was read, once there is a later one", () => {
+    const ring = new TimeSeriesRingBuffer();
+    for (const [i, bytes] of [100n, 150n, 210n].entries()) ring.journal.telemetry(measured(T + i * 5000, bytes, 0n));
+    const cycles = ring.journal.days(T + 10_000)[0]!.cycles!;
+    assert.deepEqual(cycles.map(c => [c.firstBytes, c.firstAt, c.bytes, c.at]), [["100", T, "210", T + 10_000]]);
+  });
+
+  it("gives a month with days unrecorded the router's own count, whether the router clears seconds or hours from the daemon's midnight", () => {
+    const MIN = 60_000, january = new Date(2026, 0, 1).getTime(), february = new Date(2026, 1, 1).getTime();
+    // Three days of January without a reading
+    const off = (at: number) => at >= january + 5 * DAY && at < january + 8 * DAY;
+    for (const lastClear of [true, false]) for (const offset of [2500, -8000, 8 * HOUR, -8 * HOUR]) {
+      const ring = new TimeSeriesRingBuffer(), end = february + 3 * DAY;
+      const clears = [january + offset, february + offset];
+      let counted = 0n;
+      // A reading every five minutes, and every five seconds around midnight and around the moment the router clears
+      const near = (at: number) => [january, january + offset, february, february + offset].some(edge => Math.abs(at - edge) < 2 * MIN);
+      for (let at = january - 2 * DAY + 1234; at < end; at += near(at) ? 5000 : 5 * MIN) {
+        if (off(at)) continue;
+        // The router counts a byte a millisecond from when it last cleared, by its own clock
+        const cleared = clears.findLast(c => c <= at) ?? new Date(2025, 11, 1).getTime() + offset;
+        const bytes = BigInt(at - cleared);
+        const s = measured(at, bytes - bytes / 4n, bytes / 4n);
+        s.traffic.monthLastClearDate = lastClear ? calendarDate(new Date(cleared - offset)) : "";
+        s.traffic.billingStartDay = 1;
+        if (at < Math.min(february, february + offset)) counted = bytes;
+        ring.journal.telemetry(s, 5 * MIN);
+      }
+      const data = buildYearReport({ days: ring.journal.days(end), hours: [], policy: ring.policy, now: end, since: null, current: null });
+      const [first, second] = data.traffic!.months, router = first?.router, where = `cleared ${offset} ms off, last clear date ${lastClear}`;
+      assert.equal(router?.bytes, Number(counted), where);
+      assert.equal(router!.down! + router!.up!, router!.bytes, where);
+      assert.equal(router?.until, undefined, where);
+      // FengSui's own sum lacks the three days and is what the days of the month add up to. The router's month
+      // is taken to where FengSui's ends, so one that began late is shorter by as much
+      assert.ok(Math.abs(router!.bytes - first!.bytes! - 3 * DAY + Math.max(0, offset)) < 0.1 * DAY, where);
+      // February was measured from its first minute: its own sum stands
+      assert.equal(second?.router, undefined, where);
+      assert.equal(validReport(data), true, where);
     }
   });
 

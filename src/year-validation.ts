@@ -5,17 +5,34 @@ import {
 } from "./history-validation.ts";
 import type { YearReport } from "./year-report.ts";
 import { TREND_KEYS, type ReportDate, type TrendMoment, type TrendStat, type YearTrend } from "./year-trend.ts";
-import type { HourUsage } from "./year-usage.ts";
+import { type HourUsage, monthsAsShown } from "./year-usage.ts";
 import type { Extremes } from "./history-period.ts";
 
 const list = <T>(a: T[], test: (item: T) => boolean) => Array.isArray(a) && a.every(test);
 const metric = (r: Extremes | null) => r === null || validExtremes(r);
 const hour = (h: HourUsage) => validUsage(h) && count(h.at) && validHour(h.hour) && maybeAmount(h.meanBps);
 
+/**
+ * What a year shows besides FengSui's own sums agrees with itself: a month's router count is more than FengSui
+ * measured in it, and the year is its months as shown, said exactly when one of them shows the router's count.
+ */
+function validShown(t: NonNullable<YearReport["traffic"]>, inside: (d: string) => boolean): boolean {
+  const sum = monthsAsShown(t.months);
+  if (!sum) return t.shown === undefined;
+  return t.shown !== undefined && t.total.bytes !== null && (["bytes", "down", "up"] as const).every(key => t.shown![key] === sum[key]) &&
+    t.months.every(({ router, bytes, month }) => !router || (router.bytes > (bytes ?? 0) &&
+      // Directions are both given and add up to the count, or neither is given
+      (router.down === null ? router.up === null : router.up !== null && router.down + router.up === router.bytes) &&
+      (router.until === undefined || (validDate(router.until) && inside(router.until) && Number(router.until.slice(5, 7)) === month))));
+}
+
 function validTraffic(t: NonNullable<YearReport["traffic"]>, inside: (d: string) => boolean, months: number): boolean {
   const { current, busiestDay, favoriteHour } = t;
   return [t.total, t.weekday, t.weekend].every(validUsage) &&
-    list(t.months, m => validUsage(m) && count(m.month)) && t.months.length === months &&
+    list(t.months, m => validUsage(m) && count(m.month) && (m.router === undefined ||
+      (record(m.router) && count(m.router.bytes) && [m.router.down, m.router.up].every(maybeAmount) && count(m.router.at)))) &&
+    t.months.length === months &&
+    (t.shown === undefined || (record(t.shown) && [t.shown.bytes, t.shown.down, t.shown.up].every(maybeAmount))) && validShown(t, inside) &&
     t.months.every((m, i) => m.month === i + 1) &&
     list(t.days, d => validUsage(d) && inside(d.date) && list(d.hours, hour)) && t.days.length <= 366 &&
     list(t.heatmap, row => list(row, maybeAmount) && row.length === 24) && t.heatmap.length === 7 &&

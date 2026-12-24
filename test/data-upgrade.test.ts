@@ -13,6 +13,8 @@ import { SmsMirrorStore } from "../src/sms/mirror.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { YearArchive } from "../src/year-archive.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
+import { driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
+import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
@@ -97,4 +99,48 @@ describe("data written by every earlier release", () => {
       }
     });
   }
+
+  it("keeps every counter reading of 1.12.0 as it was while the same counter is read on, through a clean-up and a save", async (t) => {
+    const dir = tempDir("fengsui-upgrade-");
+    try {
+      fs.cpSync(path.join(FIXTURES, "1.12.0"), dir, { recursive: true });
+      const cipher = new StorageCipher(FIXTURE_DATA_KEY), filePath = path.join(dir, "timeseries.json");
+      const store = () => new EncryptedTimeSeriesStore({ filePath, cipher, compression: gzipTimeSeries });
+      const open = () => {
+        const ring = new TimeSeriesRingBuffer();
+        store().restoreSeries(ring, null);
+        return ring;
+      };
+      const readings = (ring: TimeSeriesRingBuffer) => structuredClone(ring.journal.days(Number.MAX_SAFE_INTEGER).flatMap(d => d.cycles ?? []));
+      const written = readings(open()), last = written.at(-1)!;
+      assert.ok(written.length > 0 && written.every(c => c.cleared === undefined));
+      // The same counter goes on, seconds later and a month later. A new process reads it each time
+      let now = last.at;
+      t.mock.method(Date, "now", () => now);
+      const added: string[] = [];
+      for (const [later, used] of [[60_000, 1000n], [31 * 86_400_000, 2000n]] as const) {
+        now = last.at + later;
+        const ring = open(), down = BigInt(last.downloadBytes!) + used, up = BigInt(last.uploadBytes!);
+        const snapshot = driverTelemetrySnapshot({
+          model: "Demo", softwareVersion: null, hardwareVersion: null, operatorName: "Example", plmn: "00101", mode: "LTE",
+          lte: null, nr: null, carriers: [], wan: { ipv4: null, ipv6: null, connected: true, uptimeSec: null },
+          status: {}, temperatureC: null, temperatures: [], signalBars: null,
+          traffic: {
+            downloadBytesPerSec: null, uploadBytesPerSec: null, totalDownloadBytes: null, totalUploadBytes: null, sessionDownloadBytes: null, sessionUploadBytes: null,
+            sessionSeconds: null, monthDownloadBytes: down, monthUploadBytes: up, monthTotalBytes: null, monthSeconds: null,
+          },
+        }, now);
+        snapshot.traffic.monthLastClearDate = last.start!;
+        ring.recordTelemetry(snapshot);
+        ring.journal.tick(now);
+        await store().saveSeries(ring, now);
+        added.push(String(down + up));
+        const read = readings(open());
+        assert.deepEqual(read.slice(0, written.length), written);
+        assert.deepEqual(read.slice(written.length).map(c => [c.bytes, c.start, c.cleared]), added.map(bytes => [bytes, last.start, last.start]));
+      }
+    } finally {
+      removeTempDir(dir);
+    }
+  });
 });

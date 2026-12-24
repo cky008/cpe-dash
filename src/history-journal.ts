@@ -4,13 +4,13 @@ import { validPeriod } from "./history-validation.ts";
 import type { GlobalTelemetrySnapshot, NeighborScanSnapshot, TerminalTopologySnapshot } from "./cpe-domain.ts";
 import { DAY, HISTORY_CATEGORIES, HOUR, type HistoryCategory, type HistoryRemoval, type HistoryPolicy } from "./history-retention.ts";
 import {
-  JOURNAL_SHARD, JOURNAL_LIMIT, addUsage, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, forgetCategory, intervals,
+  JOURNAL_SHARD, JOURNAL_LIMIT, addUsage, beyondLine, otherSource, periodKey, byteDelta, calendarDate, cellToken, combinationOf, cycleReading, lastClearDate, monthBytes, forgetCategory, intervals,
   journalStart, localMonthsBefore, measuredCarrierCount, measuredMode, mediumOf, track, unitStart, type ClientDay, type HistoryDay, type HistoryEvent,
   type HistoryPeriod, type JournalBlock, type JournalSnapshot, type JournalTier, type MeasuredMode, type PeriodTraffic,
 } from "./history-period.ts";
-import { reportedWan } from "./router-status.ts";
+import { reportedIccid, reportedImsi, reportedSlot, reportedWan } from "./router-status.ts";
 import { recoverDay } from "./history-recovery.ts";
-import { TrafficSim, measuredTraffic, measurementGap, measuredUptime, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
+import { measuredTraffic, measurementGap, measuredUptime, uptimeRestarted, type TrafficMeasurement } from "./traffic-measurements.ts";
 
 const tiers = ["usageHour", "usageDay"] as const;
 const startOfBlock = (tier: JournalTier, at: number) => Math.floor(at / JOURNAL_SHARD[tier]) * JOURNAL_SHARD[tier];
@@ -20,6 +20,32 @@ const trafficOf = (r: HistoryPeriod): PeriodTraffic => r.traffic ??= { bytes: nu
 const cellsOf = (r: HistoryDay) => r.cells ??= { combinations: [], neighbors: [], switches: 0 };
 const uptimeOf = (s: GlobalTelemetrySnapshot) => measuredUptime(s.status?.system?.uptimeSec ??
   (s.unavailable?.includes("uptime") || !s.device.uptimeSec ? null : s.device.uptimeSec));
+
+/**
+ * Marks of the router, the SIM card and the slot a counter was read from, so that a change is known after a
+ * restart too. Each is a check sum of 24 bits. That does not make it anonymous: of the numbers of one router model
+ * it can fit a single one. It stays in the encrypted journal and is to be kept like the numbers in the encrypted state.
+ */
+function sourceOf(s: GlobalTelemetrySnapshot): string {
+  const ids = s.device.sensitiveRedacted ? null : s.device;
+  const parts = [["d", ids?.imei], ["c", reportedIccid(ids?.iccid)], ["m", reportedImsi(ids?.imsi)], ["s", reportedSlot(s.status?.sim)]] as const;
+  return parts.flatMap(([kind, id]) => {
+    if (!id) return [];
+    // FNV-1a, of which 24 bits are kept. Two numbers that differ in their last digit alone always differ here
+    let sum = 0x811c9dc5;
+    for (let i = 0; i < id.length; i++) sum = Math.imul(sum ^ id.charCodeAt(i), 0x01000193);
+    return [kind + (sum & 0xffffff).toString(16).padStart(6, "0")];
+  }).join(" ");
+}
+
+type Cycle = NonNullable<HistoryDay["cycles"]>[number];
+/**
+ * How long a counter may read as almost nothing and still be taken for a false reading, as while a router starts.
+ * An hour, so that slow polling that meets it twice in a row is covered. Its length does not decide how much a real
+ * clear could lose: every reading in between is almost nothing and the count comes back to within a tenth of what it
+ * held, so what it held, all that is left out, is no more than was used between the last two readings.
+ */
+const FALSE_ZERO_MS = 60 * 60_000;
 
 const offsetAt = (at: number) => new Date(at).getTimezoneOffset();
 // Normalize the two addresses only for the in-memory comparison. A router
@@ -67,7 +93,8 @@ export class HistoryJournal {
   #lastHosts: { at: number; offset: number; known: Map<string, ClientDay> } | null = null;
   // Transient only. A replacement of the same model can otherwise join two independent counters.
   #lastModem = "";
-  readonly #sim = new TrafficSim();
+  // Kept with the counters as well, and taken from them after a restart.
+  #source = "";
   #splitCycle = false;
   #tickOffset = 0;
   #tick = 0;
@@ -76,12 +103,31 @@ export class HistoryJournal {
   constructor(policy: HistoryPolicy) { this.#policy = policy; }
 
   #latestCycle() {
-    let latest: { block: JournalBlock; cycle: NonNullable<HistoryDay["cycles"]>[number] } | undefined;
+    let latest: { block: JournalBlock; cycle: Cycle } | undefined;
     for (const block of this.#blocks.usageDay.values()) for (const row of block.rows.values()) {
       const cycle = row.cycles?.at(-1);
       if (cycle && (!latest || cycle.at > latest.cycle.at)) latest = { block, cycle };
     }
     return latest;
+  }
+
+  /**
+   * The last reading before the count was read as almost nothing, when it now comes straight back to what it held
+   * then, as after a reading taken while the router was starting. Null when the counter was cleared and used again.
+   */
+  #cameBack(prior: Cycle, now: Cycle): Cycle | null {
+    const bytes = BigInt(now.bytes), nothing = (c: Cycle) => bytes > BigInt(c.bytes) * 10n;
+    // Read as almost nothing for longer than that, it was cleared and has been used since
+    if (!nothing(prior) || prior.at - (prior.firstAt ?? prior.at) > FALSE_ZERO_MS) return null;
+    let old: Cycle | null = null;
+    for (const block of this.#blocks.usageDay.values()) for (const row of block.rows.values()) for (const c of row.cycles ?? []) {
+      // The false readings can be in several stretches, over midnight in two days. Any other count between ends the search
+      if (c.at < prior.at && (!old || c.at > old.at) && !(nothing(c) && !c.closed && prior.at - c.at <= FALSE_ZERO_MS)) old = c;
+    }
+    // FengSui cleared the counters itself, or changed the SIM slot
+    if (!old || old.closed || (old.cleared && now.cleared && old.cleared !== now.cleared)) return null;
+    const before = BigInt(old.bytes), off = bytes - before;
+    return (off < 0n ? -off : off) * 10n <= before ? old : null;
   }
 
   /** A known counter reset is a boundary even when the new reading exceeds
@@ -104,7 +150,7 @@ export class HistoryJournal {
 
   #resetSamples(): void {
     this.#lastModem = "";
-    this.#sim.reset();
+    this.#source = "";
     this.#last = null;
     this.#lastUptime = null;
     this.#connectionUptime = null;
@@ -269,7 +315,7 @@ export class HistoryJournal {
     const changed = (key: HistoryCategory) => policy.categories[key] !== this.#policy.categories[key] || forget.includes(key);
     if (changed("service")) this.#tick = 0;
     if (changed("devices")) this.#lastHosts = null;
-    if (changed("traffic")) this.#sim.reset();
+    if (changed("traffic")) this.#source = "";
     if (changed("connection")) {
       this.#outage = null;
       this.#connectionUptime = null;
@@ -330,7 +376,9 @@ export class HistoryJournal {
       }
     }
     this.#prune(now);
-    this.#splitCycle = this.#latestCycle()?.cycle.closed === true;
+    const latest = this.#latestCycle()?.cycle;
+    this.#splitCycle = latest?.closed === true;
+    this.#source = latest?.source ?? "";
   }
 
   event(kind: HistoryEvent, at: number, count = 1): void {
@@ -438,7 +486,17 @@ export class HistoryJournal {
       if (this.#lastModem && this.#lastModem !== modem) this.resetContinuity();
       this.#lastModem = modem;
     }
-    if (c.traffic && this.#sim.changed(s.status?.sim, s.device.sensitiveRedacted ? undefined : s.device)) this.resetTrafficBaseline();
+    if (c.traffic) {
+      const source = sourceOf(s);
+      if (otherSource(this.#source, source)) {
+        this.resetTrafficBaseline();
+        this.#source = source;
+      } else {
+        // What a reading leaves out still holds. After a change it does not: the new card may report just one of them
+        const kept = this.#source.split(" ").filter(mark => mark && !source.split(" ").some(other => other[0] === mark[0]));
+        this.#source = [source, ...kept].filter(Boolean).join(" ");
+      }
+    }
     const m = c.traffic ? measuredTraffic(s.traffic) : null;
     const cycle = m ? cycleReading(s, m) : null;
     const status = reportedWan(s.device);
@@ -465,6 +523,8 @@ export class HistoryJournal {
     }
     const current = this.#pair(at);
     const day = current[1];
+    let leapt = false;
+    let before: Cycle | null = null;
     if (cycle && m) {
       const list = day.cycles ??= [];
       const last = list.at(-1);
@@ -474,17 +534,33 @@ export class HistoryJournal {
       // its closing counters if another row has been measured since.
       const prior = last && last.at === previous?.at ? last : this.#latestCycle()?.cycle;
       const decreased = (a: string | undefined, b: bigint | null) => a !== undefined && b !== null && b < BigInt(a);
-      const split = this.#splitCycle || decreased(prior?.downloadBytes, m.monthDownloadBytes) ||
+      // More than the line carries is another counter's, or a false reading: no usage
+      leapt = prior !== undefined && beyondLine(BigInt(cycle.bytes) - BigInt(prior.bytes), at - prior.at);
+      let cleared = lastClearDate(s);
+      before = prior ? this.#cameBack(prior, { ...cycle, cleared }) : null;
+      const split = this.#splitCycle || leapt || before !== null || decreased(prior?.downloadBytes, m.monthDownloadBytes) ||
         decreased(prior?.uploadBytes, m.monthUploadBytes);
+      // A date the router leaves out still holds for the same counter, and the cycle began on it
+      if (prior?.cleared && !split && BigInt(prior.bytes) <= BigInt(cycle.bytes) && !/\d/.test(s.traffic.monthLastClearDate)) {
+        cleared = cycle.start = now.cycle = prior.cleared;
+      }
       const reading = {
         ...cycle,
+        cleared,
+        ...(this.#source ? { source: this.#source } : {}),
         ...(m.monthDownloadBytes != null ? { downloadBytes: String(m.monthDownloadBytes) } : {}),
         ...(m.monthUploadBytes != null ? { uploadBytes: String(m.monthUploadBytes) } : {}),
       };
-      if (!split && last && last === prior && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes)) {
-        list[list.length - 1] = { ...last, ...reading, firstBytes: last.firstBytes ?? last.bytes };
+      const goesOn = !split && last !== undefined && last === prior && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes);
+      // What an earlier version read stays as it left it: the same counter goes on beside it. Only a full day has no room for that
+      const kept = goesOn && last.cleared === undefined && list.length < 8;
+      if (goesOn && !kept) {
+        const firstAt = last.firstBytes === undefined ? last.at : last.firstAt;
+        // A clock set back by seconds over a restart must not leave the first reading after the last
+        const first = { firstBytes: last.firstBytes ?? last.bytes, ...(firstAt === undefined ? {} : { firstAt: Math.min(firstAt, at) }) };
+        list[list.length - 1] = { ...last, ...reading, ...first };
       } else {
-        const part = split || (last && last !== prior) ? { ...reading, separate: split } : reading;
+        const part = split || kept || (last && last !== prior) ? { ...reading, separate: split } : reading;
         if (list.length < 8) list.push(part);
         else { day.truncated = true; list[list.length - 1] = part; }
       }
@@ -492,9 +568,16 @@ export class HistoryJournal {
     }
     // An interval ending exactly at midnight closes the old year. If it
     // straddles January 1, no counter tells us how much belongs to either.
-    if (m && prev?.traffic && !reboot && (prev.day.slice(0, 4) === now.day.slice(0, 4) ||
-        new Date(at - 1).getFullYear() === Number(prev.day.slice(0, 4)))) {
-      const delta = byteDelta(prev.traffic, m, prev.day === now.day, prev.cycle === now.cycle);
+    // Back from a false reading of nothing: what was used since the one before it, and no more
+    const back = before && at - before.at <= FALSE_ZERO_MS && BigInt(before.bytes) <= (m && monthBytes(m) || 0n) ? before : null;
+    const since = back ? calendarDate(new Date(back.at)) : prev?.day ?? "";
+    if (m && prev?.traffic && !reboot && (!leapt || back) && (since.slice(0, 4) === now.day.slice(0, 4) ||
+        new Date(at - 1).getFullYear() === Number(since.slice(0, 4)))) {
+      const counter = (n: string | undefined) => n === undefined ? null : BigInt(n);
+      const delta = back ? byteDelta({
+        ...prev.traffic, monthDownloadBytes: counter(back.downloadBytes), monthUploadBytes: counter(back.uploadBytes), monthTotalBytes: counter(back.bytes),
+        totalDownloadBytes: null, totalUploadBytes: null, sessionDownloadBytes: null, sessionUploadBytes: null,
+      }, m, false, true) : byteDelta(prev.traffic, m, prev.day === now.day, prev.cycle === now.cycle);
       // Counter bytes are indivisible observations. Assign them to the closing sample's hour
       // (an exact boundary closes the previous hour), never prorate a burst or integrate rates.
       const measured = delta.reset || delta.bytes !== null;

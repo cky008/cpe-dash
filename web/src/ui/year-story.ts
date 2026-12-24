@@ -1,11 +1,11 @@
 import type { YearReport } from "../../../src/year-report.ts";
 import { formatBitRate, formatBytes, formatDuration, joinScaled } from "../core/format.ts";
 import type { MessageParams } from "../core/i18n.ts";
-import { type StoryScene, curveStory, yearHighlights } from "../core/year-highlights.ts";
+import { type StoryScene, curveStory, shownMonth, shownYear, yearHighlights } from "../core/year-highlights.ts";
 import type { AppContext } from "./context.ts";
 import { h, icon } from "./dom.ts";
 import type { landscape } from "./year-landscape.ts";
-import { type Chapter, type OpenTrend, type YearWord, curveMetric, curveSpan, moment, sharedNote, trendLink } from "./year-charts.ts";
+import { type Chapter, type OpenTrend, type YearWord, curveMetric, curveSpan, moment, routerMark, routerMonths, sharedNote, trendLink } from "./year-charts.ts";
 
 interface Story {
   art?: typeof landscape | undefined;
@@ -31,7 +31,7 @@ export function amount(n: number) {
 }
 
 export function breakdown(report: YearReport, t: Story["t"]) {
-  const total = report.traffic?.total;
+  const total = report.traffic && shownYear(report.traffic);
   const text = (key: "down" | "up") => total?.[key] != null &&
     h("span", null, icon("arrow-" + key), t(key), " ", h("b", null, joinScaled(formatBytes(total[key]))));
   return h("div", { class: "yr-transfer" }, text("down"), text("up"));
@@ -62,19 +62,22 @@ function chapterContent(scene: StoryScene, { ctx, report, t, details, openTrend 
     case "usage": {
       heading = t("annual_volume");
       const period = f.measured!;
-      text.append(title(t("usage_story")), amount(u!.total.bytes!), breakdown(report, t),
-        note(t("days_story", { start: date(period.first), end: date(period.last), coverage: t("coverage", { count: period.days }) })));
+      const viaRouter = routerMonths(u!, t);
+      text.append(title(t("usage_story")), amount(shownYear(u!).bytes!), breakdown(report, t),
+        note(t("days_story", { start: date(period.first), end: date(period.last), coverage: t("coverage", { count: period.days }) })),
+        viaRouter ? note(viaRouter) : "");
       break;
     }
     case "day": {
       heading = t("top_day");
       const busy = u!.busiestDay!;
-      const highest = u!.months.reduce((a, b) => (b.bytes ?? -1) > (a.bytes ?? -1) ? b : a);
+      const shown = u!.months.map(shownMonth);
+      const highest = shown.reduce((a, b) => (b.bytes ?? -1) > (a.bytes ?? -1) ? b : a);
       text.append(title(t("max_day_story", { date: date(busy.date), weekday: date(busy.date, { weekday: "long" }) })), amount(busy.bytes!));
       if (f.dayRatio !== null) text.append(p(t("daily_avg", { value: decimal(f.dayRatio) })));
-      if (highest.bytes && u!.months.filter(m => m.bytes != null).length > 1) text.append(p(t("high_month", {
+      if (highest.bytes && shown.filter(m => m.bytes != null).length > 1) text.append(p(t("high_month", {
         month: date(`${report.year}-${pad(highest.month)}-01`, { month: "long" }), value: joinScaled(formatBytes(highest.bytes)),
-      })));
+      })), highest.router ? note(routerMark(highest.router, locale, t)) : "");
       text.append(open(t("read_day"), "usage", busy.date));
       break;
     }

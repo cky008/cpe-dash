@@ -1,9 +1,9 @@
 import { TREND_KEYS, type TrendDay, type TrendKey, type TrendMoment, coversDate, dateState } from "../../../src/year-trend.ts";
-import type { DayUsage, HourUsage, Usage } from "../../../src/year-usage.ts";
+import type { DayUsage, HourUsage, RouterMonth, Usage } from "../../../src/year-usage.ts";
 import type { YearReport } from "../../../src/year-report.ts";
 import type { Locale, MessageParams } from "../core/i18n.ts";
 import type { HistoryRange } from "../core/history-range.ts";
-import { annualGrid, chartOf, hourSlots, momentRange, onlyCurve, typedDay } from "../core/year-highlights.ts";
+import { annualGrid, chartOf, hourSlots, momentRange, onlyCurve, shownMonth, typedDay } from "../core/year-highlights.ts";
 import { DASH, formatBitRate, formatBytes, joinScaled } from "../core/format.ts";
 import { MIN_RANGE_MS } from "../core/time-range.ts";
 import type { PanelWords } from "../i18n/panels-zh-CN.ts";
@@ -106,6 +106,8 @@ interface Slot {
   name: string;
   value?: Usage | null;
   meanBps?: number | null;
+  /** Said under the value when it is not FengSui's own sum. */
+  mark?: string | false;
 }
 
 function bars(kind: "months" | "hours", slots: Slot[], t: Words) {
@@ -114,7 +116,7 @@ function bars(kind: "months" | "hours", slots: Slot[], t: Words) {
   const chart = h("div", { class: "yr-bars" });
   const selection = pickable(chart, button => {
     const s = slots[Number(button.dataset.slot)]!;
-    mount(output, h("strong", null, s.name + " · " + bytes(s.value!.bytes)), directions(t, s.value!),
+    mount(output, h("strong", null, s.name + " · " + bytes(s.value!.bytes)), directions(t, s.value!), s.mark && note(s.mark),
       s.meanBps != null && note(t("hourly_avg", { value: joinScaled(formatBitRate(s.meanBps)) })));
   });
   let peak: HTMLButtonElement | undefined, max = -1, partial = false;
@@ -133,13 +135,26 @@ function bars(kind: "months" | "hours", slots: Slot[], t: Words) {
   return h("div", { data: { chart: kind }, class: "yr-chart" }, chart, peak ? output : note(t("missing")), partial && note(t("no_split")));
 }
 
+/** What a month that shows the router's count is marked with: its count of the month, or of the month up to the day it was last read. */
+export function routerMark(router: RouterMonth, locale: Locale, t: Words): string {
+  return router.until === undefined ? t("router_month")
+    : t("router_month_until", { date: new Date(router.until).toLocaleDateString(locale, { timeZone: "UTC", month: "long", day: "numeric" }) });
+}
+/** Said beside the year's figure when some of its months show the router's count. */
+export function routerMonths(u: Traffic, t: Words): string | false {
+  return u.shown !== undefined && t("with_router_months", { n: u.months.filter(m => m.router).length });
+}
+
 export function monthly(u: Traffic, locale: Locale, t: Words) {
-  const slots = Array.from({ length: 12 }, (_, i) => ({
-    name: new Date(2024, i, 1).toLocaleDateString(locale, { month: "long" }),
-    tick: String(i + 1), value: u.months.find(m => m.month === i + 1),
-  }));
+  const slots = Array.from({ length: 12 }, (_, i) => {
+    const month = u.months.find(m => m.month === i + 1);
+    return {
+      name: new Date(2024, i, 1).toLocaleDateString(locale, { month: "long" }),
+      tick: String(i + 1), value: month && shownMonth(month), mark: month?.router !== undefined && routerMark(month.router, locale, t),
+    };
+  });
   const legend = h("span", { class: "yr-legend" }, h("span", null, t("down")), h("span", null, t("up")));
-  return panel(t("months"), legend, bars("months", slots, t));
+  return panel(t("months"), legend, bars("months", slots, t), u.shown && note(t("router_month_help")));
 }
 
 /** Repeat a wall hour with its own offset on a clock change, including half-hour zones. */

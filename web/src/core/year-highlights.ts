@@ -2,9 +2,14 @@ import type { Extremes } from "../../../src/history-period.ts";
 import type { HistoryCategory } from "../../../src/history-retention.ts";
 import type { YearReport } from "../../../src/year-report.ts";
 import { TREND_KEYS, type TrendDay, type TrendKey, type TrendMoment, type TrendStat, type YearTrend, dateState, trendOver } from "../../../src/year-trend.ts";
-import type { HourUsage } from "../../../src/year-usage.ts";
+import type { HourUsage, MonthUsage, Usage } from "../../../src/year-usage.ts";
 import type { HistoryRange } from "./history-range.ts";
 import type { Locale } from "./i18n.ts";
+
+/** A month as it is shown: the router's count where it stands for the month, else what FengSui measured. */
+export const shownMonth = (m: MonthUsage): MonthUsage => (m.router ? { ...m, bytes: m.router.bytes, down: m.router.down, up: m.router.up } : m);
+/** The year as it is shown: its months as they are shown, added up. */
+export const shownYear = (u: { total: Usage; shown?: Pick<Usage, "bytes" | "down" | "up"> }): Pick<Usage, "bytes" | "down" | "up"> => u.shown ?? u.total;
 
 export type Scene = "usage" | "day" | "night" | "speed" | "devices" | "radio" | "end";
 /** One more chapter, only for dates where the history curve is all that remains. */

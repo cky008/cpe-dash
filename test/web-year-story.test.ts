@@ -4,7 +4,7 @@ import { type HistoryDay, calendarDate, track } from "../src/history-period.ts";
 import { historyPreset } from "../src/history-retention.ts";
 import { type YearReport, buildYearReport } from "../src/year-report.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
-import { hourSlots, annualGrid, chartOf, curveOf, curveStory, dateCounts, momentRange, onlyCurve, typedDay, yearHighlights } from "../web/src/core/year-highlights.ts";
+import { hourSlots, annualGrid, chartOf, curveOf, curveStory, dateCounts, momentRange, onlyCurve, shownMonth, shownYear, typedDay, yearHighlights } from "../web/src/core/year-highlights.ts";
 import { reportSeason, yearTemplatePicker } from "../web/src/core/year-season.ts";
 
 function row(day: number, hour: number, bytes: number | null): HistoryDay {
@@ -66,6 +66,27 @@ describe("annual report templates", () => {
 });
 
 describe("annual story highlights", () => {
+  it("gives the months and the year as they are shown: the router's count where it stands for a month, FengSui's own elsewhere", () => {
+    const at = new Date(2026, 8, 30, 23).getTime();
+    // FengSui measured 300 bytes of September in an hour. The router, which it saw clear its counter at the start of the month, counted 5000
+    const first = new Date(2026, 8, 1).getTime();
+    const cleared = ([[first - 3000, "2026-08-01", "90000"], [first + 2000, "2026-09-01", "1"]] as const).map(([at, start, bytes]): HistoryDay =>
+      ({ epochMs: at, date: calendarDate(new Date(at)), hour: 0, first: at, last: at, cycles: [{ at, start, bytes, over: null, limit: null, cleared: null }] }));
+    const september: HistoryDay = { ...row(30, 23, 300), traffic: { bytes: 300, down: 200, up: 100, measuredMs: 3_600_000, resets: 0 },
+      cycles: [{ at, start: "2026-09-01", bytes: "5000", downloadBytes: "4000", uploadBytes: "1000", over: null, limit: null, cleared: null }] };
+    const october: HistoryDay = { ...row(40, 9, 50), traffic: { bytes: 50, down: 30, up: 20, measuredMs: 5000, resets: 0 } };
+    const u = report([...cleared, september, october]).traffic!;
+    assert.deepEqual(u.months.slice(8, 10).map(shownMonth).map(m => [m.bytes, m.down, m.up]), [[5000, 4000, 1000], [50, 30, 20]]);
+    assert.equal(shownMonth(u.months[9]!), u.months[9], "a month of FengSui's own is itself");
+    assert.equal(shownMonth(u.months[8]!).measuredMs, 3_600_000, "how long FengSui measured stays with the month");
+    assert.deepEqual(shownYear(u), { bytes: 5050, down: 4030, up: 1020 });
+    assert.equal(shownYear(u), u.shown);
+    const own = report([october]).traffic!;
+    assert.equal(shownYear(own), own.total);
+    // A year that shows a router's count still tells its story from what FengSui measured
+    assert.equal(u.total.bytes, 350);
+  });
+
   it("uses the same edition from December 1 through January 31, only", () => {
     for (const month of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
       assert.equal(reportSeason(new Date(2026, month, 1).getTime()), null);

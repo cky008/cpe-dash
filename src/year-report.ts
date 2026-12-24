@@ -247,7 +247,11 @@ export function* yearReportSteps({ days, hours, now, generatedAtMs = now, since,
     // Absent from a copy saved before the report could read the curve.
     ...(trend === undefined ? {} : { trend, dates }),
     truncated: limited || days.some(d => d.truncated && HISTORY_CATEGORIES.some(k => enabled[k] && recorded(d, k))),
-    traffic: enabled.traffic ? yearUsage(days, hours, date.getMonth() + 1, generatedAtMs, current, enabled.signal) : null,
+    traffic: enabled.traffic ? yearUsage(days, hours, year, date.getMonth() + 1, generatedAtMs, current, enabled.signal,
+      // The last days with a counter before the year, however long ago: whether January's first counter is one
+      // of the year before going on. And January after it: whether December's was cleared when the year ended
+      ((read: HistoryDay[]) => [...read.filter(d => d.date < `${year}-`).slice(-3), ...read.filter(d => d.date > `${year + 1}-`).slice(0, 40)])(
+        retained.filter(d => d.cycles?.length && d.first <= generatedAtMs).sort(asc))) : null,
     signal: coverage.signal ? signal(days) : null,
     connection: coverage.connection ? connections(days, retained, year, generatedAtMs) : null,
     devices: coverage.devices ? devices(days) : null,

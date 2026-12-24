@@ -113,6 +113,13 @@ export interface HistoryDay extends HistoryPeriod {
    * reading belongs in a report. A router change always starts a separate segment. */
   cycles?: (CycleReading & {
     firstBytes?: string;
+    /** Whose counter it is, as far as the router says (`otherSource`). Stays in the encrypted journal: no report, API or log has it. */
+    source?: string;
+    /** When that first counter was read. Kept once there is a later reading, as `firstBytes` is. Absent beside it in files written before it was kept. */
+    firstAt?: number;
+    /** The day the router itself said it last cleared this counter, null when it named none. Always written.
+     * Without it the readings are an earlier version's (1.12.0 and before), which did not keep it. */
+    cleared?: string | null;
     downloadBytes?: string;
     uploadBytes?: string;
     /** A later segment can continue across a different local midnight.
@@ -287,13 +294,35 @@ export function combinationOf(rf: RfSignalSnapshot): string | null {
 const combined = (x: bigint | null, y: bigint | null) => x !== null && y !== null ? x + y : null;
 export const monthBytes = (m: TrafficMeasurement): bigint | null => m.monthTotalBytes ?? combined(m.monthDownloadBytes, m.monthUploadBytes);
 
-function cycleStart(s: GlobalTelemetrySnapshot): string | null {
-  const { monthLastClearDate, billingStartDay: day } = s.traffic;
-  const numeric = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s|T|$)/.exec(monthLastClearDate);
+/**
+ * More than any line carries: 20 Gbit/s, the peak downlink rate that ITU-R M.2410 asks of 5G under ideal
+ * conditions. A router may bring its count up to date only now and then, hence a minute more.
+ */
+const MOST_BYTES_PER_MS = 2_500_000n;
+/** Whether a counter cannot have counted this much in that time. It is then another counter, or a false reading. */
+export const beyondLine = (bytes: bigint, ms: number) => bytes > MOST_BYTES_PER_MS * BigInt(Math.max(0, ms) + 60_000);
+
+/** Whether two readings name another router, SIM card or slot. Each is a list of marks, the first letter saying of what. One left out says nothing. */
+export function otherSource(a: string | undefined, b: string | undefined): boolean {
+  if (!a || !b) return false;
+  const marks = b.split(" ");
+  return a.split(" ").some(mark => marks.some(other => other[0] === mark[0] && other !== mark));
+}
+
+/** The day the router itself says it last cleared its monthly counter, or null when it names none. */
+export function lastClearDate(s: GlobalTelemetrySnapshot): string | null {
+  const numeric = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?:\s|T|$)/.exec(s.traffic.monthLastClearDate);
   if (numeric) {
     const d = new Date(Number(numeric[1]), Number(numeric[2]) - 1, Number(numeric[3]));
     if (d.getMonth() + 1 === Number(numeric[2]) && d.getDate() === Number(numeric[3]) && d.getTime() <= s.capturedAtMs) return calendarDate(d);
   }
+  return null;
+}
+
+function cycleStart(s: GlobalTelemetrySnapshot): string | null {
+  const told = lastClearDate(s);
+  if (told) return told;
+  const day = s.traffic.billingStartDay;
   if (!day || day < 1 || day > 31) return null;
   const d = new Date(s.capturedAtMs);
   const cycle = (month: number) => new Date(d.getFullYear(), month, Math.min(day, new Date(d.getFullYear(), month + 1, 0).getDate()));
