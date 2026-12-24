@@ -2111,3 +2111,57 @@ MC8020 的 PCI 和小区号仍按十六进制读。按十六进制超出范围�
 **与资料不同的地方**：B 切卡时还写 `default`（首选卡），那是自动模式的设置，烽燧不改；B 等 90 秒，烽燧等 45 秒，因为一次会话最长 90 秒。
 
 **没有做的**：重发短信（`sms/resend`）；删除接入点配置（`apn/del`，用不到）；第二个数据网络（`apn_cfg2`）；虚拟 SIM；改回「自动选卡」；全网扫描（`cpescan/scaninfo`）。
+
+## 55. 中兴 zWRT：新型号、NSA 锁频、MC7530CA 的请求头与 MC7500 的开发者选项登录（2026-12-24）
+
+依据公开资料，未在真机上验证。
+
+只取事实（接口名、参数、取值、应答格式），没有复制代码或测试数据。
+
+| 项目 | 接口与字段 | 公开资料怎么说 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 型号与外形 | 型号清单 | MC7500 是 G5 Plus，室外；MC7510 是 G5F，室外（有店家也叫它 G51F 或 G5 Max）；MC7520 是 G5 Max，室外；MC7530CA 是 G5 Max，室外；MC8532B 是 G5 Pro，室内；G5TC 的型号是 MC7523，室内 | ZTE-MC7500 README；[沃达丰意大利的 MC7520 说明](https://www.vodafone.it/nw/content/dam/webaem/privati-supporto/supporto-consumer/assistenza-dispositivi/fwa/istruzioni_ZTE_G5_Max_MC7520.pdf)；中兴的 G5F(MC7510) 快速指南；MC8532B「5G Indoor CPE」资料；G5TC 的欧盟符合性声明；cellular-modem-monitor README |
+| MC7520 的邻区 | `nwinfo_get_lte_nbr_contents` 等 | 固件 `BD_VDFITMC7520V1.0.0B11` 登录后仍以 `-32002` 拒绝全部邻区接口（报告人的固件改动过） | 面板 issue 5 |
+| G5TC | 搜网、锁频 | 5G 制式下搜不了运营商；B07 锁不了 NSA；B12、B17 上锁频失败。都是作者和论坛用户的说法，没有真机记录可查 | ZTE-Web-Script；面板；论坛帖子的摘要 |
+| MC7510 的间隔 | — | 每次射频改动后约 20 秒重新连网，面板两次改动之间留 25 秒，太密会一直没信号到断电为止 | 面板 |
+| NSA 锁频 | 写 `nwinfo_set_nrbandlock {"nr5g_band":"…","nr5g_type":"1"}`；读 `nwinfo_get_netinfo` 的 `nr5g_nsa_band_lock`；全部频段取 `uci` `zwrt_zte_nwinfo.default_band_lock` 的 `default_nr5g_nsa_band_lock` | `1` 是 NSA：MC7530CA 有真机记录，MC7510、MC8512 是面板作者的说法，U60 Pro 等见代码。类型认反时，SA 那份会变 | cellular-modem-monitor；面板；zwrt-datad；u60pro-devui-remix |
+| MC7530CA 的请求头 | `Z-Mode: 0`、空的 `Z-Tag` | 登录后的读和写都用这一组；`Z-Mode: 1` 加方法名得到 `-32002`。型号也写在 `wa_inner_version` 开头 | cellular-modem-monitor（真机） |
+| MC7500 的开发者登录 | 已登录的会话里先 `zwrt_web.web_login_info` 取新的 `zte_web_sault`，再 `zwrt_web.web_developer_option_login {"password":"…"}`，密码的算法与普通登录相同；`result` 为 `0` 是接受；之后保留路由器给的 `webtoken` Cookie | 不做这一步，射频写入得到 `-32002`。用的是同一个管理密码。它的网页把自己叫作 `MC8830` | ZTE-MC7500 `OduApiService.kt`、`docs/API.md`、`docs/REFERENCE-SCRIPT.md`、`CHANGELOG.md` |
+
+| 项目 | 提交 | 许可证 |
+| :--- | :--- | :--- |
+| [papatsonis/zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng/tree/a4b80258cb13)（面板）与 [issue 5](https://github.com/papatsonis/zte-advanced-router-panel-ng/issues/5) | `a4b80258cb13` | AGPL-3.0 |
+| [maigougou/cellular-modem-monitor](https://github.com/maigougou/cellular-modem-monitor/tree/3af29c3db656) | `3af29c3db656` | MIT |
+| [OurKode/ZTE-MC7500](https://github.com/OurKode/ZTE-MC7500/tree/bd7495e69048) | `bd7495e69048` | MIT |
+| [33333s/zwrt-datad](https://github.com/33333s/zwrt-datad/tree/059ebbbed701) | `059ebbbed701` | MIT |
+| [scoltzero/u60pro-devui-remix](https://github.com/scoltzero/u60pro-devui-remix/tree/c6ec497f1ff5) | `c6ec497f1ff5` | MIT |
+| [tpoechtrager/ZTE-Web-Script](https://github.com/tpoechtrager/ZTE-Web-Script/tree/3206010bb289) | `3206010bb289` | 没有写明 |
+| [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs/tree/120336c80efb) | `120336c80efb` | GPL-3.0 |
+
+**没有把握的地方**：
+
+- `nwinfo_reset_band_cell_setting` 会不会同时放开 NSA，没有资料写明。烽燧重置后回读，NSA 没放开而那份是烽燧锁的，就按路由器列出的全部 NSA 频段再写一次。
+- 开发者登录这个调用和它的密码算法有四个项目写到（ZTE-MC7500、zte-cpe-rs、面板、ZTE-Web-Script），但只有 ZTE-MC7500 说 MC7500 要先做它才能改射频设置。它的说明称开发时没有在真机上执行过写入，更新记录又写着修好了真机上的 `-32002`；它的接口文档写 `Z-Mode: 0`，代码发 `Z-Mode: 1`。烽燧和其他请求一样不带这两个头。
+- MC7500 在 `model_name` 里报什么没有记录；`MC8830` 来自它网页里的设备型号。
+- MC7530CA 收到不带头的读取会怎样，没有记录。
+
+**没做的**：
+
+- G5 TS 用 `nwinfo_set_sa_bandlock` 带 `nr5g_band` 和 `nr5g_type` 写 NSA：只见于一个项目的代码，没有人试过，NSA 这一步规定只发一种写法。
+- 主动扫描邻区（`nwinfo_scan_nbr`）：要在驱动之上加新的动词，另做。
+
+**已知的限制**：NSA 那份列表是不是烽燧写的，记在内存里。烽燧重启之后只能凭两份列表是否相同判断：主人原来就把 NSA 单独设成和这次锁定一样的频段时，回退可能把它一起放开；一次锁定或回退在两份列表之间被打断时，NSA 可能留在锁定的样子，要主人自己解锁。
+
+**开发者选项登录被拒之后**（只在 MC7500 上发；被拒就记住，不再发）：
+
+| 事实 | 公开资料怎么说 | 出处 |
+| :--- | :--- | :--- |
+| 剩余次数 | `zwrt_web.web_login_info` 的 `login_fail_num` 是锁定前还能错几次（样例 `5`） | zte-cpe-rs `src/g5ts/api/web.rs` |
+| MC7500 上的读数 | 接口文档的样例是 `login_fail_num` 为 `0`、`login_fail_lock_lefttime` 也为 `0`，随后登录成功。和「剩余次数」对不上，所以两者都是 `0` 时烽燧当作路由器没有说 | ZTE-MC7500 `docs/API.md` |
+| 锁定倒计时 | `login_fail_lock_lefttime`，单位秒，大于 0 是锁着 | 同上两个项目 |
+| 开发者登录的应答 | `web_developer_option_login` 的 `result` 为 `0` 是接受。没有资料列出其他数字的意思，也没有被拒时的完整应答 | zte-cpe-rs；ZTE-MC7500 `OduApiService.kt`；面板；ZTE-Web-Script |
+| 偶发的 `-32002` | 有项目写到路由器有时会无故拒绝一次调用，重发就好；也有项目会重试开发者登录。烽燧不重发 | ZTE-Web-Script；ZTE-MC7500 `OduApiService.kt` |
+
+烽燧的做法：发之前看剩余次数，剩 2 次或更少不发，正在倒计时不发；`result` 不是 `0`、应答读不懂、或调用被拒，都记为被拒，之后不再向这台路由器发这次登录，直到换了密码、重新保存连接、型号或固件名变了、或烽燧重启。被拒之后再读一次剩余次数，少了就在写入记录里记成密码不对（`dev-login-password-…`），没少或读不到记成 `dev-login-refused-…`。没有应答的不记，这次会话里也不再发。射频写入在每种情况下都照常发出。
+
+没有把握的：开发者登录和普通登录是不是共用一个次数，没有资料写明；偶发的拒绝也会被记住，要再试一次得重新保存连接或重启烽燧。

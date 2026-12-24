@@ -4,7 +4,7 @@ import type { ApnChoice, ApnRestore, DataLimitSetting, NetworkMode, OperatorChoi
 import { CpeEncryptionUnavailableError, CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { SectionUnavailableError } from "../../cpe-domain.ts";
 import { CpeControlValidationError, PartialRollbackConflict } from "../../control-error.ts";
-import { type WriteCheck, newWriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
+import { type WriteCheck, newWriteCheck, noteFormAttempt, settleAccepted, settleCheck } from "../../device-access.ts";
 import { type BatteryStatus, type SimState, type SystemStatus, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
@@ -107,18 +107,44 @@ const SHOWN: ReadonlySet<string> = new Set([
  * zWRT's ubus (`POST /ubus/`, with the time stamp and referer its page sends), whose methods all
  * answer an object: a payload that is not one reads as empty.
  */
+/** The headers the MC7530CA takes its radio calls with; other clients of these routers send none. */
+const PLAIN_MODE_HEADERS: Readonly<Record<string, string>> = { "Z-Mode": "0", "Z-Tag": "" };
+/** The model the headers are on record for, as `model_name` or the start of the firmware's name gives it. */
+const PLAIN_MODE_MODEL = /MC7530CA/i;
+/** The addresses whose router named itself as that model when it was last asked. */
+const PLAIN_MODE_ROUTERS = new Set<string>();
+
+/**
+ * The model whose radio settings ask for the page's developer login first. Its own page calls it an MC8830,
+ * and no other zWRT router is on record under that name.
+ */
+const DEVELOPER_LOGIN_MODEL = /^(?:MC7500|MC8830)\b/i;
+/** The firmware each address last named, beside its model (`MODELS`). */
+const FIRMWARES = new Map<string, string>();
+/**
+ * The developer login a router refused, by address: its model, its firmware and a hash of the password, salted
+ * for this process alone. Kept in memory only; another password, firmware or saved connection is another try.
+ */
+const DEVELOPER_REFUSED = new Map<string, string>();
+const MEMORY_SALT = crypto.randomBytes(16).toString("hex");
+
 class Rpc extends UbusRpc {
   constructor(http: LanHttp) {
     super(http, { path: PATH, stamp: true, referer: "/", shown: { family: FAMILY, reads: SHOWN } });
   }
 
-  override async call(object: string, method: string, args: Record<string, unknown> = {}, timeoutMs?: number, headers?: Readonly<Record<string, string>>): Promise<Record<string, unknown>> {
+  override async call(object: string, method: string, args: Record<string, unknown> = {}, timeoutMs?: number, headers = this.#headersFor(object)): Promise<Record<string, unknown>> {
     const payload = await super.call(object, method, args, timeoutMs, headers);
     return isPlainObject(payload) ? payload : {};
   }
 
+  /** What the model on record asks for with its radio calls; every other router gets no header of these. */
+  #headersFor(object: string): Readonly<Record<string, string>> | undefined {
+    return object === "zte_nwinfo_api" && PLAIN_MODE_ROUTERS.has(this.http.baseUrl) ? PLAIN_MODE_HEADERS : undefined;
+  }
+
   async cachedNeighbors(rat: "LTE" | "NR", method: string): Promise<DriverNeighbour[] | null> {
-    const raw = await super.call("zte_nwinfo_api", method);
+    const raw = await super.call("zte_nwinfo_api", method, {}, undefined, this.#headersFor("zte_nwinfo_api"));
     const rows = isPlainObject(raw) ? raw["cells"] ?? raw["list"] ?? raw[method.slice("nwinfo_get_".length)] ?? (raw["pci"] !== undefined ? [raw] : null) : raw;
     return zwrtNeighbors(rat, rows);
   }
@@ -378,9 +404,10 @@ function checkResetEvidence(state: DriverLockState, otherBands: boolean): void {
         (Array.isArray(state.lteBands) && !state.supportedLte?.length)))) throw new RollbackExpired();
 }
 
-function protectNsa(state: DriverLockState): void {
+/** `own`: the NSA list was locked together with the SA one, so the reset may open both. */
+function protectNsa(state: DriverLockState, own: boolean): void {
   checkResetEvidence(state, false);
-  if (!nsaIsOpen(state)) {
+  if (!own && !nsaIsOpen(state)) {
     throw new PartialRollbackConflict("This router cannot reset all bands without also resetting its independent NSA selection. Check the router settings.");
   }
 }
@@ -592,6 +619,31 @@ function nrBandForms(model: string): Array<keyof typeof NR_BAND_FORMS> {
   return ["type-0", "sa-list", "type-sa"];
 }
 
+/**
+ * The 5G NSA bands, a list of their own: the one form on record for most models, and the only one said
+ * to reach the list on MediaTek ones. A router that took the type the other way round would show it in
+ * the SA list.
+ */
+const nsaBandWrite = (bands: ReadonlyArray<number>): RadioWrite => ({ name: "nsa-type-1", method: "nwinfo_set_nrbandlock", args: { nr5g_band: bandsToList(bands, ","), nr5g_type: "1" } });
+
+/** Why the NSA list was left as it was, in a form's place in the write's record. */
+type NsaKept = "nsa-set-apart" | "nsa-no-full-list" | "nsa-not-offered" | "nsa-no-time" | "nsa-switched-off";
+
+/** The NSA half of a 5G band lock. */
+interface NsaStep {
+  /** The bands the NSA list should hold now. */
+  wanted: number[];
+  /** `wanted` is every NSA band the router lists. */
+  open: boolean;
+  took: boolean;
+  /** The router accepted the write. */
+  accepted: boolean;
+  /** The write showed in the SA list instead. */
+  swapped: boolean;
+  /** The NSA list before the write. */
+  before: DriverLockState["nrNsaBands"];
+}
+
 /** A 4G band lock as a mask (written in decimal) holds B64 at most. */
 const MAX_LTE_MASK_BAND = 64;
 
@@ -620,8 +672,6 @@ function sameReading(a: DriverLockState["lteBands"] | undefined, b: DriverLockSt
 
 /** ubus over HTTP saying "Access denied": the call is not open to this request, or the session is over. */
 const DENIED = "rpc-32002";
-/** The headers the MC7530CA takes its writes with; other clients of these routers send none. */
-const PLAIN_MODE_HEADERS: Readonly<Record<string, string>> = { "Z-Mode": "0", "Z-Tag": "" };
 const HEADERS_SUFFIX = "-zmode0";
 
 /**
@@ -641,11 +691,15 @@ interface Pace {
   since: number;
   /** The longest reading so far: none is begun that would end too late. */
   readMs: number;
+  /** The rest a further change is given after the last one took. */
+  restMs: number;
 }
 
 const NEXT_FORM_WITHIN_MS = 45_000;
 const WAIT_WITHIN_MS = 60_000;
 const WRITE_BACK_WAIT_MS = 10_000;
+/** Between two radio changes on an MC7510 (about 20 s to re-attach): what the one project that writes to it leaves. */
+const SLOW_REST_MS = 25_000;
 
 /** The wait before one more reading that still ends `withinMs` after the session began; 0: there is no time for one. */
 function pauseOf(pace: Pace, withinMs = WAIT_WITHIN_MS): number {
@@ -701,10 +755,20 @@ interface RadioRun<S> {
   accepted?: () => void;
   /** A refusal the first form already got: it is recorded, not sent again. */
   refusal?: CpeApiError;
+  /** Send the forms this way only, with or without the headers on record: how the router just took a write like it. */
+  headers?: boolean;
 }
 
 /** The model last read at an address, so a write that must send nothing more than before need not ask. */
 const MODELS = new Map<string, string>();
+
+/**
+ * Whose the NSA list is where a reading alone cannot say, by address: one a band lock found set apart from
+ * the SA list (the lock can make the two read the same, and its rollback must still leave this one alone),
+ * or one FengSui wrote (a lock cut off between the two lists leaves them different). It holds while the
+ * list still reads like that.
+ */
+const NSA_LISTS = new Map<string, { bands: NonNullable<DriverLockState["nrNsaBands"]>; ours: boolean }>();
 
 class ZwrtSession implements DriverSessionHandle {
   readonly family = FAMILY;
@@ -713,14 +777,20 @@ class ZwrtSession implements DriverSessionHandle {
   #defaults?: Promise<unknown>;
   #open = true;
   readonly #since = Date.now();
+  /** When the last write went out. */
+  #wroteAt = 0;
+  /** The admin password hashed with a salt, for a second login of the same session. */
+  readonly #hashPassword: (salt: string) => string;
+  #developerAsked = false;
 
-  constructor(rpc: Rpc) {
+  constructor(rpc: Rpc, hashPassword: (salt: string) => string) {
+    this.#hashPassword = hashPassword;
     this.#rpc = rpc;
   }
 
   #pace(model: string | null): Pace {
     const slow = /^MC7510\b/i.test(model ?? "");
-    return { pauseMs: slow ? 2_000 : 1_000, reads: slow ? 16 : 8, since: this.#since, readMs: 0 };
+    return { pauseMs: slow ? 2_000 : 1_000, reads: slow ? 16 : 8, since: this.#since, readMs: 0, restMs: slow ? SLOW_REST_MS : 0 };
   }
 
   get open(): boolean {
@@ -739,6 +809,9 @@ class ZwrtSession implements DriverSessionHandle {
     const model = textOf(this.#info["model_name"]);
     if (model === null) MODELS.delete(this.#rpc.http.baseUrl);
     else MODELS.set(this.#rpc.http.baseUrl, model);
+    FIRMWARES.set(this.#rpc.http.baseUrl, textOf(this.#info["wa_inner_version"]) ?? "");
+    if (PLAIN_MODE_MODEL.test(`${model ?? ""} ${textOf(this.#info["wa_inner_version"]) ?? ""}`)) PLAIN_MODE_ROUTERS.add(this.#rpc.http.baseUrl);
+    else PLAIN_MODE_ROUTERS.delete(this.#rpc.http.baseUrl);
     return this.#info;
   }
 
@@ -862,10 +935,53 @@ class ZwrtSession implements DriverSessionHandle {
 
   async #write(check: WriteCheck, method: string, args: Record<string, unknown>, object = "zte_nwinfo_api", headers?: Readonly<Record<string, string>>): Promise<void> {
     this.#guard();
+    if (object === "zte_nwinfo_api") await this.#developerLogin(check);
     noteSent(check, FAMILY, `${object}.${method}`);
+    this.#wroteAt = Date.now();
     const answer = await this.#rpc.call(object, method, args, undefined, headers);
     const result = fieldOf(answer, "result");
     if (result !== undefined && intOf(result) !== 0) throw new CpeApiError(`result${intOf(result) ?? ""}`, `${object}.${method} refused`);
+  }
+
+  /**
+   * The page's developer login, which an MC7500 asks for before it takes a radio setting: the password the
+   * normal login was just accepted with, hashed with a salt of its own. Once a session whatever comes of it.
+   * A refused one is not sent to this router again (`DEVELOPER_REFUSED`): a few wrong ones lock its login. The
+   * write goes out in every case and its own answer counts; its record says what became of this.
+   */
+  async #developerLogin(check: WriteCheck): Promise<void> {
+    const address = this.#rpc.http.baseUrl;
+    const model = MODELS.get(address) ?? "";
+    if (this.#developerAsked || !DEVELOPER_LOGIN_MODEL.test(model)) return;
+    this.#developerAsked = true;
+    const note = (name: string, result: "applied" | "refused" | "no_effect" | "unknown"): void => noteFormAttempt(check, `${FAMILY}:zwrt_web.web_developer_option_login`, name, result, null);
+    const key = JSON.stringify([model, FIRMWARES.get(address) ?? "", this.#hashPassword(MEMORY_SALT)]);
+    if (DEVELOPER_REFUSED.get(address) === key) return note("dev-login-refused-before", "no_effect");
+    const info = await this.#rpc.call("zwrt_web", "web_login_info").catch(() => null);
+    const salt = textOf(info?.["zte_web_sault"]);
+    if (!info || salt === null) return note("dev-login-no-salt", "no_effect");
+    if (lockOf(info)) return note("dev-login-locked", "no_effect");
+    const left = triesLeft(info);
+    if (left !== null && left <= 2) return note("dev-login-few-tries", "no_effect");
+    this.#guard();
+    noteSent(check, FAMILY, "zwrt_web.web_developer_option_login", true);
+    let refusal: string;
+    try {
+      const result = intOf((await this.#rpc.call("zwrt_web", "web_developer_option_login", { password: this.#hashPassword(salt) }))["result"]);
+      if (result === 0) return note("dev-login", "applied");
+      refusal = result === null ? "unreadable" : `result${result}`;
+    } catch (err) {
+      this.#guard();
+      // Without any answer nothing is known, and nothing kept
+      if (!(err instanceof CpeApiError) && !(err instanceof CpeAnswerFormatError)) return note("dev-login", "unknown");
+      refusal = err instanceof CpeApiError ? err.code : "unreadable";
+    }
+    DEVELOPER_REFUSED.set(address, key);
+    // The answer does not say why. The page reads the tries left again after a refused login: one fewer is a wrong password
+    const after = left === null ? null : triesLeft((await this.#rpc.call("zwrt_web", "web_login_info").catch(() => null)) ?? {});
+    const counted = left !== null && after !== null && after < left;
+    note(`dev-login-${counted ? "password" : "refused"}-${refusal.replace(/[^a-z0-9-]/g, "")}`.slice(0, 32), "refused");
+    this.#guard();
   }
 
   readonly #sleep = (ms: number): Promise<void> => this.#rpc.http.sleep(ms);
@@ -879,6 +995,8 @@ class ZwrtSession implements DriverSessionHandle {
    */
   async #inForms<S>(run: RadioRun<S>): Promise<FormsResult<S>> {
     const { check, pace, restore } = run;
+    // A router that gets the headers with every radio call has no form without them
+    const headers = PLAIN_MODE_ROUTERS.has(this.#rpc.http.baseUrl) ? true : run.headers;
     type Sent = { write: RadioWrite; headers: boolean };
     let refused = false;
     let restoring = false;
@@ -944,7 +1062,7 @@ class ZwrtSession implements DriverSessionHandle {
     const known = formsInOrder(check, run.kind, [
       ...run.writes.map((write) => ({ name: write.name, write, headers: false })),
       ...run.writes.map((write) => ({ name: `${write.name}${HEADERS_SUFFIX}`, write, headers: true })),
-    ]);
+    ].filter((form) => headers === undefined || form.headers === headers));
     const plain = known.filter((form) => !form.headers);
     const repeats = plain.flatMap(({ write }) => known.filter((form) => form.headers && form.write === write));
     // The form that took the last time first, whichever it is; the repeats follow the forms they repeat
@@ -1004,7 +1122,9 @@ class ZwrtSession implements DriverSessionHandle {
   /** A setting with one form: sent as ever, and only where the router denied it (now or the last time) with the headers. */
   async #oneForm<S>(run: Omit<RadioRun<S>, "writes" | "restore" | "refusal">, method: string, args: Record<string, string>): Promise<void> {
     const plain: RadioWrite = { name: "plain", method, args };
-    const known = formsInOrder(run.check, run.kind, [{ name: "plain" }, { name: `plain${HEADERS_SUFFIX}` }])[0]?.name;
+    // With the headers on every radio call there is nothing to repeat
+    const always = PLAIN_MODE_ROUTERS.has(this.#rpc.http.baseUrl);
+    const known = always ? "plain" : formsInOrder(run.check, run.kind, [{ name: "plain" }, { name: `plain${HEADERS_SUFFIX}` }])[0]?.name;
     let refusal: CpeApiError | undefined;
     if (known === "plain") {
       try {
@@ -1012,7 +1132,7 @@ class ZwrtSession implements DriverSessionHandle {
         run.accepted?.();
         return;
       } catch (err) {
-        if (!(err instanceof CpeApiError) || err.code !== DENIED) throw err;
+        if (!(err instanceof CpeApiError) || err.code !== DENIED || always) throw err;
         refusal = err;
       }
     }
@@ -1099,7 +1219,7 @@ class ZwrtSession implements DriverSessionHandle {
         if (Array.isArray(now.nrNsaBands) && now.supportedLte?.length && now.supportedNr?.length) {
           lte = expand("lte", now.supportedLte, now.lteBands);
           nr = expand("nr", now.supportedNr, now.nrBands);
-        } else protectNsa(now);
+        } else protectNsa(now, this.#nsaFollows(now, true));
       }
       // When the saved selection keeps a separate restriction, restore
       // the full LTE list independently. A missing factory list must
@@ -1126,18 +1246,20 @@ class ZwrtSession implements DriverSessionHandle {
     const pace = this.#pace(model);
     const outcomes: Array<FormsResult<LockReply> | FormsResult<string> | null> = [];
     let lteOutcome: FormsResult<LockReply> | null = null;
+    let nrOutcome: FormsResult<LockReply> | null = null;
     let nsaMoved = false;
     if (!nrOnly && lte === "all" && (nr === null || nr === "all")) {
       await this.#write(check, "nwinfo_reset_band_cell_setting", {});
       acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
+      if (before && this.#nsaIsOurs(before.state, target.restore !== undefined)) await this.#openNsa(before.state, check, pace);
     } else {
       before ??= await this.#readLocks().catch(() => null);
       if (!nrOnly && lte !== "all") outcomes.push((lteOutcome = await this.#lockLte(lte, check, pace, before)));
       if (nr !== null && nr !== "all") {
         askBeforeMore(check);
-        const outcome = await this.#lockNr(nr, check, pace, before, nrBandForms(model));
-        outcomes.push(outcome);
-        nsaMoved = outcome?.state != null && before !== null && otherNsa(before.state, outcome.state.state);
+        nrOutcome = await this.#lockNr(nr, check, pace, before, nrBandForms(model));
+        outcomes.push(nrOutcome);
+        nsaMoved = nrOutcome?.state != null && before !== null && otherNsa(before.state, nrOutcome.state.state);
       }
     }
     const byMask = lteOutcome?.took === true && lteOutcome.form.startsWith("mask");
@@ -1145,17 +1267,26 @@ class ZwrtSession implements DriverSessionHandle {
     const reset = !nrOnly && lte === "all" && (nr === null || nr === "all");
     // A form that did not show has had its time already
     const patient = outcomes.every((outcome) => outcome === null || outcome.took === true);
-    await this.#conclude(check, patient ? pace : null, (on, reply) => {
+    // Last, in the time the lock's own requests left: the SA bands decide what the lock came to
+    const nsa = before && nrOutcome?.took === true && Array.isArray(nr) ? await this.#lockNsa(nr, check, pace, before.state, nrOutcome, target.restore !== undefined) : null;
+    await this.#conclude(check, patient && (nsa === null || nsa.took) ? pace : null, (on, reply) => {
       const after = reply && byMask ? { ...reply.state, lteBands: lteLockBands(reply.raw["lte_band_lock"]) } : (reply?.state ?? null);
+      const asBefore = nsa !== null && sameReading(nsa.before, after?.nrNsaBands);
+      // A lock stands without its NSA half where that list reads as it did. A rollback is done with both, and an NSA
+      // write that left something else behind is a mismatch
+      const nsaCounts = nsa !== null && (target.restore !== undefined || nsa.swapped || (!nsa.took && !asBefore));
       // The form may have expanded an automatic request on our behalf.
       // A real automatic marker is then also a valid confirmation.
       const expected = {
         lte: target.lte === "all" && after?.lteBands === "all" ? target.lte : lte,
         nr: target.nr === "all" && after?.nrBands === "all" ? target.nr : nr,
         networkMode: target.networkMode,
+        ...(nsaCounts ? { nrNsa: nsa.open && after?.nrNsaBands === "all" ? ("all" as const) : nsa.wanted } : {}),
         ...(target.observedBands ? { observedBands: target.observedBands } : {}),
       };
-      settleBandLock(on, expected, reset && prior && after ? resetReading(prior, after) : after);
+      // Accepted and not seen yet: it may still show, so the list counts as unread and the lock's watch takes either
+      const late = after !== null && !nsaCounts && nsa?.accepted === true && !nsa.took && asBefore;
+      settleBandLock(on, expected, reset && prior && after ? resetReading(prior, after) : late ? { ...after, nrNsaBands: null } : after);
     });
     // The separate NSA list changed with it, which nobody asked for
     if (nsaMoved) settleCheck(check, false);
@@ -1250,6 +1381,122 @@ class ZwrtSession implements DriverSessionHandle {
     });
   }
 
+  /** Whether the 5G NSA bands go with the SA ones: both lists say the same, and no lock found this one set apart. A rollback also takes back a list FengSui wrote. */
+  #nsaFollows(state: DriverLockState, rollback: boolean): boolean {
+    const { nrBands: sa, nrNsaBands: nsa } = state;
+    if (sa === null || nsa == null) return false;
+    if (sameBands("all", sa, state.supportedNr) && nsaIsOpen(state)) return true;
+    const known = NSA_LISTS.get(this.#rpc.http.baseUrl);
+    if (known && sameReading(known.bands, nsa) && (!known.ours || rollback)) return known.ours;
+    return sameReading(sa, nsa);
+  }
+
+  /**
+   * The same bands for 5G NSA, after the SA ones took (`null`: nothing to do, or the list is left alone).
+   * Only where the two lists said the same before the lock: a rollback writes the earlier bands through
+   * here too, and puts both back. Sent once, the way the SA form was just taken, and only where the
+   * router names what it would be put back to. What becomes of it never fails the lock by itself.
+   */
+  async #lockNsa(bands: number[], check: WriteCheck, pace: Pace, before: DriverLockState, sa: FormsResult<LockReply> & { took: true }, rollback: boolean): Promise<NsaStep | null> {
+    const nsa = before.nrNsaBands;
+    if (nsa == null) return null;
+    const keep = (why: NsaKept): void => noteFormAttempt(check, `${FAMILY}:zte_nwinfo_api.nwinfo_set_nrbandlock`, why, "no_effect", null);
+    const address = this.#rpc.http.baseUrl;
+    if (!this.#nsaFollows(before, rollback)) {
+      NSA_LISTS.set(address, { bands: nsa, ours: false });
+      keep("nsa-set-apart");
+      return null;
+    }
+    const defaults = await this.#bandDefaults();
+    const table = bandsOf(fieldOf(defaults, "default_nr5g_nsa_band_lock"));
+    // Every SA band stands for no lock at all: the NSA list then holds every band of its own
+    const open = sameBands(bands, bandsOf(fieldOf(defaults, "default_nr5g_sa_band_lock"))) === true;
+    const full = Array.isArray(table) ? table : null;
+    const back = Array.isArray(nsa) ? nsa : full;
+    const step: NsaStep = { wanted: open && full ? full : bands, open: open && full !== null, took: false, accepted: false, swapped: false, before: nsa };
+    if (sameBands(step.wanted, nsa, full) === true) return { ...step, took: true };
+    if (back === null || (open && full === null)) {
+      keep("nsa-no-full-list");
+      return step;
+    }
+    if (full && step.wanted.some((band) => !full.includes(band))) {
+      keep("nsa-not-offered");
+      return step;
+    }
+    const rest = Math.max(0, this.#wroteAt + pace.restMs - Date.now());
+    if (Date.now() + rest > pace.since + NEXT_FORM_WITHIN_MS) {
+      keep("nsa-no-time");
+      return step;
+    }
+    const start = sa.state.state;
+    const saMoved = (now: LockReply): boolean => now.state.nrBands !== null && !sameReading(start.nrBands, now.state.nrBands);
+    const saForm = sa.form.replace(HEADERS_SUFFIX, "") as keyof typeof NR_BAND_FORMS;
+    try {
+      if (rest > 0) await this.#sleep(rest);
+      try {
+        askBeforeMore(check);
+      } catch {
+        keep("nsa-switched-off");
+        return step;
+      }
+      if (step.open) NSA_LISTS.delete(address);
+      else NSA_LISTS.set(address, { bands: step.wanted, ours: true });
+      const outcome = await this.#inForms<LockReply>({
+        check,
+        kind: "nsa-band-lock",
+        writes: [nsaBandWrite(step.wanted)],
+        headers: sa.form.endsWith(HEADERS_SUFFIX),
+        pace,
+        sleep: this.#sleep,
+        read: () => this.#readLocks().then((now) => {
+          if (saMoved(now)) step.swapped = true;
+          return now;
+        }, () => null),
+        took: (now) => sameBands(step.wanted, now.state.nrNsaBands ?? null, full) === true && !saMoved(now),
+        unchanged: (now) => sameReading(nsa, now.state.nrNsaBands) && !saMoved(now),
+        unclear: (now) => now.state.nrNsaBands == null,
+        restore: (_moved, now) => Promise.resolve([
+          ...(saMoved(now) ? [NR_BAND_FORMS[saForm](bandsToList(bands, ","))] : []),
+          ...(sameReading(nsa, now.state.nrNsaBands) ? [] : [nsaBandWrite(back)]),
+        ]),
+        accepted: () => {
+          step.accepted = true;
+          acceptedLockStep(check, "nrNsaBands");
+        },
+      });
+      step.took = outcome.took === true;
+    } catch {
+      // Refused, or out of the session: the run noted it, and the reading after this says how the lock stands
+    }
+    return step;
+  }
+
+  /** A restricted NSA list that a band lock put there. Without a rollback only what this process wrote counts. */
+  #nsaIsOurs(state: DriverLockState, rollback: boolean): boolean {
+    if (!Array.isArray(state.nrNsaBands) || nsaIsOpen(state)) return false;
+    const known = NSA_LISTS.get(this.#rpc.http.baseUrl);
+    return rollback ? this.#nsaFollows(state, true) : known?.ours === true && sameReading(known.bands, state.nrNsaBands);
+  }
+
+  /** Every NSA band again after a reset that left the list as it was, once and only where the router names them all. */
+  async #openNsa(before: DriverLockState, check: WriteCheck, pace: Pace): Promise<void> {
+    const full = before.readOnlyNsaDefaults;
+    if (!full?.length) return;
+    for (let read = 1; ; read += 1) {
+      const now = await timedRead(pace, () => this.#readLocks()).catch(() => null);
+      if (now && !sameReading(before.nrNsaBands, now.state.nrNsaBands)) return;
+      const ms = read < 3 ? pauseOf(pace) : 0;
+      if (ms > 0 && (await this.#sleep(ms).then(() => true, () => false))) continue;
+      if (!now) return;
+      break;
+    }
+    if (Date.now() > pace.since + NEXT_FORM_WITHIN_MS) return;
+    askBeforeMore(check);
+    const { method, args } = nsaBandWrite(full);
+    // A refusal leaves the list as the reading after this shows it
+    await this.#write(check, method, args).catch(() => undefined);
+  }
+
   /**
    * `nwinfo_lock_nr_cell` with PCI, channel and band, or `nwinfo_lock_lte_cell` with PCI and EARFCN (the
    * community's ZTE script; zte-cpe-rs found the G5 TS taking no LTE cell lock over ubus, so a router may refuse it).
@@ -1299,7 +1546,7 @@ class ZwrtSession implements DriverSessionHandle {
     const { state: before, hasLteCell, hasNrCell } = await this.#readLocks();
     restore?.recheck(before, restore.cells?.includes("NR") ? undefined : "single-radio");
     const cells = restore?.cells;
-    if (restore && !cells) protectNsa(before);
+    if (restore && !cells) protectNsa(before, this.#nsaFollows(before, true));
     // Without a reading, do not report an unsent LTE unlock or use the shared NR reset.
     if ((cells?.includes("LTE") && !before.lteCell) || (cells?.includes("NR") && !before.nrCell)) throw new RollbackExpired();
     if (cells?.includes("NR")) {
@@ -1321,6 +1568,8 @@ class ZwrtSession implements DriverSessionHandle {
     askBeforeMore(check);
     await this.#write(check, "nwinfo_reset_band_cell_setting", {});
     acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
+    // Nothing on record says the reset opens the NSA list. One FengSui locked is opened by its own write where it did not
+    if (!cells && this.#nsaIsOurs(before, restore !== undefined)) await this.#openNsa(before, check, pace);
     const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     if (resetMode) await this.#writeMode("auto", check, pace, textOf((await this.#commonInfo().catch(() => null))?.["model_name"]));
     await this.#conclude(check, pace, (on, reply) => {
@@ -1813,10 +2062,25 @@ function lockOf(payload: Record<string, unknown>): { waitSec: number | null } | 
   return wait !== null && wait > 0 ? { waitSec: wait } : null;
 }
 
+/**
+ * The wrong passwords a router still takes before it locks its login, as its page reads the field; `null`: not told.
+ * The MC7500's one answer on record has 0 beside a lock time of 0 while it takes a login, so 0 says nothing there.
+ */
+function triesLeft(info: Record<string, unknown>): number | null {
+  const left = intOf(info["login_fail_num"]);
+  return left === 0 && intOf(info["login_fail_lock_lefttime"]) === 0 ? null : left;
+}
+
 export const zteZwrtProtocol: DriverProtocol = {
   family: FAMILY,
 
-  forgetConnection: () => MODELS.clear(),
+  forgetConnection: () => {
+    MODELS.clear();
+    FIRMWARES.clear();
+    DEVELOPER_REFUSED.clear();
+    NSA_LISTS.clear();
+    PLAIN_MODE_ROUTERS.clear();
+  },
 
   async detect(http: LanHttp): Promise<boolean> {
     // Only ZTE's firmware carries the zwrt_web object; any other ubus answers it with an error
@@ -1838,7 +2102,7 @@ export const zteZwrtProtocol: DriverProtocol = {
     const session = textOf(answer["ubus_rpc_session"]);
     if (result === 0 && session !== null && SESSION_ID.test(session) && session !== ZWRT_ANONYMOUS) {
       rpc.session = session;
-      return new ZwrtSession(rpc);
+      return new ZwrtSession(rpc, (nextSalt) => zwrtLoginPassword(credentials.password, nextSalt));
     }
     const lock = lockOf(answer);
     if (lock) throw loginLocked("the router has locked its login", lock.waitSec);

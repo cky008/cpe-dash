@@ -115,7 +115,7 @@ FengSui used the zWRT band and neighbor interface records from [zte-advanced-rou
 
 [Kajkac’s ZTE integration](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo) shows how the G5 series counts Wi-Fi devices and returns the last page of the list.
 
-The [MC7500 interface notes](https://github.com/OurKode/ZTE-MC7500) document the decimal LTE band mask and CPU temperature units.
+The [MC7500 interface notes](https://github.com/OurKode/ZTE-MC7500) document the decimal LTE band mask, CPU temperature units and the developer-options login the MC7500 asks for before a radio change.
 
 Thanks to [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs): FengSui consulted the interface notes it collects when adding SMS, operator selection, band locks, carriers, the connection state and access points for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
 

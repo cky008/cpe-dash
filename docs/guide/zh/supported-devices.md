@@ -247,7 +247,12 @@ order: 2
 | G5 Ultra (MC8531) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Ultra+%28MC8531%29) |
 | G5 Pro (MC8512) | 室内 CPE | zWRT · goform | ✓ | — | — | ? | — | ? | ? | ? |  |  | — | ✓/?/? |  | ✓/? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Pro+%28MC8512%29) |
 | G5TS (MC8520) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | △ | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5TS+%28MC8520%29) |
-| G5F | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5F) |
+| G5F (MC7510) | 室外 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5F+%28MC7510%29) |
+| G5 Max (MC7520) | 室外 CPE | zWRT | ? | △ | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Max+%28MC7520%29) |
+| G5 Max (MC7530CA) | 室外 CPE | zWRT | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Max+%28MC7530CA%29) |
+| G5 Plus (MC7500) | 室外 CPE | zWRT | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Plus+%28MC7500%29) |
+| G5 Pro (MC8532B) | 室内 CPE | zWRT | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Pro+%28MC8532B%29) |
+| G5TC (MC7523) | 室内 CPE | zWRT | ? | ? | ? | ? | △ | ? | ? | ? |  |  | — | ? |  | ?/△ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5TC+%28MC7523%29) |
 | MC888D | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MC888D) |
 | U50 Pro (MU5120) | 随身路由器 | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U50+Pro+%28MU5120%29) |
 | MC8510 | 室内 CPE | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MC8510) |
@@ -296,11 +301,16 @@ order: 2
 这一节的说明：
 
 - △ 「数据设置」：只有数据漫游、接入点（APN）和流量上限，清零流量统计烽燧在这里还没有做（这一节的全部型号）。
-- 这类路由器只允许一个管理会话，新的登录会把网页上已登录的人登出：烽燧在运行时，每 5 秒的读取会让你在路由器自己的网页上被登出；要用路由器网页时，先在「烽燧设置 → 路由器」暂停连接（U60 Pro (MU5250)、G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F、MC888D 和 U50 Pro (MU5120)）。
-- 解除锁小区之后，要切换一次网络制式或重启路由器，才会回到原来的小区；烽燧不会替你做（U60 Pro (MU5250)、G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F、MC888D 和 U50 Pro (MU5120)）。
+- 这类路由器只允许一个管理会话，新的登录会把网页上已登录的人登出：烽燧在运行时，每 5 秒的读取会让你在路由器自己的网页上被登出；要用路由器网页时，先在「烽燧设置 → 路由器」暂停连接（U60 Pro (MU5250)、G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F (MC7510)、G5 Max (MC7520)、G5 Max (MC7530CA)、G5 Plus (MC7500)、G5 Pro (MC8532B)、G5TC (MC7523)、MC888D 和 U50 Pro (MU5120)）。
+- 解除锁小区之后，要切换一次网络制式或重启路由器，才会回到原来的小区；烽燧不会替你做（U60 Pro (MU5250)、G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F (MC7510)、G5 Max (MC7520)、G5 Max (MC7530CA)、G5 Plus (MC7500)、G5 Pro (MC8532B)、G5TC (MC7523)、MC888D 和 U50 Pro (MU5120)）。
 - 短信读写的是路由器自己的存储，存在 SIM 卡上的短信不显示（这一节的全部型号）。
-- — 「电池」：只有随身路由器有电池（G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F、MC888D、MC8510、G5C、G5B、MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC801A、MC801A1、MC801、MC889 Pro、MC889A Pro、MC889、MC7010、MC7010D、MC8830、MF79U、MF297D、MF289F、MF286、MF286A、MF286C、MF286D、MF286R、MF283+、MF283U 和 MF253S）。
+- — 「电池」：只有随身路由器有电池（G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F (MC7510)、G5 Max (MC7520)、G5 Max (MC7530CA)、G5 Plus (MC7500)、G5 Pro (MC8532B)、G5TC (MC7523)、MC888D、MC8510、G5C、G5B、MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC801A、MC801A1、MC801、MC889 Pro、MC889A Pro、MC889、MC7010、MC7010D、MC8830、MF79U、MF297D、MF289F、MF286、MF286A、MF286C、MF286D、MF286R、MF283+、MF283U 和 MF253S）。
 - △ 「锁小区」：4G 小区不一定锁得上，公开资料说法不一：一个项目说它的接口不接受，另一个项目在 B05 固件的真机上锁成功过；5G 小区可以锁（G5TS (MC8520)）。
+- 每改一次频段、小区或网络制式，路由器要重新连网约 20 秒；改得太密可能一直没有信号，断电重启才恢复，所以两次改动之间请多等一会儿（G5F (MC7510)）。
+- △ 「附近的基站」：公开记录里，沃达丰意大利版 B11 固件拒绝附近基站的全部接口，登录后也一样；这种固件上这一项是空的，其他固件没有记录（G5 Max (MC7520)）。
+- 改频段、小区或网络制式之前，路由器要多一次开发者登录：烽燧用同一个管理密码，每次会话最多登一次；5G 锁频在它上面只管 SA，公开记录里它拒绝锁 NSA 的那个接口（G5 Plus (MC7500)）。
+- △ 「锁频段」：能不能锁上看固件：公开资料里 B07 能锁 4G 和 SA 的 5G 频段，锁不了 NSA 的 5G 频段；B12 和 B17 上有用户反映锁频都失败（G5TC (MC7523)）。
+- △ 「网络制式与选网」：用户反映它在带 5G 的网络制式下搜不了运营商：先把网络制式切到仅 4G，再搜索（G5TC (MC7523)）。
 - 锁小区要重启路由器后才生效，解除也一样；烽燧不会替你重启，所以重启前读回的是设置，断网保护自动解除小区锁后也要等重启才能生效（MC8510、G5C、G5B、MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC801A、MC801A1、MC801、MC889 Pro、MC889A Pro、MC889、MC7010、MC7010D、MC8830、MU5001、MU5001A、MU5001U、MU5002、MU510、U50、U50S、U30 Air、U10S Pro、F50 Pro、F50、MF971R、MF935、MF920U、MF79U、MF297D、MF289F、MF286、MF286A、MF286C、MF286D、MF286R、MF283+、MF283U 和 MF253S）。
 - △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC889 Pro、MC889A Pro、MC889 和 MC8830）。
 - 例外：这几款锁小区可能马上生效；没生效时，切换一次网络制式或重启路由器再看（U30 Air、F50 Pro 和 F50）。

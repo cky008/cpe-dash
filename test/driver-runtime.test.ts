@@ -5183,7 +5183,8 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       const controls = fx.core.controls;
       try {
         if (operation.startsWith("partial")) {
-          if (operation === "partial NSA") z.netinfo["nr5g_nsa_band_lock"] = "41";
+          // Set apart from the SA list, though the lock makes the two read the same for a while
+          if (operation === "partial NSA") z.netinfo["nr5g_nsa_band_lock"] = "78";
           z.netinfo["lte_band"] = "1,3";
           z.netinfo["nr5g_sa_band_lock"] = "41";
           await controls.lockBands({ lteBands: [3], nrBands: [78] });
@@ -5223,7 +5224,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         }
         assert.equal(z.netinfo["nr5g_sa_band_lock"], everyBand.nr);
         assert.equal(z.netinfo["lte_band"], operation.startsWith("partial") ? "1,3" : everyBand.lte);
-        if (operation === "partial NSA") assert.equal(z.netinfo["nr5g_nsa_band_lock"], "41");
+        if (operation === "partial NSA") assert.equal(z.netinfo["nr5g_nsa_band_lock"], "78");
         if (operation === "changed") {
           assert.equal(z.netinfo["nr5g_nsa_band_lock"], "41");
           assert.equal(z.netinfo["lock_nr_cell"], "142,650000,78");
@@ -5649,6 +5650,76 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         assert.equal(state.bandReadback?.unconfirmed?.[key], "all");
         assert.notEqual(state.mode, "unlocked");
       } finally { await fx.cleanup(); }
+    });
+  }
+
+  for (const start of ["unset", "open", "locked", "apart"] as const) for (const resetOpensNsa of [true, false]) for (const restart of [false, true]) {
+    it(`puts both zWRT 5G lists back when the WAN stays down (${start}, reset opens NSA ${resetOpensNsa}, restart ${restart})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+      const z = zwrtRouter({ everyBand, bandDefaults: everyBand, resetOpensNsa });
+      const [sa, nsa] = { unset: ["", ""], open: [everyBand.nr, everyBand.nsa], locked: ["41", "41"], apart: ["41", "41,78"] }[start] as [string, string];
+      Object.assign(z.netinfo, { lte_band: start === "unset" ? "" : everyBand.lte, nr5g_sa_band_lock: sa, nr5g_nsa_band_lock: nsa });
+      const dir = tempDir("fengsui-zwrt-nsa-");
+      const setup = () => runtimeFixture({ dir, family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      let fx = setup();
+      const net = () => safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      let heal = net();
+      try {
+        const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+        assert.deepEqual([z.netinfo["nr5g_sa_band_lock"], z.netinfo["nr5g_nsa_band_lock"]], ["78", start === "apart" ? nsa : "78"]);
+        if (restart) {
+          await heal.stop();
+          await fx.cleanup(true);
+          fx = setup();
+          await fx.core.monitor.refreshTelemetry();
+          heal = net();
+          heal.start();
+        }
+        await heal.downAfter(lock, 3);
+        // Where nothing was locked before, the unlock writes every band by name
+        assert.deepEqual([z.netinfo["nr5g_sa_band_lock"], z.netinfo["nr5g_nsa_band_lock"]], start === "unset" ? [everyBand.nr, everyBand.nsa] : [sa, nsa]);
+        assert.ok(heal.rolledBack());
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "match");
+      } finally { await heal.stop(); await fx.cleanup(); }
+    });
+  }
+
+  it("says a zWRT rollback is not done while the NSA list keeps the locked bands", async () => {
+    const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+    let writes = 0;
+    const z = zwrtRouter({ everyBand, bandDefaults: everyBand, intercept: (call) => (call.args["nr5g_type"] === "1" && (writes += 1) > 1 ? { payload: { result: 0 } } : undefined) });
+    Object.assign(z.netinfo, { lte_band: everyBand.lte, nr5g_sa_band_lock: "41", nr5g_nsa_band_lock: "41" });
+    const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+    const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+    try {
+      const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+      await heal.downAfter(lock, 3);
+      assert.deepEqual([z.netinfo["nr5g_sa_band_lock"], z.netinfo["nr5g_nsa_band_lock"], writes], ["41", "78", 2]);
+      assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "mismatch");
+    } finally { await heal.stop(); await fx.cleanup(); }
+  });
+
+  for (const how of ["late", "swapped"] as const) {
+    it(`keeps watching a zWRT lock whose NSA half did not go as asked (${how})`, async () => {
+      const everyBand = { lte: "1,3,7", nr: "41,78", nsa: "41,78" };
+      let writes = 0;
+      const z: ReturnType<typeof zwrtRouter> = zwrtRouter({ everyBand, bandDefaults: everyBand, resetOpensNsa: true, intercept: (call) => {
+        if (call.args["nr5g_type"] !== "1" || (writes += 1) > 1) return undefined;
+        if (how === "swapped") z.netinfo["nr5g_sa_band_lock"] = "41";
+        return { payload: { result: 0 } };
+      } });
+      Object.assign(z.netinfo, { lte_band: everyBand.lte, nr5g_sa_band_lock: everyBand.nr, nr5g_nsa_band_lock: everyBand.nsa });
+      const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
+      const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
+      try {
+        const lock = await fx.core.controls.lockBands({ nrBands: [78] });
+        assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, how === "late" ? "match" : "mismatch");
+        // Shown only now: not a change of the owner's
+        if (how === "late") z.netinfo["nr5g_nsa_band_lock"] = "78";
+        await heal.downAfter(lock, 3);
+        assert.deepEqual([z.netinfo["nr5g_sa_band_lock"], z.netinfo["nr5g_nsa_band_lock"]], [everyBand.nr, everyBand.nsa]);
+        assert.ok(heal.rolledBack());
+      } finally { await heal.stop(); await fx.cleanup(); }
     });
   }
 

@@ -110,6 +110,7 @@ function models(section: CatalogSectionId, families: ReadonlyArray<RouterFamily>
 }
 
 const ZTE_BOTH: ReadonlyArray<RouterFamily> = ["zte-zwrt", "zte-goform"];
+const ZTE_ZWRT: ReadonlyArray<RouterFamily> = ["zte-zwrt"];
 const FIBOCOM = { maker: "Fibocom" } as const;
 const QUECTEL = { maker: "Quectel" } as const;
 
@@ -200,7 +201,12 @@ export const DEVICE_CATALOG: ReadonlyArray<CatalogModel> = [
     ["G5 Ultra", "indoor", { code: "MC8531", families: ZTE_BOTH }],
     ["G5 Pro", "indoor", { code: "MC8512", families: ZTE_BOTH }],
     ["G5TS", "indoor", { code: "MC8520", aliases: ["G5 TS"], families: ZTE_BOTH }],
-    ["G5F", "indoor", { families: ZTE_BOTH }],
+    ["G5F", "outdoor", { code: "MC7510", aliases: ["G51F"], families: ZTE_BOTH }],
+    ["G5 Max", "outdoor", { code: "MC7520", families: ZTE_ZWRT }],
+    ["G5 Max", "outdoor", { code: "MC7530CA", aliases: ["MC7530"], families: ZTE_ZWRT }],
+    ["G5 Plus", "outdoor", { code: "MC7500", families: ZTE_ZWRT }],
+    ["G5 Pro", "indoor", { code: "MC8532B", families: ZTE_ZWRT }],
+    ["G5TC", "indoor", { code: "MC7523", families: ZTE_ZWRT }],
     ["MC888D", "indoor", { families: ZTE_BOTH }],
     ["U50 Pro", "mobile", { code: "MU5120", families: ZTE_BOTH }],
     ["MC8510", "indoor"],
@@ -641,6 +647,41 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     features: ["cellLock"],
     zh: "4G 小区不一定锁得上，公开资料说法不一：一个项目说它的接口不接受，另一个项目在 B05 固件的真机上锁成功过；5G 小区可以锁",
     en: "a 4G cell lock may not work, and public records disagree: one project says its interface takes none, another locked a 4G cell on a real router with firmware B05; 5G cells lock",
+  },
+  {
+    family: "zte-zwrt",
+    models: ["MC7520"],
+    features: ["neighbors"],
+    zh: "公开记录里，沃达丰意大利版 B11 固件拒绝附近基站的全部接口，登录后也一样；这种固件上这一项是空的，其他固件没有记录",
+    en: "on public record, the Vodafone Italy firmware B11 refuses all the nearby-cell calls even when signed in, so this stays empty there; nothing is on record for other firmware",
+  },
+  {
+    family: "zte-zwrt",
+    models: ["G5TC"],
+    features: ["operatorSelect"],
+    zh: "用户反映它在带 5G 的网络制式下搜不了运营商：先把网络制式切到仅 4G，再搜索",
+    en: "users report that it cannot search for operators in a 5G mode: switch the network mode to 4G only first, then search",
+  },
+  {
+    family: "zte-zwrt",
+    models: ["G5TC"],
+    features: ["bandLock"],
+    zh: "能不能锁上看固件：公开资料里 B07 能锁 4G 和 SA 的 5G 频段，锁不了 NSA 的 5G 频段；B12 和 B17 上有用户反映锁频都失败",
+    en: "whether it works depends on the firmware: on public record B07 locks 4G bands and the 5G bands of SA, but not those of NSA, and users of B12 and B17 report that band locks fail",
+  },
+  {
+    family: "zte-zwrt",
+    models: ["MC7500"],
+    features: [],
+    zh: "改频段、小区或网络制式之前，路由器要多一次开发者登录：烽燧用同一个管理密码，每次会话最多登一次；5G 锁频在它上面只管 SA，公开记录里它拒绝锁 NSA 的那个接口",
+    en: "Before a change of bands, cell or network mode the router asks for one more login, the developer one: FengSui uses the same admin password, at most once a session. A 5G band lock covers SA only on it: on public record it refuses the call that locks the NSA bands",
+  },
+  {
+    family: "zte-zwrt",
+    models: ["MC7510"],
+    features: [],
+    zh: "每改一次频段、小区或网络制式，路由器要重新连网约 20 秒；改得太密可能一直没有信号，断电重启才恢复，所以两次改动之间请多等一会儿",
+    en: "After each change of bands, cell or network mode the router takes about 20 seconds to reconnect; changes that follow each other too fast can leave it without a signal until it is powered off and on, so leave some time between them",
   },
   {
     family: "zte-goform",

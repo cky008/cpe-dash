@@ -35,6 +35,8 @@ The trade-off is that the router can no longer switch to other bands or cells on
 
 Band locks apply to both 5G SA and NSA. To remove the lock, click "Unlock" to return to "All bands". This is not the same as the settings from before the lock.
 
+ZTE zWRT routers keep the 5G bands of SA and NSA in two lists. Where both said the same before, FengSui locks SA first and, once that took, NSA to the same bands; going back restores both. An NSA list you had set differently is left alone. Where the router refuses the NSA step or does not show it, the lock still counts by its SA bands, the write record says so, and NSA is not restricted by this lock. This step follows public records and has not been verified on a real router.
+
 On the H168-383, the confirmation also says which settings are written and which earlier ones cannot be restored. For example, the router does not let FengSui read its cell locks and 5G band locks: if you set any on the router's own page, FengSui cannot know or restore them.
 
 <a id="lock-cell"></a>
@@ -71,7 +73,7 @@ For an experimental cell lock on its own, FengSui asks the router to release the
 
 Some modems lock only one radio at a time. If you lock 4G and then 5G, FengSui watches only 5G once the router confirms the 4G release. It watches both when both remain locked. If a reading was missing after the write, FengSui checks it again before recovery. It keeps a different selection you made in the meantime.
 
-Some ZTE zWRT recovery commands reset all bands. If that could erase a separate 5G NSA restriction, FengSui stops the automatic recovery and alerts you to check the bands on the router.
+Some ZTE zWRT recovery commands reset all bands. If that could erase a 5G NSA restriction set separately (not one FengSui wrote with the lock), FengSui stops the automatic recovery and alerts you to check the bands on the router.
 
 On OpenWrt, a rollback tries to restore the previous settings for a combined change. If you later release a restriction separately and the router confirms the full change, it stays released. For example, lock both 4G and 5G bands, then release 4G. A subsequent 5G rollback leaves 4G unrestricted. Check the router admin page if a reading is incomplete or a release fails.
 

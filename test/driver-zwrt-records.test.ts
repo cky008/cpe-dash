@@ -3,13 +3,15 @@ import { afterEach, beforeEach, describe, it, mock } from "node:test";
 import { deviceReportOf } from "../src/core.ts";
 import type { WriteCheck } from "../src/device-access.ts";
 import { DriverCpeClient } from "../src/drivers/client.ts";
+import { guardCommand } from "../src/drivers/readback.ts";
 import type { DriverBandLockTarget, DriverSession } from "../src/drivers/types.ts";
 import { parseZwrtLockState, parseZwrtTelemetry, zteZwrtProtocol } from "../src/drivers/zte/zwrt.ts";
 import { type FormMemory, bindFormMemory, bindWriteGate } from "../src/drivers/write-forms.ts";
+import { LanHttp } from "../src/protocols/transport.ts";
 import { CpeApiError } from "../src/session-errors.ts";
 import { cellularOf, daemonOn, fullSession, newCheck, noWait } from "./helpers/driver-daemon.ts";
 import { passLanWaits } from "./helpers/lan-waits.ts";
-import { ZWRT_PASSWORD, type ZwrtAnswer, type ZwrtCall, type ZwrtRouterOptions, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
+import { ZWRT_PASSWORD, ZWRT_SESSION, type ZwrtAnswer, type ZwrtCall, type ZwrtRouterOptions, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
 import { zteSms } from "./helpers/zte-goform-router.ts";
 
 /**
@@ -262,7 +264,7 @@ describe("zte-zwrt: the written forms of a 5G band lock", () => {
       const r = zwrtRouter({ model });
       const check = await lock(r, { nr: [78] });
       assert.deepEqual(writes(r.calls), [first], model);
-      assert.deepEqual([check.readback, check.forms?.length, check.forms?.[0]?.result], ["match", 1, "applied"], model);
+      assert.deepEqual([check.readback, forms(check).filter((form) => form !== "dev-login:applied").length, check.forms?.at(-1)?.result], ["match", 1, "applied"], model);
       assert.deepEqual(clock.waits, []);
     }
   });
@@ -378,6 +380,150 @@ describe("zte-zwrt: the written forms of a 5G band lock", () => {
   });
 });
 
+describe("zte-zwrt: a 5G band lock covers NSA too", () => {
+  const SA = (bands: string): [string, Record<string, unknown>] => ["nwinfo_set_nrbandlock", { nr5g_band: bands, nr5g_type: "0" }];
+  const NSA = (bands: string): [string, Record<string, unknown>] => ["nwinfo_set_nrbandlock", { nr5g_band: bands, nr5g_type: "1" }];
+  const isNsa = (call: ZwrtCall): boolean => call.args["nr5g_type"] === "1";
+  /** A router with a separate NSA list; both hold every band unless `sa` / `nsa` say otherwise. */
+  const both = (opts: ZwrtRouterOptions & { sa?: string; nsa?: string } = {}): Router => {
+    const { sa = "", nsa = "", ...rest } = opts;
+    const r = zwrtRouter({ model: "MU5250", bandDefaults: ALL, ...rest });
+    Object.assign(r.netinfo, { nr5g_sa_band_lock: sa, nr5g_nsa_band_lock: nsa });
+    return r;
+  };
+  const lists = (r: Router): unknown[] => [r.netinfo["nr5g_sa_band_lock"], r.netinfo["nr5g_nsa_band_lock"]];
+
+  it("writes the same bands to the NSA list once the SA ones took, whether open is an empty list or every band", async () => {
+    for (const [sa, nsa] of [["", ""], [ALL.nr, ALL.nsa], ["", ALL.nsa], ["41", "41"]] as const) {
+      const r = both({ sa, nsa });
+      const check = await lock(r, { nr: [78] });
+      assert.deepEqual([writes(r.calls), lists(r)], [[SA("78"), NSA("78")], ["78", "78"]], `${sa} / ${nsa}`);
+      assert.deepEqual([check.readback, forms(check)], ["match", ["type-0:applied", "nsa-type-1:applied"]]);
+      assert.deepEqual(clock.waits, []);
+    }
+  });
+
+  it("leaves an NSA list that was set apart alone, with the requests of a lock without one, and says so", async () => {
+    const plain = zwrtRouter({ model: "MU5250", bandDefaults: ALL });
+    await lock(plain, { nr: [78] });
+    for (const nsa of ["41", "78"]) {
+      const r = both({ nsa });
+      const check = await lock(r, { nr: [78] });
+      assert.deepEqual([writes(r.calls), r.calls.length], [[SA("78")], plain.calls.length], "no request more");
+      assert.deepEqual([check.readback, forms(check), lists(r)], ["match", ["type-0:applied", "nsa-set-apart:no_effect"], ["78", nsa]]);
+      // Now the two may read the same; the next lock still knows whose the list is
+      await lock(r, { nr: [41] });
+      assert.deepEqual(lists(r), ["41", nsa]);
+    }
+  });
+
+  it("sends nothing about NSA where the router has no such list", async () => {
+    const r = zwrtRouter({ model: "MU5250", bandDefaults: ALL });
+    const check = await lock(r, { nr: [78] });
+    assert.deepEqual([writes(r.calls), forms(check)], [[SA("78")], ["type-0:applied"]]);
+  });
+
+  it("opens the NSA list with every band of its own where all 5G bands are asked for", async () => {
+    const r = both({ sa: "78", nsa: "78" });
+    const check = await lock(r, { nr: "all" });
+    assert.deepEqual([writes(r.calls), check.readback], [[SA(ALL.nr), NSA(ALL.nsa)], "match"]);
+  });
+
+  it("does not ask for a band the NSA list does not offer, nor lock it without a way back", async () => {
+    const r = both();
+    const check = await lock(r, { nr: [28, 78] });
+    assert.deepEqual([writes(r.calls), check.readback, forms(check).at(-1)], [[SA("28,78")], "match", "nsa-not-offered:no_effect"]);
+    const bare = both({ bandDefaults: { lte: "", nr: "", nsa: "" } });
+    const second = await lock(bare, { nr: [78] });
+    assert.deepEqual([writes(bare.calls), second.readback, forms(second).at(-1)], [[SA("78")], "match", "nsa-no-full-list:no_effect"]);
+  });
+
+  it("keeps the lock where the router refuses the NSA write, notes it and sends nothing again", async () => {
+    for (const answer of [DENIED, REFUSED]) {
+      const r = both({ model: "MC7500", intercept: (call) => (isNsa(call) ? answer : undefined) });
+      const check = await lock(r, { nr: [78] });
+      assert.deepEqual([check.readback, forms(check), lists(r)], ["match", ["dev-login:applied", "sa-list:applied", "nsa-type-1:refused"], ["78", ""]]);
+      assert.equal(writes(r.calls).length, 2);
+    }
+  });
+
+  it("keeps the lock where the router accepts the NSA write and nothing shows, after waiting for it once", async () => {
+    const r = both({ intercept: (call) => (isNsa(call) ? IGNORED : undefined) });
+    const check = await lock(r, { nr: [78] });
+    assert.deepEqual([check.readback, forms(check), writes(r.calls).length], ["match", ["type-0:applied", "nsa-type-1:no_effect"], 2]);
+    assert.equal(clock.waits.length, 7);
+  });
+
+  it("puts the SA bands back and reports a mismatch where the NSA write changed those instead", async () => {
+    const r: Router = both({ intercept: (call) => {
+      if (!isNsa(call)) return undefined;
+      r.netinfo["nr5g_sa_band_lock"] = "41";
+      return IGNORED;
+    } });
+    const check = await lock(r, { nr: [78] });
+    assert.deepEqual(writes(r.calls), [SA("78"), NSA("78"), SA("78")]);
+    assert.deepEqual([check.readback, lists(r)], ["mismatch", ["78", ""]]);
+  });
+
+  it("sends the NSA write the way the SA one was just taken", async () => {
+    const r = both({ intercept: (call, headers) => (call.method.startsWith("nwinfo_set") && headers["z-mode"] !== "0" ? DENIED : undefined) });
+    const check = await lock(r, { nr: [78] });
+    assert.deepEqual([check.readback, forms(check).slice(-2), lists(r)], ["match", ["type-0-zmode0:applied", "nsa-type-1-zmode0:applied"], ["78", "78"]]);
+    assert.equal(writes(r.calls).filter(([, args]) => args["nr5g_type"] === "1").length, 1);
+  });
+
+  it("gives an MC7510 its time to reconnect first, and leaves the step out where the session has none left", async () => {
+    const r = both({ model: "MC7510" });
+    assert.equal((await lock(r, { nr: [78] })).readback, "match");
+    assert.deepEqual([clock.waits, lists(r)], [[25_000], ["78", "78"]]);
+    const slow = both({ model: "MC7510", intercept: (call) => {
+      if (call.args["nr5g_type"] === "0") mock.timers.tick(25_000);
+      if (call.method === "nwinfo_set_netselect") mock.timers.tick(10_000);
+      return undefined;
+    } });
+    const check = await lock(slow, { nr: [78], networkMode: "nr_nsa" });
+    assert.deepEqual([check.readback, forms(check).at(-1), lists(slow)], ["match", "nsa-no-time:no_effect", ["78", ""]]);
+  });
+
+  it("asks the gate before the step, and keeps the lock where the owner switched the write off meanwhile", async () => {
+    const r = both();
+    const check = newCheck();
+    bindWriteGate(check, () => {
+      if (writes(r.calls).length > 0) throw new Error("switched off");
+    });
+    await r.client.withSession((s) => s.setBandLock(bandsTo({ nr: [78] }), check));
+    assert.deepEqual([check.readback, forms(check).at(-1), lists(r)], ["match", "nsa-switched-off:no_effect", ["78", ""]]);
+  });
+
+  it("opens an NSA list it locked where the router's unlock leaves that one as it was", async () => {
+    for (const resetOpensNsa of [true, false]) {
+      const r = both({ everyBand: ALL, resetOpensNsa });
+      await lock(r, { nr: [78] });
+      const check = newCheck();
+      await r.client.withSession((s) => s.unlockAll(check));
+      assert.deepEqual([check.readback, lists(r)], ["match", [ALL.nr, ALL.nsa]]);
+      assert.equal(writes(r.calls).filter(([, args]) => args["nr5g_band"] === ALL.nsa).length, resetOpensNsa ? 0 : 1);
+    }
+    // Refused: the unlock is not failed for it, the reading says what is left
+    let locked = false;
+    const r = both({ everyBand: ALL, intercept: (call) => (locked && isNsa(call) ? DENIED : undefined) });
+    await lock(r, { nr: [78] });
+    locked = true;
+    const check = newCheck();
+    await r.client.withSession((s) => s.unlockAll(check));
+    assert.deepEqual([check.readback, lists(r)], ["mismatch", [ALL.nr, "78"]]);
+  });
+
+  it("opens it in a rollback too where only the shared reset can bring the 4G bands back", async () => {
+    const r = both({ everyBand: ALL, bandDefaults: { ...ALL, lte: "" } });
+    await lock(r, { nr: [78] });
+    const check = newCheck();
+    await r.client.withSession((s) => s.setBandLock({ lte: "all", nr: "all", networkMode: null, restore: { recheck: () => undefined } }, check));
+    assert.equal(writes(r.calls).filter(([method]) => method === "nwinfo_reset_band_cell_setting").length, 1);
+    assert.deepEqual(lists(r), [ALL.nr, ALL.nsa]);
+  });
+});
+
 describe("zte-zwrt: the written forms of a 4G band lock", () => {
   /** A router that takes the mask alone and shows it in the mask alone. */
   const masked = (answer: ZwrtAnswer, extra: ZwrtRouterOptions = {}): Router => {
@@ -441,7 +587,7 @@ describe("zte-zwrt: the network mode's names per model", () => {
     const { sent, check } = await set("MU5250", "auto", only("NETWORK_auto"));
     assert.deepEqual([sent, check.readback, forms(check)], [["WL_AND_5G", "NETWORK_auto"], "match", ["wl-5g:refused", "network-auto:applied"]]);
     const err = await refusal(set("MC7500", "lte", only("nothing"), "WL_AND_5G"));
-    assert.match(err.message, /forms tried: upper \(refused\), mixed \(refused\)/);
+    assert.match(err.message, /forms tried: (?:dev-login \(applied\), )?upper \(refused\), mixed \(refused\)/);
   });
 
   it("sends today's one name to a router whose model it has not read", async () => {
@@ -497,19 +643,316 @@ describe("zte-zwrt: back to an automatic operator", () => {
   });
 });
 
+describe("zte-zwrt: an MC7530CA gets the headers it asks for from the start", () => {
+  const needs: NonNullable<ZwrtRouterOptions["intercept"]> = (call, headers) => (call.object === "zte_nwinfo_api" && !(headers["z-mode"] === "0" && headers["z-tag"] === "") ? DENIED : undefined);
+
+  it("reads and writes at once, sending nothing twice", async () => {
+    const neighbours: Array<string | undefined> = [];
+    const r = zwrtRouter({ model: "MC7530CA", bandDefaults: ALL, intercept: (call, headers) => {
+      if (call.method.endsWith("nbr_contents")) neighbours.push(headers["z-mode"]);
+      return needs(call, headers);
+    } });
+    r.netinfo["nr5g_nsa_band_lock"] = "";
+    await r.client.withSession((s) => s.identify());
+    await r.client.withSession(async (s) => {
+      assert.ok(await s.telemetry());
+      await fullSession(s).neighbours().catch(() => []);
+    });
+    assert.deepEqual(neighbours, ["0", "0"]);
+    const nr = await lock(r, { nr: [78] });
+    assert.deepEqual([nr.readback, forms(nr), writes(r.calls).length], ["match", ["type-0-zmode0:applied", "nsa-type-1-zmode0:applied"], 2]);
+    const cell = newCheck();
+    await r.client.withSession((s) => s.setCellLock({ rat: "NR", band: 78, arfcn: 650000, pci: 142, scsKhz: 30 }, cell));
+    const mode = newCheck();
+    await r.client.withSession((s) => cellularOf(s).setNetworkMode("wcdma", mode, noWait));
+    assert.deepEqual([cell.readback, mode.readback, writes(r.calls).length], ["match", "match", 4]);
+  });
+
+  it("knows it by its firmware's name too, and sends a refused write once", async () => {
+    const r = zwrtRouter({ model: "ZTE G5", intercept: (call, headers) => {
+      if (call.object === "uci") return { payload: { values: { model_name: "ZTE G5", wa_inner_version: "BD_MC7530CAV1.0.0B01" } } };
+      return call.method === "nwinfo_lock_nr_cell" ? DENIED : needs(call, headers);
+    } });
+    assert.ok(await r.client.withSession((s) => s.telemetry()));
+    await refusal(r.client.withSession((s) => s.setCellLock({ rat: "NR", band: 78, arfcn: 650000, pci: 142, scsKhz: 30 }, newCheck())));
+    assert.equal(writes(r.calls).length, 1);
+  });
+
+  it("sends no other router a header, nor the next router at the same address", async () => {
+    const seen: string[] = [];
+    let model = "MC7530CA";
+    const r = zwrtRouter({ intercept: (call, headers) => {
+      if (call.object === "zte_nwinfo_api") seen.push(headers["z-mode"] ?? "none");
+      return call.object === "uci" ? { payload: { values: { model_name: model } } } : undefined;
+    } });
+    await r.client.withSession((s) => s.telemetry());
+    model = "MU5250";
+    await r.client.withSession((s) => s.telemetry());
+    assert.deepEqual(seen, ["0", "none"]);
+  });
+});
+
+describe("zte-zwrt: an MC7500's developer login before a radio write", () => {
+  const LOGIN = "web_developer_option_login";
+  const locksAndLogins = (r: Router): string[] => r.calls.filter((c) => c.method === LOGIN || /^nwinfo_(?:set|lock|reset)/.test(c.method)).map((c) => c.method);
+  /** Radio writes are denied until the developer login; `answer` is what that one gets. */
+  const unit = (answer: ZwrtAnswer = { payload: { result: 0 } }, model = "MC7500", locked = 0): Router => {
+    let open = false;
+    const r = zwrtRouter({ model, bandDefaults: ALL, intercept: (call) => {
+      if (call.method === "web_logout") open = false;
+      if (call.method === LOGIN) {
+        open = answer.payload !== undefined && fieldIsZero(answer.payload);
+        return answer;
+      }
+      return !open && /^nwinfo_(?:set|lock|reset)/.test(call.method) ? DENIED : undefined;
+    } });
+    const inner = r.mock.handler;
+    r.mock.handler = async (req) => {
+      const body = JSON.parse(req.body) as { params: [string, string, string, unknown] };
+      if (locked && body.params[2] === "web_login_info" && /[^0]/.test(body.params[0])) return { json: { jsonrpc: "2.0", id: 1, result: [0, { zte_web_sault: "salt", login_fail_lock_lefttime: locked }] } };
+      return await inner(req);
+    };
+    return r;
+  };
+  const fieldIsZero = (payload: unknown): boolean => (payload as { result?: unknown }).result === 0;
+
+  it("signs in once a session, with the password that just worked and a fresh salt, and names it in the record", async () => {
+    for (const model of ["MC7500", "MC8830"]) {
+      const r = unit(undefined, model);
+      await r.client.withSession((s) => s.identify());
+      r.calls.length = 0;
+      const check = await lock(r, { lte: [3], keepLte: false, nr: [78] });
+      assert.equal(check.readback, "match", model);
+      assert.deepEqual(locksAndLogins(r).filter((name) => name === LOGIN).length, 1);
+      assert.equal(locksAndLogins(r)[0], LOGIN);
+      const at = r.calls.findIndex((c) => c.method === LOGIN);
+      assert.deepEqual([r.calls[at - 1]?.method, r.calls[at]?.object, r.calls[at]?.args], ["web_login_info", "zwrt_web", { password: r.calls.find((c) => c.method === "web_login")?.args["password"] }]);
+      assert.equal(r.calls[at]?.session, r.calls[at + 1]?.session);
+      assert.ok(check.endpoints.includes(`zte-zwrt:zwrt_web.${LOGIN}`));
+      assert.doesNotMatch(JSON.stringify(check), /[0-9A-F]{64}/);
+    }
+  });
+
+  it("tries a refused one no second time, sends the write as before, and the normal login goes on", async () => {
+    for (const answer of [{ payload: { result: 1, login_fail_num: 1 } }, DENIED, { status: 2 }]) {
+      const r = unit(answer);
+      await r.client.withSession((s) => s.identify());
+      r.calls.length = 0;
+      await refusal(lock(r, { nr: [78] }));
+      assert.equal(r.calls.filter((c) => c.method === LOGIN).length, 1);
+      assert.deepEqual(writes(r.calls)[0], ["nwinfo_set_sa_bandlock", { nr5g_sa_band_lock: "78" }]);
+      assert.equal((await r.client.withSession((s) => s.identify()))?.model, "MC7500", "no lock-out of FengSui's own");
+    }
+  });
+
+  it("is not sent while the router counts down a login lock, for a reading, or to another model", async () => {
+    const locked = unit(undefined, "MC7500", 60);
+    await locked.client.withSession((s) => s.identify());
+    await refusal(lock(locked, { nr: [78] }));
+    const other = unit(undefined, "MU5250");
+    await other.client.withSession((s) => s.identify());
+    await refusal(lock(other, { nr: [78] }));
+    const reading = unit();
+    await reading.client.withSession((s) => s.telemetry());
+    await reading.client.withSession((s) => s.lockState());
+    for (const r of [locked, other, reading]) assert.ok(!r.calls.some((c) => c.method === LOGIN));
+  });
+
+  it("asks the write's gate first", async () => {
+    const r = unit();
+    await r.client.withSession((s) => s.identify());
+    const check = newCheck();
+    const verify = (): void => {
+      throw new Error("not now");
+    };
+    await assert.rejects(r.client.withSession((s) => guardCommand(check, verify, () => s.setBandLock(bandsTo({ nr: [78] }), check))), /not now/);
+    assert.ok(!r.calls.some((c) => c.method === LOGIN));
+  });
+});
+
+describe("zte-zwrt: a refused developer login is not sent again", () => {
+  const LOGIN = "web_developer_option_login";
+  const REFUSED_LOGIN: ZwrtAnswer = { payload: { result: 1 } };
+  /** An MC7500 that takes its radio writes either way. `state.answer` is what the developer login gets (`null`: the connection drops). */
+  const unit = (over: Partial<{ answer: ZwrtAnswer | null; left: number | string; wait: number | string; counts: boolean; model: string; firmware: string }> = {}) => {
+    const state = { answer: REFUSED_LOGIN as ZwrtAnswer | null, left: 5 as number | string | undefined, wait: 0 as number | string | undefined, counts: false, model: "MC7500", firmware: "BD_A", ...over };
+    const everyBand = { lte: ALL.lte, nr: ALL.nr };
+    const r = zwrtRouter({ bandDefaults: ALL, everyBand, intercept: (call) => {
+      if (call.object === "uci" && call.args["config"] === "zwrt_common_info") return { payload: { values: { model_name: state.model, wa_inner_version: state.firmware } } };
+      if (call.method !== LOGIN) return undefined;
+      if (state.counts && typeof state.left === "number") state.left -= 1;
+      if (state.answer === null) throw new TypeError("fetch failed");
+      return state.answer;
+    } });
+    const inner = r.mock.handler;
+    r.mock.handler = async (req) => {
+      const reply = await inner(req);
+      const json = reply.json as { result?: [number, Record<string, unknown>] } | undefined;
+      if (r.calls.at(-1)?.method === "web_login_info" && json?.result?.[1]) Object.assign(json.result[1], { login_fail_num: state.left, login_fail_lock_lefttime: state.wait });
+      return reply;
+    };
+    return { r, state, asked: (): number => r.calls.filter((c) => c.method === LOGIN).length };
+  };
+  const loginForms = (check: WriteCheck): string[] => (check.forms ?? []).filter((f) => f.form.startsWith("dev-login")).map((f) => `${f.form}:${f.result}`);
+
+  it("sends a taken one again in the next session, and says so in the record", async () => {
+    const { r, asked } = unit({ answer: { payload: { result: 0 } } });
+    for (const n of [1, 2]) {
+      const check = await lock(r, { nr: [78] });
+      assert.deepEqual([check.readback, loginForms(check), asked()], ["match", ["dev-login:applied"], n]);
+      assert.equal(check.forms?.[0]?.endpoint, `zte-zwrt:zwrt_web.${LOGIN}`);
+    }
+  });
+
+  it("remembers every refusal, names it, and sends the lock and the unlock after it without the login", async () => {
+    for (const [answer, counts, name] of [
+      [REFUSED_LOGIN, true, "dev-login-password-result1"],
+      [REFUSED_LOGIN, false, "dev-login-refused-result1"],
+      [DENIED, true, "dev-login-password-rpc-32002"],
+      [DENIED, false, "dev-login-refused-rpc-32002"],
+      [REFUSED, false, "dev-login-refused-ubus-2"],
+      [{ payload: {} }, false, "dev-login-refused-unreadable"],
+    ] as const) {
+      const { r, asked } = unit({ answer, counts });
+      const first = await lock(r, { nr: [78] });
+      assert.deepEqual([first.readback, loginForms(first), asked()], ["match", [`${name}:refused`], 1]);
+      const infos = r.calls.filter((c) => c.method === "web_login_info").length;
+      const next = await lock(r, { nr: [41] });
+      const unlock = newCheck();
+      await r.client.withSession((s) => s.unlockAll(unlock));
+      for (const check of [next, unlock]) assert.deepEqual([check.readback, loginForms(check)], ["match", ["dev-login-refused-before:no_effect"]]);
+      assert.deepEqual([asked(), r.netinfo["nr5g_sa_band_lock"]], [1, ALL.nr]);
+      assert.equal(r.calls.filter((c) => c.method === "web_login_info").length, infos + 4, "the two of each normal login");
+      assert.doesNotMatch(JSON.stringify([first, next, unlock]), new RegExp(`${ZWRT_PASSWORD}|[0-9A-Fa-f]{32}`));
+    }
+  });
+
+  it("says refused, not wrong password, where the router does not count its tries", async () => {
+    const { r } = unit({ left: "" });
+    assert.deepEqual(loginForms(await lock(r, { nr: [78] })), ["dev-login-refused-result1:refused"]);
+  });
+
+  it("tries once more after a new firmware, a new model name, a connection saved again and a new password", async () => {
+    const { r, state, asked } = unit();
+    await lock(r, { nr: [78] });
+    await lock(r, { nr: [78] });
+    assert.equal(asked(), 1);
+    for (const change of [
+      () => void (state.firmware = "BD_B"),
+      () => void (state.model = "MC8830"),
+      () => r.client.reconfigure({ cpeUrl: "http://192.168.0.1", cpeUsername: "", cpePassword: ZWRT_PASSWORD }),
+    ]) {
+      const before = asked();
+      change();
+      await r.client.withSession((s) => s.identify());
+      await lock(r, { nr: [78] });
+      await lock(r, { nr: [78] });
+      assert.equal(asked(), before + 1);
+    }
+  });
+
+  it("goes by the password as well: another one is not held to the refusal of the first", async () => {
+    const { r, asked } = unit();
+    const http = (): LanHttp => new LanHttp({ baseUrl: "http://192.168.0.1", fetchImpl: r.mock.fetchImpl, timeoutMs: 2000, signal: new AbortController().signal });
+    const inner = r.mock.handler;
+    // This router takes any password for the normal login
+    r.mock.handler = async (req) => {
+      const reply = await inner(req);
+      return r.calls.at(-1)?.method === "web_login" ? { json: { jsonrpc: "2.0", id: 1, result: [0, { result: 0, ubus_rpc_session: ZWRT_SESSION }] } } : reply;
+    };
+    const names: string[] = [];
+    for (const password of [ZWRT_PASSWORD, ZWRT_PASSWORD, "another-password"]) {
+      const session = await zteZwrtProtocol.login(http(), { username: "", password, knownScheme: null, allowPlainLogin: false });
+      await session.identify();
+      const check = newCheck();
+      await session.setBandLock(bandsTo({ nr: [78] }), check).catch(() => undefined);
+      names.push(...loginForms(check));
+    }
+    assert.deepEqual([names, asked()], [["dev-login-refused-result1:refused", "dev-login-refused-before:no_effect", "dev-login-refused-result1:refused"], 2]);
+  });
+
+  it("keeps nothing where no answer came, and does not repeat it in the session", async () => {
+    const { r, state, asked } = unit({ answer: null });
+    const check = await lock(r, { lte: [3], keepLte: false, nr: [78] });
+    assert.deepEqual([check.readback, loginForms(check), asked()], ["match", ["dev-login:unknown"], 1]);
+    state.answer = { payload: { result: 0 } };
+    assert.deepEqual([loginForms(await lock(r, { nr: [78] })), asked()], [["dev-login:applied"], 2]);
+  });
+
+  it("does not send it with two tries left or fewer, nor while a lock counts down; the write still goes out", async () => {
+    for (const [over, name] of [
+      [{ left: 2 }, "dev-login-few-tries"], [{ left: "1" }, "dev-login-few-tries"], [{ left: 0, wait: "" }, "dev-login-few-tries"],
+      [{ left: 5, wait: 60 }, "dev-login-locked"],
+    ] as const) {
+      const { r, state, asked } = unit(over);
+      // The normal login does not go out during a countdown either: the lock came between the two
+      if (state.wait === 60) {
+        state.wait = 0;
+        const inner = r.mock.handler;
+        r.mock.handler = async (req) => {
+          const reply = await inner(req);
+          if (r.calls.at(-1)?.method === "web_login") state.wait = 60;
+          return reply;
+        };
+      }
+      const check = await lock(r, { nr: [78] });
+      assert.deepEqual([check.readback, loginForms(check), asked()], ["match", [`${name}:no_effect`], 0]);
+      // Not a refusal: once the tries are back it goes out
+      r.netinfo["nr5g_sa_band_lock"] = "";
+      state.left = 5;
+    }
+  });
+
+  it("sends the write without it where the router hands out no salt", async () => {
+    const { r, asked } = unit();
+    const inner = r.mock.handler;
+    r.mock.handler = async (req) => {
+      const reply = await inner(req);
+      const last = r.calls.at(-1);
+      return last?.method === "web_login_info" && /[^0]/.test(last.session) ? { json: { jsonrpc: "2.0", id: 1, result: [0, {}] } } : reply;
+    };
+    const check = await lock(r, { nr: [78] });
+    assert.deepEqual([check.readback, loginForms(check), asked()], ["match", ["dev-login-no-salt:no_effect"], 0]);
+  });
+
+  it("sends it with three tries left, and where the count reads 0 beside no lock, as the MC7500 on record does", async () => {
+    for (const left of [3, 0]) {
+      const { r, asked } = unit({ left, answer: { payload: { result: 0 } } });
+      assert.deepEqual([loginForms(await lock(r, { nr: [78] })), asked()], [["dev-login:applied"], 1]);
+    }
+  });
+
+  it("keeps a lock's rollback from sending it too", async () => {
+    const { r, asked } = unit();
+    const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
+    try {
+      await fx.core.monitor.identifyDevice();
+      const locked = await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual([asked(), r.netinfo["nr5g_sa_band_lock"]], [1, "78"]);
+      r.state.wwan["connect_status"] = "disconnected";
+      assert.equal((await fx.core.controls.rollBackLocks(locked.updatedAtIso, undefined, "band", () => true, true)).applied, true);
+      assert.deepEqual([asked(), r.netinfo["nr5g_sa_band_lock"]], [1, ALL.nr]);
+      assert.ok(fx.core.scheduler.genericWrites.at(-1)?.forms?.some((f) => f.form === "dev-login-refused-before"));
+      assert.doesNotMatch(fx.trail(), new RegExp(`${ZWRT_PASSWORD}|[0-9A-F]{64}`));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+});
+
 describe("zte-zwrt: a write the router denies as FengSui sends it", () => {
-  /** The MC7530CA way: a write is denied unless it says `Z-Mode: 0` with an empty `Z-Tag`. */
+  /** The MC7530CA way, here on a router that names itself otherwise: a write is denied unless it says `Z-Mode: 0` with an empty `Z-Tag`. */
   const strict: NonNullable<ZwrtRouterOptions["intercept"]> = (call, headers) => (/^nwinfo_(?:set|lock)/.test(call.method) && !(headers["z-mode"] === "0" && headers["z-tag"] === "") ? DENIED : undefined);
 
   it("goes out again with the headers on record", async () => {
-    const cell = zwrtRouter({ model: "MC7530CA", intercept: strict });
+    const cell = zwrtRouter({ model: "MC7530", intercept: strict });
     const check = newCheck();
     await cell.client.withSession((s) => s.setCellLock({ rat: "NR", band: 78, arfcn: 650000, pci: 142, scsKhz: 30 }, check));
     assert.deepEqual([check.readback, forms(check), writes(cell.calls).length], ["match", ["plain:refused", "plain-zmode0:applied"], 2]);
-    const bands = zwrtRouter({ model: "MC7530CA", intercept: strict });
+    const bands = zwrtRouter({ model: "MC7530", intercept: strict });
     const nr = await lock(bands, { nr: [78] });
     assert.deepEqual([nr.readback, forms(nr)], ["match", ["type-0:refused", "sa-list:refused", "type-sa:refused", "type-0-zmode0:applied"]]);
-    const mode = zwrtRouter({ model: "MC7530CA", intercept: strict });
+    const mode = zwrtRouter({ model: "MC7530", intercept: strict });
     await mode.client.withSession((s) => s.identify());
     const wcdma = newCheck();
     await mode.client.withSession((s) => cellularOf(s).setNetworkMode("wcdma", wcdma, noWait));
@@ -517,14 +960,14 @@ describe("zte-zwrt: a write the router denies as FengSui sends it", () => {
   });
 
   it("goes out again also where the router refused another form for another reason", async () => {
-    const r = zwrtRouter({ model: "MC7530CA", intercept: (call, headers) => (call.method === "nwinfo_set_sa_bandlock" || call.args["nr5g_type"] === "SA" ? REFUSED : strict(call, headers)) });
+    const r = zwrtRouter({ model: "MC7530", intercept: (call, headers) => (call.method === "nwinfo_set_sa_bandlock" || call.args["nr5g_type"] === "SA" ? REFUSED : strict(call, headers)) });
     const check = await lock(r, { nr: [78] });
     assert.deepEqual([check.readback, forms(check)], ["match", ["type-0:refused", "sa-list:refused", "type-sa:refused", "type-0-zmode0:applied"]]);
   });
 
   it("does not follow another refusal, nor one that is the session's own end", async () => {
-    const other = zwrtRouter({ model: "MC7530CA", intercept: (call) => (call.method === "nwinfo_lock_nr_cell" ? REFUSED : undefined) });
-    const stale = zwrtRouter({ model: "MC7530CA", intercept: (call) => (call.object === "zte_nwinfo_api" ? DENIED : undefined) });
+    const other = zwrtRouter({ model: "MC7530", intercept: (call) => (call.method === "nwinfo_lock_nr_cell" ? REFUSED : undefined) });
+    const stale = zwrtRouter({ model: "MC7530", intercept: (call) => (call.object === "zte_nwinfo_api" ? DENIED : undefined) });
     for (const r of [other, stale]) {
       await refusal(r.client.withSession((s) => s.setCellLock({ rat: "NR", band: 78, arfcn: 650000, pci: 142, scsKhz: 30 }, newCheck())));
       assert.equal(writes(r.calls).length, 1);
@@ -539,7 +982,7 @@ describe("zte-zwrt: a write the router denies as FengSui sends it", () => {
   });
 
   it("starts with the headers the next time", async () => {
-    const r = zwrtRouter({ model: "MC7530CA", intercept: strict });
+    const r = zwrtRouter({ model: "MC7530", intercept: strict });
     const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
     try {
       const cell = { rat: "NR", band: 78, arfcn: 650000, pci: 142, scsKhz: 30 } as const;
@@ -719,7 +1162,7 @@ describe("zte-zwrt: what a run of forms says and keeps", () => {
   it("sends no further form once the owner has switched the write off, nor the same one with the headers", async () => {
     for (const answer of [IGNORED, DENIED]) {
       let off = false;
-      const r = zwrtRouter({ model: "MC7530CA", intercept: (call) => {
+      const r = zwrtRouter({ model: "MC7530", intercept: (call) => {
         if (answer === DENIED && call.args["nr5g_type"] === "SA") off = true;
         return /bandlock/.test(call.method) ? answer : undefined;
       } });

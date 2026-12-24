@@ -115,7 +115,7 @@ order: 23
 
 [Kajkac 的中兴集成](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo) 记录了 G5 系列怎样统计 Wi-Fi 设备和读取列表的最后一页。
 
-感谢 [MC7500 的接口记录](https://github.com/OurKode/ZTE-MC7500)说明 LTE 十进制掩码和 CPU 温度单位。
+感谢 [MC7500 的接口记录](https://github.com/OurKode/ZTE-MC7500)说明 LTE 十进制掩码、CPU 温度单位和 MC7500 射频写入之前的开发者选项登录。
 
 感谢 [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs)：烽燧为中兴 zWRT 接口的短信、手动选网、锁频段、载波、联网状态与接入点做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 

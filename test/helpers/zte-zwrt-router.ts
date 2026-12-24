@@ -69,7 +69,9 @@ export interface ZwrtRouterOptions {
   /** The seconds `system.info` says the router has been up (left out: the web role may not call it). */
   uptimeSec?: number;
   /** What the router's unlock leaves in the band lists (default: empty, as if every band). */
-  everyBand?: { lte: string; nr: string };
+  everyBand?: { lte: string; nr: string; nsa?: string };
+  /** The unlock opens the separate NSA list too (default: that list keeps what it held). */
+  resetOpensNsa?: boolean;
   /** Override the cell a modem reports after a lock or reset. Null drops the field. */
   reportedNrLock?: string | null;
   /** The connected devices (left out: a firmware without the lists). */
@@ -264,7 +266,8 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       return reply({ result: 0 });
     }
     if (method === "nwinfo_set_lte_ext_band") netinfo["lte_band"] = String(args["lte_band"]);
-    if (method === "nwinfo_set_nrbandlock") netinfo["nr5g_sa_band_lock"] = String(args["nr5g_band"]);
+    // Type 1 is the separate NSA list; every other type is the SA one
+    if (method === "nwinfo_set_nrbandlock") netinfo[args["nr5g_type"] === "1" ? "nr5g_nsa_band_lock" : "nr5g_sa_band_lock"] = String(args["nr5g_band"]);
     if (method === "nwinfo_set_sa_bandlock") netinfo["nr5g_sa_band_lock"] = String(args["nr5g_sa_band_lock"]);
     if (method === "nwinfo_set_netselect") {
       if (args["net_select"] !== undefined) netinfo["net_select"] = String(args["net_select"]);
@@ -309,6 +312,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
       netinfo["lte_band"] = opts.everyBand?.lte ?? "";
       netinfo["lte_band_lock"] = "";
       netinfo["nr5g_sa_band_lock"] = opts.everyBand?.nr ?? "";
+      if (opts.resetOpensNsa) netinfo["nr5g_nsa_band_lock"] = opts.everyBand?.nsa ?? "";
       netinfo["lock_nr_cell"] = "0,0,0";
     }
     if ((method === "nwinfo_reset_band_cell_setting" || method === "nwinfo_lock_nr_cell") && opts.reportedNrLock !== undefined) {

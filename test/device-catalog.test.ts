@@ -355,6 +355,42 @@ describe("the supported devices guide page", () => {
     assert.deepEqual(DEVICE_CATALOG.filter((e) => e.section === "nradio" && routerVariant("nradio", undefined, e.model) === null).map((e) => e.model), ["C2000 Max", "C2000 Pro"]);
   });
 
+  it("lists the newer ZTE models that speak zWRT alone, under the names their routers report, with what is on record of each", () => {
+    const zh = supportedDevicesSection("zh-CN");
+    const en = supportedDevicesSection("en");
+    for (const [code, shown, form] of [
+      ["MC7500", "G5 Plus (MC7500)", "outdoor"],
+      ["MC7520", "G5 Max (MC7520)", "outdoor"],
+      ["MC7530CA", "G5 Max (MC7530CA)", "outdoor"],
+      ["MC8532B", "G5 Pro (MC8532B)", "indoor"],
+      ["G5TC", "G5TC (MC7523)", "indoor"],
+      ["MC7523", "G5TC (MC7523)", "indoor"],
+    ] as const) {
+      const found = findCatalogModel("zte-zwrt", code);
+      assert.ok(found, code);
+      assert.deepEqual([displayName(found), found.form, found.families], [shown, form, ["zte-zwrt"]], code);
+      assert.equal(findCatalogModel("zte-goform", code), null, `${code} is on record with this interface alone`);
+    }
+    // ZTE's own guide names the MC7510 "G5F(MC7510)", an outdoor unit; it was listed without its code
+    const g5f = findCatalogModel("zte-zwrt", "MC7510");
+    assert.deepEqual(g5f && [displayName(g5f), g5f.form], ["G5F (MC7510)", "outdoor"]);
+    assert.equal(findCatalogModel("zte-zwrt", "G51F"), g5f);
+    // The names two models share still find the one that was listed first
+    assert.equal(findCatalogModel("zte-zwrt", "G5 Pro")?.code, "MC8512");
+    // Nobody verified any of them: ? but for what the record says otherwise
+    assert.equal(supportMark("zte-zwrt", "MC8532B", "telemetry"), "?");
+    assert.equal(supportMark("zte-zwrt", "MC7530CA", "bandLock"), "?");
+    assert.equal(supportMark("zte-zwrt", "MC7520", "neighbors"), "△");
+    assert.equal(supportMark("zte-zwrt", "MC7530CA", "neighbors"), "?");
+    assert.equal(supportMark("zte-zwrt", "G5TC", "operatorSelect"), "△");
+    assert.equal(supportMark("zte-zwrt", "G5TC", "bandLock"), "△");
+    assert.match(en, /firmware B11 refuses all the nearby-cell calls[^\n]*\(G5 Max \(MC7520\)\)/);
+    assert.match(zh, /B11 固件拒绝附近基站的全部接口[^\n]*（G5 Max \(MC7520\)）/);
+    assert.match(en, /search for operators in a 5G mode[^\n]*\(G5TC \(MC7523\)\)/);
+    assert.match(en, /the developer one[^\n]*\(G5 Plus \(MC7500\)\)/);
+    assert.match(en, /about 20 seconds[^\n]*\(G5F \(MC7510\)\)/);
+  });
+
   it("names both interfaces of a ZTE model that has two, connects through the one detection picks, and marks the other when it is chosen", () => {
     const u60 = DEVICE_CATALOG.find((e) => e.code === "MU5250");
     assert.ok(u60);
