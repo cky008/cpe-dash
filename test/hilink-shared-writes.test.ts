@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { after, before, describe, it } from "node:test";
-import { type EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
+import { EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { CpeControlValidationError } from "../src/cpe-domain.ts";
 import { mergeWriteChecks, newWriteCheck, settleCheck } from "../src/device-access.ts";
 import { validateGenericBandLock } from "../src/control-input.ts";
@@ -330,7 +330,9 @@ describe("HiLink shared writes: router switches", () => {
     assert.equal(differs.readback, "mismatch");
   });
 
-  it("sets the antenna with the H168-383's codes and reads back the setting and the antenna in use", async () => {
+  it("sets the antenna with the H168-383's codes and reads back the setting and the antenna in use", async (t) => {
+    const waits: number[] = [];
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async (ms: number) => { waits.push(ms); });
     const { cpe, session, posts } = router();
     const check = newWriteCheck();
     const { inside } = await session((s) => checkedAntennaMode(s, check, "internal"));
@@ -359,8 +361,10 @@ describe("HiLink shared writes: router switches", () => {
     };
     const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: stuck.cpe.password, fetchImpl, requestTimeoutMs: 2000 });
     const differs = newWriteCheck();
+    assert.deepEqual(waits, [], "ports that agree at once are not waited for");
     await client.withSession((s) => checkedAntennaMode(s, differs, "external"));
     assert.equal(differs.readback, "mismatch");
+    assert.deepEqual(waits, [3000, 3000, 3000, 3000, 3000], "the ports are given a quarter of a minute to follow, then it is a mismatch");
     const unread = newWriteCheck();
     await client.withSession((s) => checkedAntennaMode(s, unread, "auto"));
     assert.deepEqual([unread.readback, unread.reason], ["unknown", "unreadable"]);
@@ -375,6 +379,86 @@ describe("HiLink shared writes: router switches", () => {
     const otherClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: other.cpe.password, fetchImpl: otherFetch, requestTimeoutMs: 2000 });
     await assert.rejects(otherClient.withSession((s) => checkedAntennaMode(s, newWriteCheck(), "auto")), /not one of the three/);
     assert.deepEqual(other.posts(), []);
+  });
+
+  it("gives the ports a moment to follow the setting, without writing again (H165-383, #71)", async (t) => {
+    const waits: number[] = [];
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async (ms: number) => { waits.push(ms); });
+    // The setting reads back at once; the ports report the earlier antenna for the first two reads, as the report saw
+    const slow = router();
+    const seen: string[] = [];
+    let portReads = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      const path = new URL(url).pathname;
+      if (path.startsWith("/api/device/antenna")) seen.push(`${init?.method ?? "GET"} ${path}`);
+      if (path === "/api/device/antenna_type") {
+        const port = ++portReads <= 2 ? "1" : "0";
+        return new Response(`<response><antenna1type>${port}</antenna1type><antenna2type>${port}</antenna2type></response>`);
+      }
+      return await slow.cpe.fetchImpl(input, init);
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: slow.cpe.password, fetchImpl, requestTimeoutMs: 2000 });
+    const check = newWriteCheck();
+    await client.withSession((s) => checkedAntennaMode(s, check, "internal"));
+    assert.deepEqual([check.readback, check.reason], ["match", null]);
+    assert.deepEqual(waits, [3000, 3000]);
+    assert.deepEqual(seen, [
+      "GET /api/device/antenna_set_type", "POST /api/device/antenna_set_type", "GET /api/device/antenna_set_type",
+      "GET /api/device/antenna_type", "GET /api/device/antenna_type", "GET /api/device/antenna_type",
+    ]);
+    assert.equal(slow.posts().length, 1, "the write went out once");
+
+    // A port read that fails while waiting does not turn a known mismatch into a pass, nor into unknown
+    const failing = router();
+    let reads = 0;
+    const failingFetch: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url).pathname === "/api/device/antenna_type") {
+        if (++reads > 1) throw new Error("no answer");
+        return new Response("<response><antenna1type>1</antenna1type><antenna2type>1</antenna2type></response>");
+      }
+      return await failing.cpe.fetchImpl(input, init);
+    };
+    const failingClient = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: failing.cpe.password, fetchImpl: failingFetch, requestTimeoutMs: 2000 });
+    const stillOff = newWriteCheck();
+    waits.length = 0;
+    await failingClient.withSession((s) => checkedAntennaMode(s, stillOff, "internal"));
+    assert.equal(stillOff.readback, "mismatch");
+    assert.equal(waits.length, 5);
+
+    // A setting that did not take is a mismatch at once: there is nothing for the ports to follow
+    const ignoring = router({ shared: {}, ignore: true });
+    const refused = newWriteCheck();
+    waits.length = 0;
+    await ignoring.session((s) => checkedAntennaMode(s, refused, "internal"));
+    assert.deepEqual([refused.readback, waits], ["mismatch", []]);
+  });
+
+  it("judges by the ports read last when every later read of them hangs, well inside the session's deadline (#71)", async (t) => {
+    // Time as the session would spend it: the waits, and the timeout of each read that hangs. Nothing really waits here
+    let spentMs = 0;
+    let timeout = { ms: 0, cut: new AbortController() };
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async (ms: number) => { spentMs += ms; });
+    t.mock.method(AbortSignal, "timeout", (ms: number) => { timeout = { ms, cut: new AbortController() }; return timeout.cut.signal; });
+    const { cpe, posts } = router();
+    let reads = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url).pathname !== "/api/device/antenna_type") return await cpe.fetchImpl(input, init);
+      if (++reads === 1) return new Response("<response><antenna1type>1</antenna1type><antenna2type>1</antenna2type></response>");
+      spentMs += timeout.ms;
+      timeout.cut.abort(new DOMException("The operation timed out", "TimeoutError"));
+      throw init?.signal?.reason;
+    };
+    // The request timeout FengSui runs with by default
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl, requestTimeoutMs: 15_000 });
+    const check = newWriteCheck();
+    await client.withSession((s) => checkedAntennaMode(s, check, "internal"));
+    assert.deepEqual([check.readback, check.reason], ["mismatch", "differs"]);
+    assert.equal(reads, 6);
+    assert.equal(posts().length, 1, "the write went out once");
+    assert.ok(spentMs <= 30_000, `the ports took ${spentMs} ms of the session's 90 s`);
   });
 });
 

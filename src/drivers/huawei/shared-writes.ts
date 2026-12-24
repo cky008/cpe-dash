@@ -38,6 +38,14 @@ const ANTENNA_IN_USE = "/api/device/antenna_type";
  * antenna in use shows a router that reads them so.
  */
 const ANTENNA_CODES: Readonly<Record<"auto" | "internal" | "external", string>> = { auto: "0", internal: "1", external: "2" };
+/**
+ * How long the ports get to follow a setting that read back as asked: an H165-383 still reported the
+ * earlier antenna right after the write and the one asked for 13 s later (#71).
+ */
+const ANTENNA_SETTLE_MS = 3_000;
+const ANTENNA_SETTLE_READS = 5;
+/** How long each of those reads may take: with the waits, half a minute at most of a session's 90 s. */
+const ANTENNA_SETTLE_READ_TIMEOUT_MS = 3_000;
 
 /**
  * The HiLink models whose own 4.x web page (`js/lockband.js`) locks 4G bands on `net/lock-freq`, not
@@ -755,8 +763,11 @@ export async function checkedWifi7(session: EphemeralCpeSession, check: WriteChe
  * The antenna with the H168-383's codes (0 auto, 1 internal, 2 external), on a router whose setting
  * reads as one of them, then read back: the setting itself, and where the router reports which
  * antenna each port uses (`antenna1type`, `antenna2type`: 0 internal, 1 external, as PlayFaster
- * measured on an H165-383), that it uses the one asked for. The mix mode some pages offer has no code
- * on record and is never sent, nor is anything to a router whose setting reads as another code.
+ * measured on an H165-383), that it uses the one asked for. The ports can report the earlier antenna
+ * for some seconds after the setting has taken: they are read again, every 3 s and up to 5 times,
+ * before that counts as a mismatch, and the write is never sent again. A read of them that fails or
+ * hangs leaves what was read last. The mix mode some pages offer has no
+ * code on record and is never sent, nor is anything to a router whose setting reads as another code.
  */
 export async function checkedAntennaMode(session: EphemeralCpeSession, check: WriteCheck, mode: AntennaModeName): Promise<{ mode: AntennaModeName; rawCode: number }> {
   if (mode !== "auto" && mode !== "internal" && mode !== "external") throw new CpeControlValidationError(`This router's antenna has no "${String(mode)}" mode: choose auto, internal or external`);
@@ -778,7 +789,14 @@ export async function checkedAntennaMode(session: EphemeralCpeSession, check: Wr
     settleCheck(check, null);
   } else {
     const want = mode === "internal" ? "0" : "1";
-    const ports = inUse === null ? [] : ["antenna1type", "antenna2type"].map((tag) => getXmlTag(inUse ?? "", tag)?.trim()).filter((value): value is string => value === "0" || value === "1");
+    const portsOf = (xml: string | null): string[] => xml === null ? [] : ["antenna1type", "antenna2type"].map((tag) => getXmlTag(xml, tag)?.trim()).filter((value): value is string => value === "0" || value === "1");
+    let ports = portsOf(inUse);
+    for (let read = 0; read < ANTENNA_SETTLE_READS && setting === ANTENNA_CODES[mode] && mode !== "auto" && ports.length > 0 && !ports.every((port) => port === want); read++) {
+      // Cut short only when the session itself is over (its deadline, a stop): the write then fails as a whole, whatever was read
+      try { await session.waitForRadio(ANTENNA_SETTLE_MS); } catch { break; }
+      const again = portsOf(await session.get(ANTENNA_IN_USE, {}, ANTENNA_SETTLE_READ_TIMEOUT_MS).catch(() => null));
+      if (again.length > 0) ports = again;
+    }
     // Without a port report, internal and external cannot be told apart (sources disagree on the codes): unknown
     if (setting === ANTENNA_CODES[mode] && mode !== "auto" && ports.length === 0) settleCheck(check, null);
     else settleCheck(check, setting === ANTENNA_CODES[mode] && (mode === "auto" || ports.every((port) => port === want)));
