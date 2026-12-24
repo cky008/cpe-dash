@@ -173,6 +173,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   /** The new token's permissions, and the token whose permissions are being edited (with the edit so far). */
   let draftPermissions: TokenPermission[] = [...DEFAULT_PERMISSIONS];
   let editing: { id: string; permissions: TokenPermission[] } | null = null;
+  /** The token whose lifetime is being changed, with the choice so far (kept across redraws). */
+  let renewing: { id: string; lifetime: string } | null = null;
   /** Whether the new token gets device identifiers masked. */
   let draftRedact = true;
   let minted: string | null = null;
@@ -1016,16 +1018,76 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         ),
         h("div", { class: "text-[0.6875rem] faint num" }, `…${token.hint} · ${validity} · ${used}`),
         maskingSwitch(token),
+        token.expiryNotice
+          ? tokenNotice(token, "expiry", t(`expiry_${token.expiryNotice}`, { when: new Date(token.expiresAtIso ?? 0).toLocaleString(ctx.tr.locale, { dateStyle: "medium", timeStyle: "short" }) }))
+          : null,
         token.mcpWidened && !expired ? tokenNotice(token, "mcp", mcpWider(token, token.mcpWidened)) : null,
-        editing?.id === token.id ? permissionEditor(token) : null
+        editing?.id === token.id ? permissionEditor(token) : null,
+        renewing?.id === token.id ? lifetimeEditor(token, renewing) : null
       ),
-      editing?.id === token.id
-        ? null
-        : button(t("edit_permissions"), "btn-ghost btn-xs", () => {
-            editing = { id: token.id, permissions: [...token.permissions] };
-            render();
-          }),
-      revoke
+      h(
+        "div",
+        { class: "flex flex-col sm:flex-row items-end" },
+        editing?.id === token.id
+          ? null
+          : button(t("edit_permissions"), "btn-ghost btn-xs", () => {
+              editing = { id: token.id, permissions: [...token.permissions] };
+              renewing = null;
+              render();
+            }),
+        renewing?.id === token.id
+          ? null
+          : button(t("edit_lifetime"), "btn-ghost btn-xs", () => {
+              renewing = { id: token.id, lifetime: String(DEFAULT_LIFETIME_DAYS) };
+              editing = null;
+              render();
+            }),
+        revoke
+      )
+    );
+  };
+
+  const lifetimeSelect = (): HTMLSelectElement => {
+    const select = h(
+      "select",
+      { class: "select select-sm rounded-lg", attrs: { "aria-label": t("lifetime") } },
+      ...LIFETIMES.map((days) =>
+        h("option", { attrs: { value: days === null ? "never" : String(days) } }, days === null ? t("lifetime_never") : days === 1 ? t("lifetime_one_day") : t("lifetime_days", { days }))
+      )
+    );
+    select.value = String(DEFAULT_LIFETIME_DAYS);
+    return select;
+  };
+  const chosenDays = (select: HTMLSelectElement): number | null => (select.value === "never" ? null : Number(select.value));
+
+  /** A new lifetime from now, for a token that expired too: its value stays, so its clients do. */
+  const lifetimeEditor = (token: PublicTokenRecord, edit: { lifetime: string }): HTMLElement => {
+    const select = lifetimeSelect();
+    select.value = edit.lifetime;
+    select.addEventListener("change", () => (edit.lifetime = select.value));
+    const done = (): void => {
+      renewing = null;
+      render();
+    };
+    const save = button(t("save_permissions"), "btn-primary btn-xs", () => {
+      save.disabled = true;
+      void ctx.api
+        .setTokenLifetime(token.id, chosenDays(select))
+        .then(({ record }) => {
+          tokens = tokens?.map((x) => (x.id === token.id ? record : x)) ?? null;
+          ctx.toast(t("switch_saved"), "success");
+          done();
+        })
+        .catch((err: unknown) => {
+          save.disabled = false;
+          fail(err);
+        });
+    });
+    return h(
+      "div",
+      { class: "pt-2 space-y-2", data: { renewing: token.id } },
+      h("div", { class: "text-xs muted" }, t("lifetime_note")),
+      h("div", { class: "flex flex-wrap items-center gap-2" }, select, save, button(t("cancel_edit"), "btn-ghost btn-xs", done))
     );
   };
 
@@ -1126,21 +1188,14 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     const name = input("text", "", "off", t("token_name"));
     name.maxLength = 64;
     name.setAttribute("aria-label", t("token_name"));
-    const lifetime = h(
-      "select",
-      { class: "select select-sm rounded-lg", attrs: { "aria-label": t("lifetime") } },
-      ...LIFETIMES.map((days) =>
-        h("option", { attrs: { value: days === null ? "never" : String(days) } }, days === null ? t("lifetime_never") : days === 1 ? t("lifetime_one_day") : t("lifetime_days", { days }))
-      )
-    );
-    lifetime.value = String(DEFAULT_LIFETIME_DAYS);
+    const lifetime = lifetimeSelect();
     const create = button(t("create_token"), "btn-primary", () => {
       if (!name.value.trim()) {
         ctx.toast(t("token_name_required"), "warning");
         name.focus();
         return;
       }
-      const request = { name: name.value.trim(), permissions: [...draftPermissions], lifetimeDays: lifetime.value === "never" ? null : Number(lifetime.value), redact: draftRedact };
+      const request = { name: name.value.trim(), permissions: [...draftPermissions], lifetimeDays: chosenDays(lifetime), redact: draftRedact };
       create.disabled = true;
       void askUnmask(request.name, request.redact, true)
         .then(async (yes) => {
@@ -1753,6 +1808,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     agentSms = true;
     agentBusy = false;
     editing = null;
+    renewing = null;
     draftPermissions = [...DEFAULT_PERMISSIONS];
     draftRedact = true;
     draft.password = "";

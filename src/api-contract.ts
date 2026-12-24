@@ -182,6 +182,7 @@ export type ApiErrorCode =
   | "METHOD_NOT_ALLOWED"
   | "CSRF_REJECTED"
   | "UNAUTHORIZED"
+  | "TOKEN_EXPIRED"
   | "RATE_LIMITED"
   | "NOT_FOUND"
   | "SMS_DISABLED"
@@ -416,7 +417,7 @@ export interface RevokeTokenResponse {
   record: PublicTokenRecord;
 }
 
-/** `POST /api/console/tokens/permissions` and `…/notice`: the token as it is now (its value is unchanged). */
+/** `POST /api/console/tokens/permissions` `…/lifetime` and `…/notice`: the token as it is now (its value is unchanged). */
 export interface TokenPermissionsResponse {
   ok: true;
   record: PublicTokenRecord;

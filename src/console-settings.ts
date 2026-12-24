@@ -3,6 +3,8 @@ import { type AgentTestRecord, copyAgentTestRecord, isAgentTestRecord } from "./
 import { type BehaviourKey, type BehaviourOverrides, type StoredBehaviour, sanitizeBehaviourOverrides } from "./behaviour-settings.ts";
 import { type McpSwitchConfig, type McpSwitches, type McpSwitchesSeen, OLD_SWITCH_KEYS, keptFromMcp, ownersOldSwitches, readSwitchesSeen, sameSwitches, switchesFromConfig, switchesInForce } from "./mcp-switches.ts";
 import { MAX_TOKENS, TOKEN_PERMISSIONS, type TokenNotice, type TokenPermission, type TokenRequest, type TokenScope, permissionsForScope, scopeForPermissions } from "./console-policy.ts";
+import { type ExpiryAlert, type ExpiryStage, type ExpiryTold, IMPORTED_TOKEN_LIFETIME_DAYS, expiryStage, isNewStage } from "./token-expiry.ts";
+import type { WidenedAlert } from "./token-alerts.ts";
 import { WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
 import { type RouterFamily, routerFamilyOf } from "./router-family.ts";
@@ -95,21 +97,35 @@ export interface TokenRecord {
    * there shows as new; what a running test lent the token is not in it, or ticking that there would not.
    */
   mcpSettled?: TokenPermission[];
+  /** Those of `mcpWidened` its owner was alerted about. */
+  mcpAlerted?: TokenPermission[];
+  /** Only on the API_TOKEN a new install imported: what its owner was told about when it expires. */
+  expiryTold?: ExpiryTold;
 }
 
 /** A token as the console lists it: its masking is always stated. */
-export type PublicTokenRecord = Omit<TokenRecord, "hash" | "redact" | "mcpSettled"> & { redact: boolean };
+export type PublicTokenRecord = Omit<TokenRecord, "hash" | "redact" | "mcpSettled" | "mcpAlerted" | "expiryTold"> & {
+  redact: boolean;
+  /** What there is to tell about when it expires, until its owner has read it. */
+  expiryNotice?: ExpiryStage;
+};
 
 /** What the console may see of a token. Without a setting of its own its identifiers are masked. */
-function publicToken({ hash: _hash, mcpSettled: _settled, mcpWidened, mcpBefore, ...rest }: TokenRecord): PublicTokenRecord {
-  const told = mcpWidened?.length ? { mcpWidened: [...mcpWidened], mcpBefore: rest.permissions.filter((permission) => mcpBefore?.includes(permission)) } : {};
-  return { ...rest, permissions: [...rest.permissions], redact: rest.redact !== false, ...told };
+function publicToken({ hash: _hash, mcpSettled: _settled, mcpAlerted: _alerted, mcpWidened, mcpBefore, expiryTold, ...rest }: TokenRecord, nowMs: number): PublicTokenRecord {
+  const stage = expiryTold ? expiryStage(rest.expiresAtIso, nowMs) : null;
+  return {
+    ...rest,
+    permissions: [...rest.permissions],
+    redact: rest.redact !== false,
+    ...(mcpWidened?.length ? { mcpWidened: [...mcpWidened], mcpBefore: rest.permissions.filter((permission) => mcpBefore?.includes(permission)) } : {}),
+    ...(stage && isNewStage(stage, expiryTold?.read ?? null) ? { expiryNotice: stage } : {}),
+  };
 }
 
 /**
  * What the API_TOKEN imported from `.env` on a first start may do, through REST and MCP alike:
- * everything (the owner's decision, 2026-12-24, together with a short lifetime for it). MCP writes
- * used to be off on a new install whatever this token had.
+ * everything (the owner's decision, 2026-12-24, together with `IMPORTED_TOKEN_LIFETIME_DAYS`). MCP
+ * writes used to be off on a new install whatever this token had.
  */
 export function importedTokenPermissions(): TokenPermission[] {
   return permissionsForScope("full");
@@ -303,6 +319,7 @@ function settle(token: TokenRecord, lent: ReadonlyArray<TokenPermission>, widene
   delete token.mcpWidened;
   delete token.mcpBefore;
   if (widened.length > 0) Object.assign(token, { mcpWidened: widened, mcpBefore: before ?? [] });
+  else delete token.mcpAlerted;
 }
 
 function defaultState(): PersistedConsoleSettings {
@@ -403,8 +420,8 @@ export class ConsoleSettings {
       const own = token.permissions.filter((permission) => !lent.includes(permission));
       const added = own.filter((permission) => !settled.includes(permission));
       if (added.length === 0 && kept.every((permission) => own.includes(permission)) && settled.length === own.length) continue;
-      const live = token.expiresAtIso === null || Date.parse(token.expiresAtIso) > this.#now();
-      const widened = own.filter((permission) => kept.includes(permission) || (live && added.includes(permission) && keptFromMcp(permission, used)));
+      // An expired one too: renewed, it works again (the console says it only on a token that works)
+      const widened = own.filter((permission) => kept.includes(permission) || (added.includes(permission) && keptFromMcp(permission, used)));
       // With a notice still unread, what was settled since is what its owner ticked here: no part of "before"
       const could = kept.length > 0 && Array.isArray(token.mcpBefore) ? [...token.mcpBefore, ...added] : own;
       settle(token, lent, widened, own.filter((permission) => could.includes(permission) && !widened.includes(permission)));
@@ -418,9 +435,12 @@ export class ConsoleSettings {
    * First start: carry the `.env` setup over, so nothing changes for an existing install. The router
    * connection comes from CPE_*; API_TOKEN (CPE_PASSWORD when unset) becomes the console password
    * and, like API_TOKEN_READONLY, a token existing clients keep using until it is revoked. Their
-   * identifiers are masked as REDACT_SENSITIVE_IN_API says.
+   * identifiers are masked as REDACT_SENSITIVE_IN_API says. On a new `install` (src/fresh-install.ts)
+   * API_TOKEN expires after `IMPORTED_TOKEN_LIFETIME_DAYS` as a token and its owner is told. An earlier
+   * one, from before there was a `settings.json` or with one that could not be read, keeps it for good,
+   * and is told what its tokens can do more through MCP than `.env`'s old switches let them.
    */
-  importFromEnv(config: Pick<AppConfig, "cpeUrl" | "cpeUsername" | "cpePassword" | "apiToken" | "apiTokenReadonly"> & Partial<Pick<AppConfig, "redactSensitiveInApi"> & McpSwitchConfig>): void {
+  importFromEnv(config: Pick<AppConfig, "cpeUrl" | "cpeUsername" | "cpePassword" | "apiToken" | "apiTokenReadonly"> & Partial<Pick<AppConfig, "redactSensitiveInApi"> & McpSwitchConfig>, opts: { install?: "new" | "earlier" } = {}): void {
     const redact = config.redactSensitiveInApi ?? true;
     const nowIso = new Date(this.#now()).toISOString();
     const state = defaultState();
@@ -429,15 +449,19 @@ export class ConsoleSettings {
       state.loginHash = hashLoginSync(config.apiToken, this.#cost);
       state.loginChangedAtIso = nowIso;
       state.loginFromEnv = true;
-      state.tokens.push(this.#record("API_TOKEN (.env)", importedTokenPermissions(), config.apiToken, nowIso, null, redact, true));
+      const lifetimeDays = opts.install === "new" ? IMPORTED_TOKEN_LIFETIME_DAYS : null;
+      const token = this.#record("API_TOKEN (.env)", importedTokenPermissions(), config.apiToken, nowIso, this.#expiry(lifetimeDays), redact, true);
+      if (opts.install === "new") token.expiryTold = { alerted: null, read: null };
+      state.tokens.push(token);
     }
     if (config.apiTokenReadonly) state.tokens.push(this.#record("API_TOKEN_READONLY (.env)", permissionsForScope("read"), config.apiTokenReadonly, nowIso, null, redact, true));
     state.reviewPending = state.cpe !== null || state.loginHash !== null;
-    // Nothing was kept from these tokens before, so there is nothing to tell: only a later return from an older version is compared
     const env = switchesFromConfig(config) ?? { writes: false, access: false, sms: "read" };
-    state.mcpSwitches = { env, used: env };
+    // Nothing was kept from the tokens of a new install, so there is nothing to tell: only a later return from an older version is compared
+    if (opts.install !== "earlier") state.mcpSwitches = { env, used: env };
     this.#state = state;
     this.#reindex();
+    if (opts.install === "earlier") this.#compareMcp(env);
   }
 
   rotateEncryptionKey(cipher: StorageCipher): void {
@@ -715,25 +739,32 @@ export class ConsoleSettings {
     };
   }
 
+  #public(token: TokenRecord): PublicTokenRecord {
+    return publicToken(token, this.#now());
+  }
+
+  /** When a lifetime that starts now ends. */
+  #expiry(lifetimeDays: number | null): string | null {
+    return lifetimeDays === null ? null : new Date(this.#now() + lifetimeDays * 86_400_000).toISOString();
+  }
+
   #reindex(): void {
     this.#byHash = new Map(this.#state.tokens.map((t) => [t.hash, t]));
   }
 
   listTokens(): PublicTokenRecord[] {
-    return this.#state.tokens.map(publicToken);
+    return this.#state.tokens.map((token) => this.#public(token));
   }
 
   /** Mint a token with its permissions; the value is returned once and only its hash is kept. */
   createToken(input: TokenRequest): { token: string; record: PublicTokenRecord } {
     if (this.#state.tokens.length >= MAX_TOKENS) throw new Error(`At most ${MAX_TOKENS} tokens; revoke one first`);
-    const nowMs = this.#now();
     const token = `${TOKEN_PREFIX}${crypto.randomBytes(32).toString("base64url")}`;
-    const expiresAtIso = input.lifetimeDays === null ? null : new Date(nowMs + input.lifetimeDays * 86_400_000).toISOString();
-    const record = this.#record(input.name, input.permissions, token, new Date(nowMs).toISOString(), expiresAtIso, input.redact ?? true);
+    const record = this.#record(input.name, input.permissions, token, new Date(this.#now()).toISOString(), this.#expiry(input.lifetimeDays), input.redact ?? true);
     this.#state.tokens.push(record);
     this.#byHash.set(record.hash, record);
     this.#save();
-    return { token, record: publicToken(record) };
+    return { token, record: this.#public(record) };
   }
 
   /** Change what a token may do (it keeps its value, name and lifetime); `null` when there is no such token. */
@@ -745,7 +776,7 @@ export class ConsoleSettings {
     // One its owner unticks is settled for good: ticked again later, it is a choice and not news
     settle(record, lentBy(this.#state.agentTest, id), permissions.filter((permission) => record.mcpWidened?.includes(permission)));
     this.#save();
-    return publicToken(record);
+    return this.#public(record);
   }
 
   /** The owner read a notice on a token: said no more, also after a restart. `null` when there is no such token. */
@@ -756,9 +787,55 @@ export class ConsoleSettings {
       case "mcp":
         settle(record, lentBy(this.#state.agentTest, id), []);
         break;
+      case "expiry":
+        if (record.expiryTold) record.expiryTold.read = expiryStage(record.expiresAtIso, this.#now());
+        break;
     }
     this.#save();
-    return publicToken(record);
+    return this.#public(record);
+  }
+
+  /**
+   * Give a token a new lifetime from now (`null`: until it is revoked). Its value stays, so its clients
+   * go on as they are, and an expired one works again. What was told about the old date is over.
+   */
+  setTokenLifetime(id: string, lifetimeDays: number | null): PublicTokenRecord | null {
+    const record = this.#state.tokens.find((t) => t.id === id);
+    if (!record) return null;
+    record.expiresAtIso = this.#expiry(lifetimeDays);
+    const stage = expiryStage(record.expiresAtIso, this.#now());
+    if (record.expiryTold) record.expiryTold = { alerted: stage, read: stage };
+    this.#save();
+    return this.#public(record);
+  }
+
+  /**
+   * The tokens that can do more through MCP than before, each handed out once (also over a restart). One
+   * that has expired can do nothing: it waits until it is renewed.
+   */
+  takeWidenedAlerts(): WidenedAlert[] {
+    const due: WidenedAlert[] = [];
+    for (const token of this.#state.tokens) {
+      const { name, mcpWidened, mcpAlerted, expiresAtIso } = token;
+      if (!mcpWidened?.some((permission) => !mcpAlerted?.includes(permission)) || expiryStage(expiresAtIso, this.#now()) === "expired") continue;
+      token.mcpAlerted = [...mcpWidened];
+      due.push({ name, widened: [...mcpWidened] });
+    }
+    if (due.length > 0) this.#save();
+    return due;
+  }
+
+  /** The stages its owner is to be alerted about now, each handed out once (also over a restart). */
+  takeExpiryAlerts(): ExpiryAlert[] {
+    const due: ExpiryAlert[] = [];
+    for (const { name, expiresAtIso, expiryTold } of this.#state.tokens) {
+      const stage = expiryStage(expiresAtIso, this.#now());
+      if (!expiryTold || expiresAtIso === null || stage === null || !isNewStage(stage, expiryTold.alerted)) continue;
+      expiryTold.alerted = stage;
+      due.push({ name, expiresAtIso, stage });
+    }
+    if (due.length > 0) this.#save();
+    return due;
   }
 
   /** Mask device identifiers in what a token gets, or stop masking them; `null` when there is no such token. */
@@ -767,7 +844,7 @@ export class ConsoleSettings {
     if (!record) return null;
     record.redact = redact;
     this.#save();
-    return publicToken(record);
+    return this.#public(record);
   }
 
   revokeToken(id: string): PublicTokenRecord | null {
@@ -777,7 +854,7 @@ export class ConsoleSettings {
     if (!removed) return null;
     this.#byHash.delete(removed.hash);
     this.#save();
-    return publicToken(removed);
+    return this.#public(removed);
   }
 
   /** The identity behind a Bearer token, or `null` (unknown, revoked or expired). */
@@ -793,6 +870,12 @@ export class ConsoleSettings {
       this.#save();
     }
     return { tokenId: record.id, name: record.name, scope: record.scope, permissions: [...record.permissions], redact: record.redact !== false, expiresAtMs: record.expiresAtIso === null ? null : Date.parse(record.expiresAtIso) };
+  }
+
+  /** Whether a Bearer value is a token's that has expired: its client is told so, not that the token is wrong. */
+  bearerExpired(token: string): boolean {
+    const record = token ? this.#byHash.get(sha256Hex(token)) : undefined;
+    return record !== undefined && expiryStage(record.expiresAtIso, this.#now()) === "expired";
   }
 
   /**
@@ -837,9 +920,10 @@ export class ConsoleSettings {
     if (where === "private" && this.#matchCode("pair-group", secret, false)) return { outcome: "group-only", tokenId: null };
     if (this.consumeCode("pair-group", secret)) return { outcome: "linked", tokenId: null };
     if (this.consumeCode("pair", secret)) return { outcome: where === "private" ? "linked" : "private-only", tokenId: null };
-    const identity = this.resolveBearer(secret);
-    const record = identity?.scope === "full" ? this.#state.tokens.find((t) => t.id === identity.tokenId) : undefined;
-    if (!record) return { outcome: "invalid", tokenId: null };
+    const live = this.resolveBearer(secret) !== null;
+    const record = this.#byHash.get(sha256Hex(secret));
+    // One that expired links nothing, yet a group that saw it is remembered: its owner may renew it
+    if (record?.scope !== "full" || (!live && where === "private")) return { outcome: "invalid", tokenId: null };
     if (where === "group") {
       record.telegramExposedAtIso ??= new Date(this.#now()).toISOString();
       this.#save();

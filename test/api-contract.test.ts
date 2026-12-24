@@ -25,6 +25,7 @@ describe("REST / SSE contract module", () => {
       METHOD_NOT_ALLOWED: true,
       CSRF_REJECTED: true,
       UNAUTHORIZED: true,
+      TOKEN_EXPIRED: true,
       RATE_LIMITED: true,
       NOT_FOUND: true,
       SMS_DISABLED: true,

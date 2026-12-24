@@ -2,6 +2,8 @@ import { AccessTimers } from "./access-timers.ts";
 import type { CertificateTrust, RouterCertificate } from "./router-trust.ts";
 import path from "node:path";
 import { AgentTestService } from "./agent-test-service.ts";
+import { isFreshInstall } from "./fresh-install.ts";
+import { TokenAlerts } from "./token-alerts.ts";
 import { AlertEngine } from "./alert-engine.ts";
 import { AuditLog, runAsActor } from "./audit-log.ts";
 import { type BehaviourValues, behaviourFromConfig, resolveBehaviour } from "./behaviour-settings.ts";
@@ -146,7 +148,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   // First start with this store: carry the .env setup over once; the console is authoritative after
   const settings = new ConsoleSettings({ filePath: config.settingsFile, cipher, ...(options.scryptCost ? { scryptCost: options.scryptCost } : {}) });
   if (!settings.load(config)) {
-    settings.importFromEnv(config);
+    settings.importFromEnv(config, { install: isFreshInstall(config) ? "new" : "earlier" });
     void settings.flush().catch(() => undefined);
   }
   const audit = new AuditLog({ filePath: config.auditFile, cipher });
@@ -431,6 +433,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     onTokenChanged: (tokenId) => sseBus.disconnectByTokenId(tokenId),
   });
 
+  const tokenAlerts = new TokenAlerts(settings, scheduler);
+
   let telegramState: TelegramStateStore | null = null;
   let telegramBot: TelegramBot | null = null;
   if (telegramApi) {
@@ -631,6 +635,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       accessTimers.start();
       wanProbe?.start();
       agentTest.start();
+      tokenAlerts.start();
       if (quarantined.length > 0) {
         const files = quarantined.join(", ");
         scheduler.raiseAlert({
@@ -667,6 +672,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
       await step(() => notificationHub?.stop());
       await step(() => alertEngine.stop());
       await step(() => agentTest.stop());
+      await step(() => tokenAlerts.stop());
       // No new automatic write starts; one in flight ends with the scheduler below
       sms?.forwarding.stop();
       wanProbe?.stop();

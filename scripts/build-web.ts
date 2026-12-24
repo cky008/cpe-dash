@@ -83,6 +83,8 @@ const DEMO_CSP =
 // 700.5 KiB, most of it the registry's and the catalogue's text, which the
 // demo carries with the daemon's services: its cap is 704 KiB. The console is
 // at 339.1 KiB under its 340.
+// Tokens that expire and can be renewed, with their notices, come with those
+// services and bring the demo to 703.5 KiB; the console is at 339.1 KiB.
 // These are the sizes CI measures, with the zlib a Node from nodejs.org carries.
 // A Node linked against the system's zlib (Homebrew's is) reports about 2 KiB
 // and 4 KiB less. Keep counting all lazy code.

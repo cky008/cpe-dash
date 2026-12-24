@@ -15,6 +15,7 @@
     "submit": "Sign In",
     "logout": "Sign Out",
     "unauthorized": "Unauthorized or invalid access token",
+    "token_expired": "This token has expired. Renew it in the console under FengSui settings → Tokens & AI: its value stays the same, so nothing changes for its clients",
     "csrf_rejected": "CSRF security check failed; please refresh and retry",
     "rate_limited": "Too many attempts; please retry in {seconds}s",
     "session_note": "FengSui logs in to the router only for the moment it reads (a few tens of milliseconds) and never holds http://192.168.8.1"
@@ -194,6 +195,11 @@
     "model_unverified": "The router reports {model}. Protocol verification covers {verified}. Check the results for each feature under FengSui settings → Device. The writes FengSui implements for this model are available by default, each request sent once and read back. Some still need a device check. You can turn writes off one at a time.",
     "firmware_unverified": "The router reports {model} firmware {version}, but FengSui's protocol is verified on {verified} only: locks, access control and SMS writes may not work. With Telegram configured, the notification comes with a prompt to hand to a coding agent (such as Claude Code) to check the build",
     "write_readback_mismatch": "The write {action} on {model} reads back differently: {reason}. The router may not have applied it; FengSui settings → Device lists the recent write results for a compatibility report",
+    "token_mcp_widened": "After the upgrade, these tokens can do more through MCP. What is new: {items}. If a token should not have something, untick it with its “Permissions” under FengSui settings → Tokens & AI. What tokens may do through REST has not changed",
+    "token_more": "{count} more",
+    "token_imported": "The token “{name}” was imported from .env on the first start. It has all four permissions and expires on {when}. Under FengSui settings → Tokens & AI you can renew it, make it permanent or change its permissions. The console password is not affected",
+    "token_soon": "The token “{name}” expires on {when}, and its clients can no longer connect after that. If you still need it, renew it or make it permanent under FengSui settings → Tokens & AI; its clients stay as they are",
+    "token_expired": "The token “{name}” expired on {when}, and its clients cannot connect now. Renew it or make it permanent under FengSui settings → Tokens & AI and they work again as they are; revoke it if nothing needs it",
     "agent_test_still_on": "What the AI agent test turned on is still on ({model}): {items}. When the test is done, choose “End test” under FengSui settings → Device and FengSui puts back the settings from before it. Once you have seen this in the console's alerts, or chosen “Got it” in Telegram, it is not repeated"
   },
   "form_result": {

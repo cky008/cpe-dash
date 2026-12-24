@@ -100,6 +100,8 @@ Timestamps for sent SMS messages and historical series follow `TZ` in `.env`. Se
 
 The key does not match the encrypted files. Files have not been deleted; they are renamed to `*.unreadable-<time>`. Locate your original key, then recover your data using `rekey` as explained in [Backup and restore](backup.md#change-the-encryption-key).
 
+If the renamed file is `settings.json`, the tokens are imported from `.env` again, permanent and with all four permissions. Check them under FengSui settings → Tokens & AI; see [when the settings cannot be opened](backup.md#settings-unreadable).
+
 ## Still unresolved
 
 - Run diagnostics: `docker exec cpe-dash node dist/cli.js doctor`

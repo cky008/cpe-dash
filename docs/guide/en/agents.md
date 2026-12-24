@@ -124,9 +124,9 @@ Every token can read the router's data. What else it may do, you tick when you c
 A token sees only the tools it may use. Calling another one by name is refused: `TOKEN_NOT_PERMITTED` (naming the missing permission), or `READ_ONLY_TOKEN` when the token may change nothing at all. For an agent that only reads, use a token with no permission ticked.
 
 > [!IMPORTANT]
-> **Upgrading from 1.12.0 or earlier**: the console used to have three switches for MCP alone ("Let agents change the router", "Let agents manage devices' internet access" and "Agents' SMS access"). They are gone; only the token's permissions count. If a switch was off, an old token with write permissions can now make changes directly through MCP as well (still only with `confirm: true`). Each token that can do more now has a notice under FengSui settings → Tokens & AI that says what it could do before and what it can do now. Untick what you don't want with its "Permissions". The notice stays until you choose "Got it" or untick what was added.
+> **Upgrading from 1.12.0 or earlier**: the console used to have three switches for MCP alone ("Let agents change the router", "Let agents manage devices' internet access" and "Agents' SMS access"). They are gone; only the token's permissions count. If a switch was off, an old token with write permissions can now make changes directly through MCP as well (still only with `confirm: true`). Each token that can do more now has a notice under FengSui settings → Tokens & AI that says what it could do before and what it can do now. Untick what you don't want with its "Permissions". The alerts list them too, and go to Telegram or your webhook if you set them up. The notice on the token stays until you choose "Got it" or untick what was added.
 
-The `API_TOKEN` imported from `.env` on the first start has all four permissions, through MCP too. For an agent, make another token and tick only what it needs.
+The `API_TOKEN` imported from `.env` on the first start has all four permissions, through MCP too. On a new install it works for 7 days unless you renew it or make it permanent; see [When a token expires](security.md#token-expiry). For an agent, make another token and tick only what it needs.
 
 ### `{ "confirm": true }` on every call
 

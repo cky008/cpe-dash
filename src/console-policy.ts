@@ -68,11 +68,20 @@ export function readTokenMasking(raw: unknown): boolean {
   return raw;
 }
 
+/** How long a token works from now, in days; `null`: until it is revoked. */
+export function readTokenLifetime(raw: unknown): number | null {
+  if (raw === null) return null;
+  const days = TOKEN_LIFETIMES_DAYS.find((known) => known === raw);
+  if (days === undefined) throw new CpeControlValidationError(`"lifetimeDays" must be one of ${TOKEN_LIFETIMES_DAYS.join(", ")} or null`);
+  return days;
+}
+
 /**
  * What the console tells about one token, on that token, until its owner has read it or acted on it.
- * `mcp`: it can do more through MCP than before the upgrade.
+ * `mcp`: it can do more through MCP than before the upgrade. `expiry`: a new install imported it, and
+ * it expires (src/token-expiry.ts).
  */
-export const TOKEN_NOTICES = ["mcp"] as const;
+export const TOKEN_NOTICES = ["mcp", "expiry"] as const;
 export type TokenNotice = (typeof TOKEN_NOTICES)[number];
 
 export function readTokenNotice(raw: unknown): TokenNotice {
@@ -105,8 +114,5 @@ export function readTokenRequest(body: Readonly<Record<string, unknown>>): Requi
     if (scope !== "full" && scope !== "read") throw new CpeControlValidationError('Give "permissions" (or "scope": "full" or "read")');
     permissions = permissionsForScope(scope);
   }
-  const lifetime = body["lifetimeDays"];
-  const lifetimeDays = lifetime === null ? null : (TOKEN_LIFETIMES_DAYS as ReadonlyArray<unknown>).includes(lifetime) ? (lifetime as number) : undefined;
-  if (lifetimeDays === undefined) throw new CpeControlValidationError(`"lifetimeDays" must be one of ${TOKEN_LIFETIMES_DAYS.join(", ")} or null`);
-  return { name, permissions, lifetimeDays, redact: body["redact"] === undefined ? true : readTokenMasking(body["redact"]) };
+  return { name, permissions, lifetimeDays: readTokenLifetime(body["lifetimeDays"]), redact: body["redact"] === undefined ? true : readTokenMasking(body["redact"]) };
 }

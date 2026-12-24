@@ -66,9 +66,12 @@ cpe-dash/
 │   ├── agent-test.ts       # 零依赖：一键开始 AI 智能体测试的规则（要改的设置与可选的短信、测试覆盖哪些实验性写入（在 features.ts 里标出：智能体的工具能写的，SIM PIN、Wi-Fi 名单与上网时段除外；H168-383 上已验证的写入不测）、哪些写入要先问用户、提示词里点名的 MCP 工具与各自对应的读取分区或功能（测试保证与操作登记一致）、智能体令牌缺的权限、结束时只恢复还保持测试样子的、提醒时间与「全部通过」；守护进程、控制台与在线演示同一实现）
 │   ├── agent-test-service.ts # 守护进程：一键开始 / 结束测试、记下哪个令牌在调用 MCP、每分钟检查并发出 AGENT_TEST_STILL_ON 提醒（控制台看过或 Telegram「知道了」后停止）
 │   ├── endpoint-discovery.ts   # 零依赖：智能体的只读接口探查（probe_router_endpoints）：路径校验、会话接口与会改动路由器的路径直接拒绝、烽燧已用的接口清单（测试与协议模块对齐）、只留结构的结果
-│   ├── console-settings.ts # 控制台管理的加密设置：路由器连接（含用户信任的路由器证书指纹）、登录密码（scrypt）、令牌（SHA-256，可过期 / 撤销）、一次性设置 / 重置 / 绑定码、被关闭的实验性写入（按型号 + 功能）；首次启动从 .env 导入一次（导入的 API_TOKEN 给哪些权限只在 importedTokenPermissions 一处）；令牌上要告诉主人的事（mcpWidened：升级后经 MCP 多了哪些权限）也在这里，看过才去掉
+│   ├── console-settings.ts # 控制台管理的加密设置：路由器连接（含用户信任的路由器证书指纹）、登录密码（scrypt）、令牌（SHA-256，可过期 / 撤销）、一次性设置 / 重置 / 绑定码、被关闭的实验性写入（按型号 + 功能）；首次启动从 .env 导入一次（导入的 API_TOKEN 给哪些权限只在 importedTokenPermissions 一处）；令牌可以续期或改有效期，值不变；令牌上要告诉主人的事（mcpWidened：升级后经 MCP 多了哪些权限；expiryTold：到期提示说到哪一步）也在这里，看过才去掉
+│   ├── token-expiry.ts     # 零依赖：导入的 API_TOKEN 的期限（IMPORTED_TOKEN_LIFETIME_DAYS）和到期提示的几步（导入时、到期前 1 天、到期后）
+│   ├── token-alerts.ts     # 令牌上的提示同时发成告警，每件事只发一次：TOKEN_MCP_WIDENED（升级后经 MCP 权限变大）、TOKEN_EXPIRY（导入的令牌的期限）
+│   ├── fresh-install.ts    # 是不是全新安装：数据目录不存在或是空的才算，拿不准按已有的安装算（令牌永久有效）
 │   ├── mcp-switches.ts     # 零依赖：1.12.0 及更早版本只管 MCP 的三个开关原来的规则，只用来算哪些令牌经 MCP 的权限变大了，不拦任何调用；旧值原样留在 settings.json，退回 1.12.0 照旧生效
-│   ├── http-settings.ts    # /api/console/*：先测后存的路由器连接（HTTPS 路由器先看证书：没人担保又没被信任的、或和已信任的不是同一张，就带着证书摘要失败，不发任何请求）、改密码、令牌（权限、脱敏、撤销、看过令牌上的提示）、Telegram 绑定码、开关（只接受控制台 Cookie 会话）
+│   ├── http-settings.ts    # /api/console/*：先测后存的路由器连接（HTTPS 路由器先看证书：没人担保又没被信任的、或和已信任的不是同一张，就带着证书摘要失败，不发任何请求）、改密码、令牌（权限、有效期、脱敏、撤销、看过令牌上的提示）、Telegram 绑定码、开关（只接受控制台 Cookie 会话）
 │   ├── sign-in.ts          # 密码之外的登录方式的规则与存储形状（没有 I/O）：GitHub / Cloudflare Access 的设置怎样才算合法、绑定的身份（一个主人，不分来源、不限个数）、免登录的网段（默认只有 Tailscale）、哪项修改会让主人没有任何自己的登录方式（lockoutReason）
 │   ├── sign-in-providers.ts # 外部登录来源各回答一个问题「这是谁」：GitHub（授权码 + PKCE，不要 scope，访问令牌读一次账号 ID 就丢；GitHub App manifest 一键创建应用）、Cloudflare Access 断言（RS256，按设置的团队取公钥，核对 iss / aud / exp / sub）、通用 OpenID Connect（端点来自 issuer 自己的发现文档，核对 ID token 的签名 / iss / aud / exp / nonce）；只走 HTTPS，不跟随重定向
 │   ├── http-sign-in.ts     # 不用密码登录的路由（/api/auth/oauth/github/*、/api/auth/access、/api/auth/open）与 /api/console/sign-in*（设置、绑定 / 移除身份、开关密码登录与免登录）；都落到和密码一样的 Cookie 会话；任何修改都不能把主人锁在外面，重置码（reset-login、Telegram /reset）永远能进
@@ -165,7 +168,7 @@ cpe-dash/
 
 ### 铁律三：纯原生 `.env` 配置规范
 - 所有启动参数与环境调优参数必须统一通过 [`src/config.ts`](src/config.ts) 从项目根目录 `.env`（及环境变量覆盖）加载，严禁在任何业务逻辑或探针脚本中硬编码密码、IP 或路径，且不引入第三方 `dotenv` 包。
-- v1.5.0 起，路由器连接、控制台登录密码与 API 令牌由控制台管理，加密保存在 `settings.json`（[`src/console-settings.ts`](src/console-settings.ts)）：`.env` 中的 `CPE_*` / `API_TOKEN*` 只在首次启动时导入一次。密码只存 scrypt 哈希、令牌只存 SHA-256；任何令牌都不能修改控制台设置。探针脚本仍从 `.env` 读取路由器凭据。
+- v1.5.0 起，路由器连接、控制台登录密码与 API 令牌由控制台管理，加密保存在 `settings.json`（[`src/console-settings.ts`](src/console-settings.ts)）：`.env` 中的 `CPE_*` / `API_TOKEN*` 只在首次启动时导入一次：全新安装导入的 `API_TOKEN` 四项权限全给、7 天后到期，在控制台续期或设为永久，已有的安装保持永久（怎么区分见 [`src/fresh-install.ts`](src/fresh-install.ts)）。密码只存 scrypt 哈希、令牌只存 SHA-256；任何令牌都不能修改控制台设置。探针脚本仍从 `.env` 读取路由器凭据。
 
 ### 铁律四：单管理员会话排他保护与真人在线避让
 - H168-383 固件严格限制**同一时刻仅允许 1 个管理员会话在线**。若后台守护进程持久霸占会话，用户在浏览器打开 `http://192.168.8.1` 登录时将被迫报错或发生会话抢占。

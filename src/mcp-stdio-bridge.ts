@@ -92,7 +92,7 @@ export function attachNdjsonLineReader(
 export interface BridgeHints {
   /** The daemon could not be reached. */
   unreachable: string;
-  /** The daemon refused the token (HTTP 401). */
+  /** The daemon refused the token (HTTP 401); not used for one that expired, where the daemon says what to do. */
   unauthorized?: string;
 }
 
@@ -239,7 +239,7 @@ export class McpStdioBridge implements StdioForwarder {
     const code = typeof payload?.["errorCode"] === "string" ? payload["errorCode"] : "UNEXPECTED_RESPONSE";
     const message = typeof payload?.["message"] === "string" ? payload["message"] : "";
     this.#log(`[fengsui-mcp] daemon rejected the request: HTTP ${res.status} ${code}`);
-    const hint = res.status === 401 && this.#hints.unauthorized ? ` ${this.#hints.unauthorized}` : "";
+    const hint = res.status === 401 && code !== "TOKEN_EXPIRED" && this.#hints.unauthorized ? ` ${this.#hints.unauthorized}` : "";
     return isRequest
       ? rpcError(id, BRIDGE_DAEMON_REJECTED, `FengSui daemon rejected the request (HTTP ${res.status} ${code})${message ? `: ${message}` : ""}${hint}`)
       : null;

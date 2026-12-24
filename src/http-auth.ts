@@ -29,7 +29,7 @@ export interface WebSessionRecord {
 }
 
 /** Outcome of a credential check: `401` for a bad credential, `429` while the bucket is locked out. */
-export type CredentialVerdict = { ok: true } | { ok: false; statusCode: 401 | 429; retrySec?: number };
+export type CredentialVerdict = { ok: true } | { ok: false; statusCode: 401 | 429; retrySec?: number; /** A token that was right until it expired. */ expired?: true };
 
 /** `full`: a full-access token; `readonly`: a read token (reads and read-only refreshes only). */
 export type BearerRole = "full" | "readonly";
@@ -38,6 +38,7 @@ export type BearerRole = "full" | "readonly";
 export interface CredentialDirectory {
   verifyLogin(candidate: string): Promise<boolean>;
   resolveBearer(token: string): BearerIdentity | null;
+  bearerExpired?(token: string): boolean;
 }
 
 function sha256Buffer(input: string): Buffer {
@@ -187,11 +188,16 @@ export class HttpAuthGuard {
     return verdict.ok ? { ok: true } : verdict;
   }
 
-  /** Resolve a Bearer token (unknown, revoked and expired ones fail) through the limiter. */
+  /**
+   * Resolve a Bearer token (unknown, revoked and expired ones fail) through the limiter. An expired token
+   * has the right value, so it is no guess: it counts as no failure, and a client that goes on polling with
+   * it is told each time that it expired and locks nobody at its address out.
+   */
   guardBearerRole(bucketKey: string, authHeader: string): ({ ok: true; role: BearerRole; identity: BearerIdentity }) | Extract<CredentialVerdict, { ok: false }> {
     // "Bearer", whitespace, the token: read without a backtracking pattern (the header is unauthenticated input)
     const token = /^Bearer\s/i.test(authHeader) ? authHeader.slice(6).trim() : "";
     const identity = token ? this.#directory.resolveBearer(token) : null;
+    if (!identity && this.checkBucket(bucketKey) === null && this.#directory.bearerExpired?.(token)) return { ok: false, statusCode: 401, expired: true };
     const verdict = this.guard(bucketKey, identity !== null);
     if (!verdict.ok) return verdict;
     if (!identity) return { ok: false, statusCode: 401 };

@@ -113,3 +113,11 @@ If you reload a changed key through `/api/session/reset-breaker` while FengSui i
 ## If data cannot be opened
 
 If FengSui cannot decrypt a file at startup (due to a typo in the key, file corruption, or a file stored without encryption, see above), it renames the file to `*.unreadable-<time>` in place and triggers a `DATA_QUARANTINED` alert. It **never deletes** your files. Once you locate the original key, restore your data using the `rekey` procedure above.
+
+<a id="settings-unreadable"></a>
+
+**If the file is `settings.json`**, FengSui imports the router connection, the console password and the tokens from `.env` again, as on a first start. Check the permissions and the expiry under FengSui settings → Tokens & AI:
+
+- The imported `API_TOKEN` has all four permissions and never expires, even if it had an expiry, had expired or had been revoked before. Without an `API_TOKEN`, FengSui uses `CPE_PASSWORD`.
+- The token's row may say that it can do more through MCP now. Its "Before" goes by the old switches in `.env`, which may differ from what you had set in the console.
+- Tokens you made in the console are in the file that cannot be opened, and do not work until it is recovered.

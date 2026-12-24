@@ -268,11 +268,12 @@ export async function startDemoDaemon(opts: DemoDaemonOptions): Promise<DemoDaem
     peerDiscoveryEnabled: false,
   };
 
-  // A router of another brand: the connection saved with its family, as the console saves one (no .env names a brand)
-  if (brand) {
+  // The household is no new install: its token does not expire, however long the demo runs. A router of
+  // another brand: the connection saved with its family, as the console saves one (no .env names a brand)
+  if (brand || !fs.existsSync(demoConfig.settingsFile)) {
     const settings = new ConsoleSettings({ filePath: demoConfig.settingsFile, cipher: new StorageCipher(demoConfig.dataEncryptionKey) });
     settings.importFromEnv(demoConfig);
-    settings.setCpe({ ...brand.connection });
+    if (brand) settings.setCpe({ ...brand.connection });
     await settings.flush();
   }
 

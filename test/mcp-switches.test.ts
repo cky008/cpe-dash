@@ -352,10 +352,10 @@ describe("the notice on a token that can do more through MCP", () => {
       assert.deepEqual(notices(await restart(settings)), {}, "and a token made here is one its owner chose too");
     }));
 
-  it("leaves out a token that has expired: it can do nothing", () =>
+  it("marks a token that has expired too: its owner can renew it, and is told then", () =>
     withFile((file) => {
       writeOld(file, [{ ...AGENT, expiresAtIso: "2026-12-10T00:00:00.000Z" }, { ...AGENT, name: "Later", expiresAtIso: "2027-12-10T00:00:00.000Z" }], {});
-      assert.deepEqual(notices(open(file, EVERYTHING_OFF, () => Date.parse("2026-12-24T00:00:00.000Z"))), { Later: ["control", "access"] });
+      assert.deepEqual(notices(open(file, EVERYTHING_OFF, () => Date.parse("2026-12-24T00:00:00.000Z"))), { Agent: ["control", "access"], Later: ["control", "access"] });
     }));
 
   it("is read in the console only, never with a token, and the audit log has it", async () => {

@@ -75,7 +75,8 @@ Have scripts go by `errorCode`, never by `message`: the message may be in Chines
 | :--- | :--- | :--- |
 | 400 / 413 / 415 | `BAD_PAYLOAD` | The body is not a JSON object, is too large, or lacks `Content-Type: application/json` |
 | 400 | `VALIDATION_ERROR` | A parameter is wrong: a band the router does not support, a missing `confirm: true` |
-| 401 | `UNAUTHORIZED` | No token, or a wrong, expired or revoked one |
+| 401 | `UNAUTHORIZED` | No token, or a wrong or revoked one |
+| 401 | `TOKEN_EXPIRED` | The token has expired. Renew it in the console under FengSui settings → Tokens & AI and it works again, with the same value |
 | 403 | `READ_ONLY_TOKEN` | This token may change nothing |
 | 403 | `TOKEN_NOT_PERMITTED` | The token lacks the permission; `permission` names it |
 | 403 | `CONSOLE_ONLY` | Only a signed-in console may do this |

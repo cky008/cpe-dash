@@ -28,6 +28,8 @@ Alerts appear under the bell icon in the console and can also be pushed to you. 
 | `ROLLBACK_WATCH_ENDED` | FengSui was connected to another router while it was still watching a lock or a setting it had changed on the earlier one. It no longer puts that change back: undo it on the earlier router if it cut that router's internet |
 | `FIRMWARE_UNVERIFIED` / `MODEL_UNVERIFIED` | Router firmware was updated, or the model is unverified |
 | `AGENT_TEST_STILL_ON` | What the AI agent test turned on is still on: 3 hours after the test, then once a day, until its writes all pass, you have read a reminder or you end the test; also a system notification while the console is in a background tab, once Browser notifications is turned on in the alerts panel (see [Test with an AI agent](other-routers.md#ai)) |
+| `TOKEN_MCP_WIDENED` | After an upgrade from 1.12.0 or earlier, some tokens can do more through MCP: the alert names them and what is new (see [Token permissions](agents.md#permissions)) |
+| `TOKEN_EXPIRY` | The token a new install imported from `.env`: when it expires (on the first start), then once a day before and once after it has expired (see [When a token expires](security.md#token-expiry)) |
 | `ACCESS_SCHEDULE_PAUSED` | An access schedule needs attention. Check the current list and the schedule under [Access control](devices.md). |
 | `HISTORY_CLEANUP_PENDING` | Some unused history files could not be removed. FengSui retries at the next save. See [Backup and restore](backup.md). |
 | `STORAGE_WRITE_FAILED` | Saving data failed (disk full, read-only, or incorrect permissions) |

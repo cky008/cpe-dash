@@ -204,6 +204,7 @@ const AUDIT_ACTION_KEYS: Readonly<Record<string, SettingsTextKey>> = {
   "telegram.unlink": "audit_action_telegram_unlink",
   "token.create": "audit_action_token_create",
   "token.permissions": "audit_action_token_permissions",
+  "token.lifetime": "audit_action_token_lifetime",
   "token.masking": "audit_action_token_masking",
   "token.revoke": "audit_action_token_revoke",
 };

@@ -256,6 +256,7 @@ describe("web core: endpoint table", () => {
       createToken: ["POST", "/api/console/tokens", { name: "Grafana", permissions: [], lifetimeDays: null, redact: true }],
       setTokenPermissions: ["POST", "/api/console/tokens/permissions", { id: "t1", permissions: ["sms-read", "control"] }],
       setTokenMasking: ["POST", "/api/console/tokens/masking", { id: "t1", redact: false }],
+      setTokenLifetime: ["POST", "/api/console/tokens/lifetime", { id: "t1", lifetimeDays: 30 }],
       readTokenNotice: ["POST", "/api/console/tokens/notice", { id: "t1", notice: "mcp" }],
       revokeToken: ["POST", "/api/console/tokens/revoke", { id: "t1" }],
       pairingCode: ["POST", "/api/console/telegram/pairing-code", { group: true }],
@@ -372,6 +373,7 @@ describe("web core: endpoint table", () => {
     await ep.createToken({ name: "Grafana", permissions: [], lifetimeDays: null, redact: true });
     await ep.setTokenPermissions("t1", ["sms-read", "control"]);
     await ep.setTokenMasking("t1", false);
+    await ep.setTokenLifetime("t1", 30);
     await ep.readTokenNotice("t1", "mcp");
     await ep.revokeToken("t1");
     await ep.pairingCode(true);

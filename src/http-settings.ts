@@ -23,7 +23,7 @@ import type { AuditActor, AuditLog } from "./audit-log.ts";
 import { BEHAVIOUR_ENV, type BehaviourValues, DEFAULT_BEHAVIOUR, describeBehaviour, readBehaviourPatch, resolveBehaviour } from "./behaviour-settings.ts";
 import type { CredentialVerdict } from "./http-auth.ts";
 import { normalizeCpeUrl } from "./config.ts";
-import { describePermissions, readTokenMasking, readTokenNotice, readTokenPermissions, readTokenRequest, validateNewPassword } from "./console-policy.ts";
+import { describePermissions, readTokenLifetime, readTokenMasking, readTokenNotice, readTokenPermissions, readTokenRequest, validateNewPassword } from "./console-policy.ts";
 import { type ConsoleSettings, PAIRING_CODE_TTL_MS } from "./console-settings.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import { switchExperimentalWrite } from "./experimental-switch.ts";
@@ -252,6 +252,20 @@ export class SettingsHttpRoutes {
         this.#opts.disconnectToken(updated.id);
         audit?.record({ action: "token.permissions", outcome: "applied", detail: `${updated.name}: ${describePermissions(permissions)}`, actor: CONSOLE });
         ctx.sendJson(200, { ok: true, record: updated });
+        return true;
+      }
+      case "/api/console/tokens/lifetime": {
+        const body = await ctx.readJsonBody();
+        const lifetimeDays = readTokenLifetime(body["lifetimeDays"]);
+        const renewed = settings.setTokenLifetime(text(body, "id", 64) ?? "", lifetimeDays);
+        if (!renewed) {
+          ctx.sendJson(404, { ok: false, errorCode: "NOT_FOUND", message: "No such token" });
+          return true;
+        }
+        // An open event stream ends when the token did: it reconnects under the new date
+        this.#opts.disconnectToken(renewed.id);
+        audit?.record({ action: "token.lifetime", outcome: "applied", detail: `${renewed.name}: ${lifetimeDays === null ? "never expires" : `${lifetimeDays} d`}`, actor: CONSOLE });
+        ctx.sendJson(200, { ok: true, record: renewed } satisfies TokenPermissionsResponse);
         return true;
       }
       case "/api/console/tokens/notice": {

@@ -198,7 +198,9 @@ export function createEndpoints(api: ApiClient) {
     tokens: () => api.get<TokensResponse>("/api/console/tokens"),
     createToken: (body: { name: string; permissions: TokenPermission[]; lifetimeDays: number | null; redact: boolean }) => api.post<CreateTokenResponse>("/api/console/tokens", body),
     setTokenPermissions: (id: string, permissions: TokenPermission[]) => api.post<TokenPermissionsResponse>("/api/console/tokens/permissions", { id, permissions }),
-    /** The owner read that a token can do more through MCP than before. */
+    /** A new lifetime from now (`null`: until revoked), also for an expired token; its value stays. */
+    setTokenLifetime: (id: string, lifetimeDays: number | null) => api.post<TokenPermissionsResponse>("/api/console/tokens/lifetime", { id, lifetimeDays }),
+    /** The owner read what the console tells about a token. */
     readTokenNotice: (id: string, notice: TokenNotice) => api.post<TokenPermissionsResponse>("/api/console/tokens/notice", { id, notice }),
     setTokenMasking: (id: string, redact: boolean) => api.post<TokenMaskingResponse>("/api/console/tokens/masking", { id, redact }),
     revokeToken: (id: string) => api.post<RevokeTokenResponse>("/api/console/tokens/revoke", { id }),

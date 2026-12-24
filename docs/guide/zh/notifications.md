@@ -28,6 +28,8 @@ order: 10
 | `ROLLBACK_WATCH_ENDED` | 烽燧还在看守之前那台路由器上的一次锁定或设置改动，连接就换成了另一台。这项改动不会再自动改回：它要是让之前那台断了网，请在那台路由器上改回 |
 | `FIRMWARE_UNVERIFIED` / `MODEL_UNVERIFIED` | 路由器固件更新了，或者不是已验证的型号 |
 | `AGENT_TEST_STILL_ON` | AI 智能体测试打开的设置还开着：测完 3 小时后提醒，之后每天一次，直到写入全部通过、你看过提醒或测试结束；控制台开在后台标签页、并且在告警面板里开启了「浏览器提醒」时也弹系统通知（见[用 AI 智能体测试](other-routers.md#ai)） |
+| `TOKEN_MCP_WIDENED` | 从 1.12.0 或更早的版本升级后，有令牌经 MCP 能做的事变多了：告警里写明是哪些令牌、多了什么（见[给令牌勾选权限](agents.md#permissions)） |
+| `TOKEN_EXPIRY` | 全新安装时从 `.env` 导入的令牌：第一次启动时告诉你哪天到期，到期前 1 天和到期后各再提醒一次（见[令牌的有效期](security.md#token-expiry)） |
 | `ACCESS_SCHEDULE_PAUSED` | 定时访问计划已暂停，请在[访问控制](devices.md)检查名单和计划。 |
 | `HISTORY_CLEANUP_PENDING` | 部分旧历史文件暂时无法删除，下次保存时重试。见[备份与恢复](backup.md)。 |
 | `STORAGE_WRITE_FAILED` | 数据保存失败（硬盘满、只读或权限不对） |

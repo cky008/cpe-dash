@@ -37,10 +37,12 @@
      - `sms-write` 允许发送、标为已读、删除、恢复短信和修改通讯录。彻底删除和更改转发只能从控制台操作。
      - 不属于以上任何一项的改动要四项都有（`all`）。
    - **缺权限时**：令牌除 `sms-read` 外什么权限都没有（不能做任何改动），而请求要的不是 `sms-read` 时，返回 `403 READ_ONLY_TOKEN`；其余情况返回 `403 TOKEN_NOT_PERMITTED`，附 `permission`（缺的那一项）。旧的两种范围仍然认：`read` 等于 `["sms-read"]`，`full` 等于全部四项（见 2.8 节）。经 REST 和经 `/mcp`，令牌的权限完全一样；在 `/mcp` 上，令牌只看得到自己能用的工具，直接调用别的工具同样返回 `READ_ONLY_TOKEN` 或 `TOKEN_NOT_PERMITTED`（见 4.3 节）。撤销令牌时，用它打开的 SSE 连接立即断开；有期限的令牌到期时，这些连接同样断开（与控制台会话到期一致）。
-   - **1.12.0 及更早版本只管 MCP 的三个开关**（`agentWrites` / `MCP_ALLOW_MUTATIONS`、`agentAccessControl` / `MCP_ALLOW_ACCESS_CONTROL`、`agentSms` / `MCP_SMS_ACCESS`）已经并进令牌权限，不再拦任何调用（[`src/mcp-switches.ts`](../../src/mcp-switches.ts)）。升级后第一次加载 `settings.json` 时，按开关原来实际生效的值（控制台设过的优先，否则取 `.env`）算出每个令牌经 MCP 多了哪些权限，记在令牌的 `mcpWidened` 里，原来经 MCP 就能做的记在 `mcpBefore` 里（两个都只在有提示时存，主人之后勾的、测试借的不算进去）；`.env` 的三个值只读这一次，记在 `mcpSwitches.env`。旧版本发起的智能体测试还在进行时，按测试之前的值算，测试借给令牌的权限不算。控制台在这个令牌上写明原来和现在，直到主人点「知道了」（`POST /api/console/tokens/notice`）、取消勾选多出来的权限或撤销令牌；重启后还在。已过期的令牌不提示。
-   - **退回 1.12.0**：三个开关的值原样留在 `behaviour` 里，没设过的仍然没有，所以旧版本照旧按它们拦；新加的字段（`mcpSwitches`、令牌的 `mcpWidened`、`mcpBefore` 和 `mcpSettled`）旧版本不看，文件格式号不变。在旧版本里改过开关、或给令牌加过权限再升级回来，会重新算；之后只改 `.env` 不会。
+   - **1.12.0 及更早版本只管 MCP 的三个开关**（`agentWrites` / `MCP_ALLOW_MUTATIONS`、`agentAccessControl` / `MCP_ALLOW_ACCESS_CONTROL`、`agentSms` / `MCP_SMS_ACCESS`）已经并进令牌权限，不再拦任何调用（[`src/mcp-switches.ts`](../../src/mcp-switches.ts)）。升级后第一次加载 `settings.json` 时，按开关原来实际生效的值（控制台设过的优先，否则取 `.env`）算出每个令牌经 MCP 多了哪些权限，记在令牌的 `mcpWidened` 里，原来经 MCP 就能做的记在 `mcpBefore` 里（两个都只在有提示时存，主人之后勾的、测试借的不算进去）；`.env` 的三个值只读这一次，记在 `mcpSwitches.env`。从 1.5.0 之前直接升级、或 `settings.json` 读不出来被隔离时，重新导入的令牌也按 `.env` 的三个值比较；全新安装不比较。旧版本发起的智能体测试还在进行时，按测试之前的值算，测试借给令牌的权限不算。控制台在这个令牌上写明原来和现在，直到主人点「知道了」（`POST /api/console/tokens/notice`）、取消勾选多出来的权限或撤销令牌；重启后还在。已过期的令牌也记下来，续期后才提示。同一件事也发一条 `TOKEN_MCP_WIDENED` 告警。
+   - **退回 1.12.0**：三个开关的值原样留在 `behaviour` 里，没设过的仍然没有，所以旧版本照旧按它们拦；新加的字段（`mcpSwitches`、令牌的 `mcpWidened`、`mcpBefore`、`mcpSettled`、`mcpAlerted` 和 `expiryTold`）旧版本不看，文件格式号不变。在旧版本里改过开关、或给令牌加过权限再升级回来，会重新算；之后只改 `.env` 不会。
    - **任何令牌都不能修改控制台设置**：`/api/console/*` 只接受控制台 Cookie 会话，令牌访问返回 `403 CONSOLE_ONLY`（令牌不能改动签发它的凭据）。
-   - **从 `.env` 升级**：首次启动带 `settings.json` 的版本时，`.env` 中的值只导入一次：`CPE_URL` / `CPE_USERNAME` / `CPE_PASSWORD` 成为路由器连接；`API_TOKEN`（未设置时为 `CPE_PASSWORD`）成为控制台密码，同时与 `API_TOKEN_READONLY` 一起成为名为 `API_TOKEN (.env)` / `API_TOKEN_READONLY (.env)` 的令牌，现有客户端无需改动。此后以控制台为准，`.env` 中这些值被忽略。
+   - **从 `.env` 升级**：首次启动带 `settings.json` 的版本时，`.env` 中的值只导入一次：`CPE_URL` / `CPE_USERNAME` / `CPE_PASSWORD` 成为路由器连接；`API_TOKEN`（未设置时为 `CPE_PASSWORD`）成为控制台密码，同时与 `API_TOKEN_READONLY` 一起成为名为 `API_TOKEN (.env)` / `API_TOKEN_READONLY (.env)` 的令牌，现有客户端无需改动。此后以控制台为准，`.env` 中这些值被忽略；过期或撤销的令牌重启后不会再导入。
+   - **导入的 `API_TOKEN` 有没有期限**：全新安装时四项权限全给，有效期 7 天（`IMPORTED_TOKEN_LIFETIME_DAYS`，[`src/token-expiry.ts`](../../src/token-expiry.ts)）；`API_TOKEN` 没填、拿路由器密码当令牌时一样。`API_TOKEN_READONLY` 不设期限。**全新安装**指各个数据文件所在的目录都不存在或是空的（守护进程自己的锁文件，以及 `.` 或 `@` 开头的名字不算，[`src/fresh-install.ts`](../../src/fresh-install.ts)）：里面有任何别的文件（旧版本的数据、被隔离的文件、备份），或目录读不出来，都按已有的安装处理，令牌永久有效。控制台登录密码不受期限影响。
+   - **到期提示**：只针对这个令牌。导入时、到期前 1 天、到期后各发一条 `TOKEN_EXPIRY` 告警（走现有通知渠道），同时在令牌上显示（`expiryNotice`），直到主人点「知道了」、续期、设为永久或撤销。告警发过哪一步、控制台看过哪一步记在令牌的 `expiryTold` 里，重启不丢、不重复发。改有效期后从新的日期重新算。
    - **全新安装**：`.env` 只需 `DATA_ENCRYPTION_KEY`。守护进程启动时在日志中打印一次性**设置码**（`XXXX-XXXX`，24 小时内有效，重启后换新）；登录页凭设置码设定控制台密码，然后在引导中填写并测试路由器连接。保存之前守护进程不会登录路由器。
 4. **脱敏按令牌生效**：守护进程内部与加密落盘的快照始终保存原值，脱敏只发生在输出边界（[`src/redact.ts`](../../src/redact.ts)）。
    - **Cookie 会话（Web 控制台）始终拿到原值**：前端默认在屏幕上掩码，由用户点眼睛按钮显示（防截图）。
@@ -90,7 +92,8 @@ export interface ApiErrorEnvelope {
     | "BAD_URL"                  // 400: 请求行 URL 无法解析
     | "METHOD_NOT_ALLOWED"       // 405: OPTIONS 预检；/api/* 上除 GET/POST 外的方法；/mcp 非 POST；静态资源非 GET/HEAD
     | "CSRF_REJECTED"            // 403: Cookie 请求缺少 X-Requested-With 或 JSON Content-Type，或 Origin 不匹配
-    | "UNAUTHORIZED"             // 401: 未登录、Cookie 过期或 IP 桶不匹配、Bearer API_TOKEN 错误
+    | "UNAUTHORIZED"             // 401: 未登录、Cookie 过期或 IP 桶不匹配、Bearer 令牌错误或已撤销
+    | "TOKEN_EXPIRED"            // 401: Bearer 令牌已过期，去控制台续期（REST、SSE、/metrics 与 /mcp 都一样；值是对的，不计入鉴权失败限流；这个地址已因别的失败被限流时仍是 429）
     | "RATE_LIMITED"             // 429: 鉴权失败滑动窗口限流（附 retryAfterSec 与 Retry-After 头）
     | "NOT_FOUND"                // 404: 未知 /api/* 路由
     | "SMS_DISABLED"             // 404: /api/sms/* 在 SMS_ENABLED=false 时
@@ -236,7 +239,7 @@ export interface ApiErrorEnvelope {
 类型定义以源码为准：[`LocaleCatalogResponse`](../../src/api-contract.ts)。
 
 #### `GET /api/auth/status`
-携带 `Authorization` 头时按 Bearer 校验（错误令牌计入限流，超限返回 `429`），否则检查 Cookie 会话。
+携带 `Authorization` 头时按 Bearer 校验（错误或已撤销的令牌计入限流，超限返回 `429`；已过期的不计入，答 `401 TOKEN_EXPIRED`），否则检查 Cookie 会话。
 
 类型定义以源码为准：[`AuthStatusResponse`](../../src/api-contract.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
@@ -406,6 +409,8 @@ export type AlertCode =
   | "WRITE_READBACK_MISMATCH"  // warning：任何型号（含 H168-383）上的实验性写入，或 H168-383 上已登记的蜂窝设置写入，回读与写入不一致（重启、重拨为之后的轮询显示没有重启 / 重新连接）；消息只有写操作名、型号与原因，不含写入的取值（见 2.11）
   | "FIRMWARE_UNVERIFIED"      // warning：已验证型号的固件版本（含补丁号）不在 src/firmware.ts 的 VERIFIED_FIRMWARE 中；每个版本一次（持久化），不阻止写操作；Telegram 推送另附一条核对提示词
   | "AGENT_TEST_STILL_ON"      // warning：一键开始的 AI 智能体测试打开的设置还开着（见 2.12）：智能体最后一次测试调用（或开始）3 小时后提醒，之后每天一次；测试覆盖的写入全部回读一致、主人看过提醒（控制台告警列表显示了它，或在 Telegram 点「知道了」）或测试结束后不再提醒。消息列出还开着的设置（型号、设置、令牌名称与权限），不含任何值
+  | "TOKEN_MCP_WIDENED"        // warning：升级后有令牌经 MCP 的权限变大了（见 1.2 节），每个令牌一次（持久化）；已过期的等续期后再发，在控制台看过的不发；消息只有令牌名称和权限的叫法，最多列 10 个
+  | "TOKEN_EXPIRY"             // info / warning：全新安装导入的 API_TOKEN 哪天到期（导入时，info）、1 天内到期、已到期（warning），每步一次（持久化）；消息只有令牌名称和日期
   | "DATA_QUARANTINED"         // critical：启动时有加密数据文件无法用当前密钥解密，已改名为 *.unreadable-<时间戳> 隔离（消息只列文件名）
   | "STORAGE_WRITE_FAILED";    // critical：加密数据文件保存失败（数据卷满、只读或属主不对）：更改只在内存里，重启前若仍不能保存即丢失；同一文件同一原因（如 EACCES / ENOSPC）每小时一次，消息只含文件名与错误码
 ```
@@ -754,10 +759,11 @@ export type AlertCode =
 **HTTPS 路由器的证书**：地址是 `https://` 时，测试先只做一次 TLS 握手、读出路由器出示的证书（不发请求、不发密码）。证书由本机的证书机构担保，就照常测试；否则要 `certFingerprint`（证书的 SHA-256 指纹，64 位十六进制，可带冒号；缺省时已保存的地址用已保存的指纹）与出示的证书一致才继续，测试和之后的每个请求都只发给出示这张证书的路由器。不一致时测试失败，`result.reason` 为 `untrusted_certificate`（还没有信任任何证书）或 `certificate_changed`（和信任的不是同一张），并带 `result.certificate`（`{ fingerprint256, subject, issuer, validFrom, validTo, trusted }`，只有名称与日期，没有密钥）供用户核对；这两种情况下路由器没有收到任何请求。保存成功后 `settings.cpe.certFingerprint` 给出已信任的指纹。运行中路由器换了证书，读写以传输错误 `FENGSUI_CERT_CHANGED` 失败，直到用户重新核对并保存。
 | `POST /api/console/review` | `{}` | 确认从 `.env` 导入的设置，`ConsoleSettingsResponse` |
 | `POST /api/console/password` | `{ current, next }`（`next` 10–256 个字符） | 成功后吊销其他会话；当前密码错误 `403 WRONG_PASSWORD`，并与登录共用同一地址的失败计数：超限后 `429 RATE_LIMITED`（`retryAfterSec`） |
-| `GET /api/console/tokens` | — | `{ ok: true, tokens: PublicTokenRecord[] }`（不含哈希；每个令牌都有布尔值 `redact`：它拿到的设备标识是否遮住；`mcpWidened` 只在有提示要看时出现：升级后它经 MCP 多了的权限，同时带 `mcpBefore`：原来就能做的里现在还勾着的；完整权限令牌曾在 Telegram 群组里用 `/auth` 发出时带 `telegramExposedAtIso`：群成员都看到了它，它从此不能再绑定任何聊天，仍可作令牌使用，控制台提示撤销） |
+| `GET /api/console/tokens` | — | `{ ok: true, tokens: PublicTokenRecord[] }`（不含哈希；每个令牌都有布尔值 `redact`：它拿到的设备标识是否遮住；`mcpWidened` 只在有提示要看时出现：升级后它经 MCP 多了的权限，同时带 `mcpBefore`：原来就能做的里现在还勾着的（已过期的也带着，控制台等它续期后才显示）；`expiryNotice`（`imported` / `soon` / `expired`）只在导入的令牌有到期提示要看时出现；完整权限令牌曾在 Telegram 群组里用 `/auth` 发出时带 `telegramExposedAtIso`：群成员都看到了它，它从此不能再绑定任何聊天，仍可作令牌使用，控制台提示撤销） |
 | `POST /api/console/tokens` | `{ name, permissions: TokenPermission[], lifetimeDays: 1 \| 7 \| 30 \| 90 \| 365 \| null, redact?: boolean }`（`redact` 省略时为 `true`，遮住设备标识，非布尔 `400`；权限自 v1.8.0 起；旧写法 `scope: "read"` 等于 `["sms-read"]`，`"full"` 等于全部四项，仍然接受） | `{ ok: true, token, record }`，`token` 只返回这一次；`record.permissions` 为它的权限，`record.scope` 是给旧版本看的派生值（四项齐全为 `full`，否则 `read`）；上限 50 个 |
 | `POST /api/console/tokens/permissions` | `{ id, permissions: TokenPermission[] }`（v1.8.0；每项为 `"sms-read"`、`"control"`、`"access"`、`"sms-write"` 之一，不重复） | `{ ok: true, record }`：令牌的值、名称与有效期不变；它打开的 SSE 断开，按新权限重连；审计 `token.permissions`；不存在 `404` |
-| `POST /api/console/tokens/notice` | `{ id, notice: "mcp" }` | `{ ok: true, record }`：主人看过了这个令牌上的提示，不再显示，重启后也不再出现（`mcp`：升级后它经 MCP 的权限变大了）；权限不变；审计 `token.permissions`；`notice` 不认识 `400`；不存在 `404` |
+| `POST /api/console/tokens/lifetime` | `{ id, lifetimeDays: 1 \| 7 \| 30 \| 90 \| 365 \| null }` | `{ ok: true, record }`：从现在起重新算有效期（`null` 永久）；令牌的值不变，已过期的也能续；它打开的 SSE 断开后重连；审计 `token.lifetime`；取值不对 `400`；不存在（含已撤销）`404` |
+| `POST /api/console/tokens/notice` | `{ id, notice: "mcp" \| "expiry" }` | `{ ok: true, record }`：主人看过了这个令牌上的提示，不再显示，重启后也不再出现（`mcp`：升级后它经 MCP 的权限变大了；`expiry`：到期提示的当前这一步）；权限不变；审计 `token.permissions`；`notice` 不认识 `400`；不存在 `404` |
 | `POST /api/console/tokens/masking` | `{ id, redact: boolean }` | `{ ok: true, record }`：立即对 REST 与 MCP 生效；它打开的 SSE 断开，重连后按新设置；审计 `token.masking`；`redact` 非布尔 `400`；不存在 `404` |
 | `POST /api/console/tokens/revoke` | `{ id }` | `{ ok: true, record }`，并断开该令牌的 SSE、解绑用它经 `/auth` 绑定的 Telegram 聊天（审计 `detail` 注明解绑了几个）；不存在 `404` |
 | `POST /api/console/telegram/pairing-code` | `{ group?: boolean }` | `{ ok: true, code, expiresInSec: 600, group, command }`：私聊机器人发 `/auth <code>` 绑定，只能用一次；`group: true` 生成群组绑定码（也可用于私聊），`command` 为要发送的原文（已知机器人用户名时为 `/auth@<bot> <code>`）；审计 `detail` 为 `group`；`group` 非布尔 `400`；未配置机器人 `409 TELEGRAM_DISABLED` |

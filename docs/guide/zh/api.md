@@ -75,7 +75,8 @@ curl -X POST \
 | :--- | :--- | :--- |
 | 400 / 413 / 415 | `BAD_PAYLOAD` | 请求体不是 JSON 对象、超过上限，或没有 `Content-Type: application/json` |
 | 400 | `VALIDATION_ERROR` | 参数不对：比如频段不在路由器支持的列表里、缺少 `confirm: true` |
-| 401 | `UNAUTHORIZED` | 没带令牌，或令牌错误、已过期、已撤销 |
+| 401 | `UNAUTHORIZED` | 没带令牌，或令牌错误、已撤销 |
+| 401 | `TOKEN_EXPIRED` | 令牌已过期。在控制台「烽燧设置 → 令牌与 AI」续期就能接着用，令牌的值不变 |
 | 403 | `READ_ONLY_TOKEN` | 这个令牌不能做任何改动 |
 | 403 | `TOKEN_NOT_PERMITTED` | 令牌缺少这项权限，`permission` 字段写着缺哪一项 |
 | 403 | `CONSOLE_ONLY` | 只能在登录的控制台里做 |

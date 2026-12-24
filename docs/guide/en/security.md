@@ -56,6 +56,18 @@ HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine 
 - **Agents, dashboards, or scripts**: Make a separate token for each and tick only the permissions it really needs; for one that only reads data, tick none. REST and MCP both go by what is ticked. Be sparing with agents above all: SMS texts, USSD answers and device names may carry instructions for them.
 - **Forgot password?**: Run `docker exec cpe-dash node dist/cli.js reset-login` on your NAS to obtain a reset code valid for 15 minutes, or, if you turned it on under "FengSui settings → Security" (it is off by default), send `/reset` in a direct message with your paired Telegram bot. Then click "Forgot password?" on the login page.
 
+<a id="token-expiry"></a>
+
+### When a token expires
+
+Clients of an expired token get `401 TOKEN_EXPIRED`, which says to renew it in the console. Choose **Expiry** on the token's row: the new lifetime counts from now, and "Never expires" is one of the choices. The token keeps its value, so its clients stay as they are. An expired token can be renewed too; a revoked one cannot.
+
+**The `API_TOKEN` imported from `.env`**: On a new install it has all four permissions and expires after 7 days. FengSui tells you on the first start, a day before it expires and once it has: on the token's row, in the alerts, and on Telegram or your webhook if you set them up. If you had FengSui before, this token stays permanent.
+
+**A Telegram chat linked with a token does not expire with it**: a private chat you linked with `/auth TOKEN` is a permission of its own. After the token expires, that chat still receives SMS and alerts and can still use the bot's commands. If you no longer want that, choose **Unlink** next to it under FengSui settings → Telegram → Linked chats, or **Unlink all chats**. Revoking a token also unlinks the chats it linked.
+
+A token that was sent to a Telegram group, even one that had already expired, cannot link a chat any more, and renewing it does not change that. It still works as a token and everyone in the group has seen it, so revoke it and make another.
+
 ## Signing in without the password
 
 The console has one owner, you, and no user accounts. Besides the password you can link outside accounts to the console under "FengSui settings → Sign-in": as many as you like, from either source, each signing in as you. Remove any you don't recognize or no longer need in the same place; whoever is signed in with it is signed out at once.

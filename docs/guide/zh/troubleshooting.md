@@ -100,6 +100,8 @@ docker compose logs cpe-dash 2>&1 | grep "setup code"
 
 密钥和加密文件对不上。文件没有被删除，只是改名为 `*.unreadable-<时间>`。找回原来的密钥后，按[备份与恢复](backup.md#更换加密密钥)里的 `rekey` 恢复。
 
+如果改名的是 `settings.json`，令牌会从 `.env` 重新导入，永久有效、四项权限全有。请到「烽燧设置 → 令牌与 AI」核对，详见[设置文件打不开时](backup.md#settings-unreadable)。
+
 ## 还是没解决
 
 - 运行自检：`docker exec cpe-dash node dist/cli.js doctor`

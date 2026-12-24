@@ -48,7 +48,8 @@ export const API_EVENTS: ReadonlyArray<{ readonly name: SseEventName; readonly s
 export const API_ERRORS: ReadonlyArray<{ readonly code: ApiErrorCode; readonly status: string; readonly summary: Text }> = [
   { code: "BAD_PAYLOAD", status: "400 / 413 / 415", summary: { "zh-CN": "请求体不是 JSON 对象、超过上限，或没有 `Content-Type: application/json`", en: "The body is not a JSON object, is too large, or lacks `Content-Type: application/json`" } },
   { code: "VALIDATION_ERROR", status: "400", summary: { "zh-CN": "参数不对：比如频段不在路由器支持的列表里、缺少 `confirm: true`", en: "A parameter is wrong: a band the router does not support, a missing `confirm: true`" } },
-  { code: "UNAUTHORIZED", status: "401", summary: { "zh-CN": "没带令牌，或令牌错误、已过期、已撤销", en: "No token, or a wrong, expired or revoked one" } },
+  { code: "UNAUTHORIZED", status: "401", summary: { "zh-CN": "没带令牌，或令牌错误、已撤销", en: "No token, or a wrong or revoked one" } },
+  { code: "TOKEN_EXPIRED", status: "401", summary: { "zh-CN": "令牌已过期。在控制台「烽燧设置 → 令牌与 AI」续期就能接着用，令牌的值不变", en: "The token has expired. Renew it in the console under FengSui settings → Tokens & AI and it works again, with the same value" } },
   { code: "READ_ONLY_TOKEN", status: "403", summary: { "zh-CN": "这个令牌不能做任何改动", en: "This token may change nothing" } },
   { code: "TOKEN_NOT_PERMITTED", status: "403", summary: { "zh-CN": "令牌缺少这项权限，`permission` 字段写着缺哪一项", en: "The token lacks the permission; `permission` names it" } },
   { code: "CONSOLE_ONLY", status: "403", summary: { "zh-CN": "只能在登录的控制台里做", en: "Only a signed-in console may do this" } },

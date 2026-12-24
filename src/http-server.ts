@@ -265,7 +265,7 @@ export class FengSuiHttpServer {
   #sendAuthRejection(
     res: ServerResponse,
     verdict: Extract<CredentialVerdict, { ok: false }>,
-    messages: { unauthorized: string; rateLimited: (seconds: number) => string }
+    messages: { unauthorized: string; expired: string; rateLimited: (seconds: number) => string }
   ): void {
     if (verdict.statusCode === 429) {
       const retrySec = verdict.retrySec ?? 60;
@@ -277,12 +277,14 @@ export class FengSuiHttpServer {
       );
       return;
     }
-    this.#sendJson(res, 401, { ok: false, errorCode: "UNAUTHORIZED", message: messages.unauthorized } satisfies ApiErrorEnvelope);
+    const reason = verdict.expired ? ({ errorCode: "TOKEN_EXPIRED", message: messages.expired } as const) : ({ errorCode: "UNAUTHORIZED", message: messages.unauthorized } as const);
+    this.#sendJson(res, 401, { ok: false, ...reason } satisfies ApiErrorEnvelope);
   }
 
-  #apiAuthMessages(locale: SupportedLocale): { unauthorized: string; rateLimited: (seconds: number) => string } {
+  #apiAuthMessages(locale: SupportedLocale): { unauthorized: string; expired: string; rateLimited: (seconds: number) => string } {
     return {
       unauthorized: t(locale, "auth.unauthorized"),
+      expired: t(locale, "auth.token_expired"),
       rateLimited: (seconds) => t(locale, "auth.rate_limited", { seconds }),
     };
   }
@@ -847,6 +849,7 @@ export class FengSuiHttpServer {
     // Streamable HTTP `/mcp` strictly requires Bearer API_TOKEN authentication
     const mcpMessages = {
       unauthorized: "Missing or invalid Bearer token for /mcp (tokens are created in the console under FengSui settings → Tokens)",
+      expired: t("en", "auth.token_expired"),
       rateLimited: () => "Too many authentication failures",
     };
     if (req.headers.authorization === undefined) {
