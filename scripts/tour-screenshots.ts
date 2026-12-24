@@ -6,7 +6,8 @@ import { serveDemoAssets } from "./demo-assets.ts";
 /** npm run screenshots:tour. Drive the same local build as test/ui/demo.test.ts,
  * using an isolated Chrome profile and only the fictional demo routers.
  * No daemon URL, credentials, imported snapshots or external media.
- * With names after it (`npm run screenshots:tour -- lan schedule`), only those shots are written. */
+ * With names after it (`npm run screenshots:tour -- lan schedule`), only those shots are written,
+ * and a language is done once it has them all. */
 const only = new Set(process.argv.slice(2));
 const out = path.resolve(import.meta.dirname, "..", "docs", "screenshots");
 const viewport = { width: 390, height: 844, mobile: true, scale: 1.5 };
@@ -15,6 +16,8 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
   const page = await openPage(chrome);
   await page.viewport(viewport);
   const en = lang === "en";
+  const left = new Set(only);
+  const done = () => only.size > 0 && left.size === 0;
   await page.send("Emulation.setTimezoneOverride", { timezoneId: "UTC" });
   await page.send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
   await page.send("Page.addScriptToEvaluateOnNewDocument", { source: `
@@ -43,6 +46,7 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
     if (only.size > 0 && !only.has(name)) return;
     const file = path.join(out, `tour-${lang}-${name}.webp`);
     await page.capture(file, false, viewport);
+    left.delete(name);
     console.log(path.basename(file));
   };
   const accept = async () => {
@@ -100,7 +104,8 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
     const apply = `#controlsDialog [data-section=access] [data-apply=${list}]`;
     await wait(apply);
     await script(`document.querySelector('${apply}').parentElement.parentElement.querySelector('button').click()`);
-    await scroll(apply);
+    // The whole picker, with the button that ticks every online device clear of the group tabs
+    await focus(`document.querySelector('${apply}').parentElement.parentElement`);
     await shot(list === "allow" ? "internet-allow" : "wifi-allow");
     await click(apply);
     await accept();
@@ -144,17 +149,22 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
   await script(`{const field=document.querySelector('[data-schedule=device]');field.selectedIndex=1;field.dispatchEvent(new Event('change',{bubbles:true}))}`);
   await shot("schedule");
   await close();
-  // The address pool and its reservations: a card of the group the devices card opens
+  // The address pool and its reservations: a card of the group the devices card opens.
+  // Every card of the group is read first, so that none grows and moves the one in view
+  const cardsRead = () => page.waitUntil("!document.querySelector('#controlsDialog [data-lan] .loading')", "LAN cards read");
   await click("#topologyCard [data-action=lan]");
   await wait("#controlsDialog[open] [data-section=dhcp] [data-lan]");
+  await cardsRead();
   await scroll("#controlsDialog [data-section=dhcp]");
   await shot("lan");
   await close();
   await click("#topologyCard [data-action=reserve-ip]");
   await wait("#controlsDialog[open] [data-section=dhcp] [data-action=reserve]");
+  await cardsRead();
   await scroll("#controlsDialog [data-section=dhcp] [data-action=reserve]");
   await shot("reservation");
   await close();
+  if (done()) return;
   const tab = async (name: string) => {
     await click('[data-action="open-settings"]');
     await click(`#settingsDialog nav button[aria-label="${name}"]`);
@@ -174,6 +184,7 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
   await scroll("[data-mask-on-open]");
   await shot("privacy");
   await close();
+  if (done()) return;
 
   const analysis = "#analysisCard [data-action=open-year]";
   await reset();
@@ -247,6 +258,7 @@ async function capture(chrome: ChromeHandle, base: string, lang: "zh" | "en") {
   await panel("[data-chart=ranking]", "ranking");
   await select("activity");
   await shot("activity");
+  if (left.size > 0) throw new Error(`No such shot: ${[...left].join(", ")}`);
 }
 
 const server = await serveDemoAssets();

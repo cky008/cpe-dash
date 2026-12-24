@@ -106,7 +106,7 @@ The demo’s default router is an H168-383. Renaming is verified on it, and the 
 
 ### Pause one device for an hour
 
-Return to the [HiLink Lab demo](https://cky008.github.io/fengsui-demo/?router=security). Turn on MAC filtering as in the first step. Open Access schedules under Router settings → Devices. Pick a device, pause it for 60 minutes and check the end time. Keep FengSui running for schedules it executes.
+Return to the [HiLink Lab demo](https://cky008.github.io/fengsui-demo/?router=security). Turn on MAC filtering as in the first step. Under Router settings → Devices, find Access schedules and select New schedule. Pick a device, pause it for 60 minutes and check the end time. Keep FengSui running for schedules it executes.
 
 ![A test device and a 60-minute pause](../../screenshots/tour-en-schedule.webp)
 
@@ -138,7 +138,7 @@ Open History in FengSui settings. Compare estimated storage use and choose reten
 
 ### Set your privacy preference
 
-Open the palette in the header. Choose whether to mask details or show everything on opening the console. The eye button changes the current view, including analytics. Names in the device list are not masked. Check device names and cell details before sharing screenshots.
+Open the palette in the header. Choose whether to mask details or show everything on opening the console. The eye button changes the current view, including analytics. Names in the device list and in Data analysis are not masked. Check device names and cell details before sharing screenshots.
 
 ![Privacy choices in the appearance panel](../../screenshots/tour-en-privacy.webp)
 
@@ -282,9 +282,9 @@ Under Signal & WAN, the ring shows time by network type. Dots below mark average
 
 ### Read the device and cell rankings
 
-Compare device time online with time spent on each cell combination. Here the privacy mask replaces names with numbers. When the header eye shows details, the rankings open with names and cell combinations visible too.
+Compare device time online with time spent on each cell combination. Data analysis always shows device names. Here the privacy mask replaces only the cell combinations with numbers. When the header eye shows details, the rankings open with them visible. In the annual report, device names are masked along with them.
 
-![Masked device rankings and cell statistics](../../screenshots/tour-en-ranking.webp)
+![Device rankings by name, with the cell combinations masked](../../screenshots/tour-en-ranking.webp)
 
 ### Review service activity
 
