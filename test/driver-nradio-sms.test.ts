@@ -1,16 +1,26 @@
 import assert from "node:assert/strict";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { loadConfig } from "../src/config.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
 import type { DriverSmsSendOptions } from "../src/drivers/types.ts";
+import { FengSuiMcpServer } from "../src/mcp-server.ts";
 import { familyImplements } from "../src/router-family.ts";
 import { DeviceWriteDisabledError } from "../src/scheduler.ts";
+import { SmsMcpTools } from "../src/sms/mcp-tools.ts";
+import type { SmsServiceOptions } from "../src/sms/service.ts";
+import { SseEventBus } from "../src/sse-bus.ts";
 import { isNros2, parseNradioOverview } from "../src/drivers/nradio.ts";
 import { parseNradioSms, parseNradioUnread } from "../src/drivers/nradio-sms.ts";
 import { CpeApiError } from "../src/session-errors.ts";
+import { asSent } from "./helpers/confirm.ts";
 import { newCheck } from "./helpers/driver-daemon.ts";
+import { testHttpServer } from "./helpers/http-server.ts";
+import type { LanRouterMock } from "./helpers/lan-router.ts";
 import { Nros2, SMS, type StoredNradioSms, statusPage } from "./helpers/nradio-nros2.ts";
 import { NRADIO_PASSWORD, NRADIO_URL, NradioPages, nradioRouter } from "./helpers/nradio-router.ts";
-import { createBrandSmsFixture, deleteOf, sendOf, smsOf, smsWritesOf } from "./helpers/sms-brand-fixture.ts";
+import { createBrandSmsFixture, deleteOf, sendOf, smsOf } from "./helpers/sms-brand-fixture.ts";
+import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 
 /**
  * SMS on NRadio's NROS 2 (`nradio/cellular/sms/*`). Mock routers only; reserved test numbers,
@@ -39,9 +49,54 @@ function nros2(sms: StoredNradioSms[] | null = inbox()): Nros2 {
 
 const router = (web: Nros2): ReturnType<typeof nradioRouter> => nradioRouter({ pages: new NradioPages(), nros2: web, bridge: false });
 
-function fixtureOn(web: Nros2) {
+function fixtureOn(web: Nros2, service: Partial<SmsServiceOptions> = {}) {
   const { mock } = router(web);
-  return { mock, ...createBrandSmsFixture({ family: "nradio", cpeUrl: NRADIO_URL, username: "root", password: NRADIO_PASSWORD, fetchImpl: mock.fetchImpl }) };
+  return { mock, ...createBrandSmsFixture({ family: "nradio", cpeUrl: NRADIO_URL, username: "root", password: NRADIO_PASSWORD, fetchImpl: mock.fetchImpl, service }) };
+}
+
+/** No request went to the endpoint that deletes, whatever it carried, and none was turned away there. */
+function nothingDeleted(mock: LanRouterMock, web: Nros2): void {
+  assert.deepEqual(mock.requests.filter((req) => req.path === `${SMS}/del`).map((req) => req.body), []);
+  assert.deepEqual(web.smsWrites, []);
+}
+
+const TOKEN = "nradio_sms_test_token";
+type Json = Record<string, unknown>;
+
+/** The daemon's HTTP server on a fixture: a signed-in console, a token's REST call and an agent's tool. */
+async function served(fx: ReturnType<typeof fixtureOn>) {
+  const dir = tempDir("fengsui-nradio-http-");
+  const config = loadConfig({
+    envPath: path.join(dir, "none.env"),
+    ignoreProcessEnv: true,
+    overrides: { CPE_URL: NRADIO_URL, CPE_PASSWORD: NRADIO_PASSWORD, API_TOKEN: TOKEN, WEB_HOST: "127.0.0.1", WEB_PORT: "0", ALLOWED_HOSTS: "127.0.0.1", STATE_FILE: path.join(dir, "state.json"), STATIC_DIR: path.join(dir, "no-static") },
+  });
+  const sseBus = new SseEventBus({ heartbeatMs: 2000 });
+  const tools = new SmsMcpTools({ sms: fx.service, sendPolicy: "known", sendLimitPerHour: 10 });
+  const server = testHttpServer({ config, core: fx.core, sseBus, mcpServer: new FengSuiMcpServer({ core: fx.core, toolProviders: [tools] }), sms: fx.service });
+  const { host, port } = await server.listen();
+  const base = `http://${host}:${port}`;
+  const call = async (method: string, route: string, headers: Record<string, string>, body?: Json): Promise<Json> => {
+    const res = await fetch(`${base}${route}`, { method, headers: { "Content-Type": "application/json", ...headers }, ...(body && { body: JSON.stringify(asSent(method, route, body)) }) });
+    return { ...((await res.json()) as Json), status: res.status, cookie: res.headers.get("set-cookie") };
+  };
+  const page = { "X-Requested-With": "XMLHttpRequest", Origin: base };
+  const login = await call("POST", "/api/auth/login", page, { password: TOKEN });
+  const cookie = /fengsui_sid=[0-9a-f]{64}/.exec(String(login["cookie"]))?.[0] ?? "";
+  const bearer = { Authorization: `Bearer ${TOKEN}` };
+  return {
+    console: (method: string, route: string, body?: Json) => call(method, route, { ...page, Cookie: cookie }, body),
+    token: (route: string, body: Json) => call("POST", route, bearer, body),
+    tool: async (name: string, args: Json): Promise<Json> => {
+      const answer = await call("POST", "/mcp", { ...bearer, Accept: "application/json, text/event-stream" }, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: { ...args, confirm: true } } });
+      return (answer["result"] as { structuredContent: Json }).structuredContent;
+    },
+    close: async (): Promise<void> => {
+      sseBus.stop();
+      await server.close();
+      removeTempDir(dir);
+    },
+  };
 }
 
 function sendOptions(): DriverSmsSendOptions & { accepted: number } {
@@ -83,15 +138,19 @@ describe("NRadio SMS (NROS 2)", () => {
     assert.deepEqual((await client.withSession((s) => smsOf(s).list()))?.map((m) => m.isUnread), [true, true, false]);
   });
 
-  it("counts by the router's own unread count, for the module in use", async () => {
+  it("reports no unread count, and carries the router's count of new messages so that one more starts a sync", async () => {
     const web = nros2();
     const { client, mock } = router(web);
-    assert.deepEqual(await client.withSession((s) => smsOf(s).counters()), { localUnread: 1, localInbox: 0, localOutbox: 0, localDraft: 0, localMax: 0 });
+    assert.deepEqual(await client.withSession((s) => smsOf(s).counters()), { localUnread: 0, localInbox: 0, localOutbox: 0, localDraft: 0, localMax: 0, newest: 1 });
     assert.equal(mock.requests.filter((req) => req.path === `${SMS}/list`).length, 0);
-    // An answer that leaves the module out: the listing is counted
+    // An answer that leaves the module out: the listing is counted, by one request
     web.iface = "cpe1";
-    assert.deepEqual(await client.withSession((s) => smsOf(s).counters()), { localUnread: 1, localInbox: 2, localOutbox: 1, localDraft: 0, localMax: 0 });
-    assert.deepEqual(parseNradioUnread([{ iface: "cpe", count: 2, max: 100, used: 40 }], "cpe"), { localUnread: 2, localInbox: 40, localOutbox: 0, localDraft: 0, localMax: 100 });
+    const counted = { localUnread: 0, localInbox: 2, localOutbox: 1, localDraft: 0, localMax: 0, newest: 6 };
+    assert.deepEqual(await client.withSession((s) => smsOf(s).counters()), counted);
+    assert.deepEqual(mock.requests.filter((req) => req.path === `${SMS}/list`).map((req) => req.body), ["channel=cpe"]);
+    // The same after a sync's own listing
+    assert.deepEqual(await client.withSession(async (s) => smsOf(s).counters(await smsOf(s).list())), counted);
+    assert.deepEqual(parseNradioUnread([{ iface: "cpe", count: 2, max: 100, used: 40 }], "cpe"), { localUnread: 0, localInbox: 40, localOutbox: 0, localDraft: 0, localMax: 100, newest: 2 });
     assert.equal(parseNradioUnread([{ iface: "cpe" }], "cpe"), null);
   });
 
@@ -130,16 +189,16 @@ describe("NRadio SMS (NROS 2)", () => {
     assert.throws(() => parseNradioSms({}), /no message list/);
   });
 
-  it("syncs into FengSui, the router keeping the read state, and shows a router with SMS off as not offering it", async () => {
+  it("syncs into FengSui, which keeps the read state, and shows a router with SMS off as not offering it", async () => {
     const fx = fixtureOn(nros2());
     try {
       // The first poll tells which router it is; from then on the counts ride on it
       await fx.core.monitor.refreshTelemetry();
       const polled = await fx.core.monitor.refreshTelemetry();
-      assert.equal(polled?.sms?.localUnread, 1);
+      assert.deepEqual([polled?.sms?.localUnread, polled?.sms?.newest], [0, 1]);
       assert.equal(fx.core.scheduler.device.variant, null);
       await fx.service.sync("full");
-      assert.equal(fx.service.getStatus().abilities?.markRead, "router");
+      assert.equal(fx.service.getStatus().abilities?.markRead, "fengsui");
       assert.deepEqual(fx.service.getThread(FRIEND).messages.map((m) => [m.direction, m.content, m.isUnread]), [["in", "晚上七点", true], ["out", "ok", false]]);
       // The next poll counts the same way: nothing new to sync
       const again = await fx.core.monitor.refreshTelemetry();
@@ -273,38 +332,93 @@ describe("NRadio SMS (NROS 2)", () => {
     assert.equal(reused.readback, "match");
   });
 
-  it("marks as read by taking a message off the router's list of new ones, which leaves it stored", async () => {
-    const web = nros2();
-    const { client } = router(web);
-    const check = newCheck();
-    await client.withSession((s) => smsWritesOf(s).markRead([1, 4], check));
-    // Only what is on that list is named
-    assert.deepEqual(web.smsWrites, [{ route: "del", fields: { channel: "cpe", ids: "3,4", type: "new" } }]);
-    assert.equal(check.readback, "match");
-    assert.equal(web.sms?.length, 4);
-    assert.deepEqual((await client.withSession((s) => smsOf(s).list()))?.map((m) => m.isUnread), [false, false, false]);
-    // Read already: nothing is sent
-    await client.withSession((s) => smsWritesOf(s).markRead([4], newCheck()));
-    assert.equal(web.smsWrites.length, 1);
+  it("has no way to mark a message read: the router's own shares its endpoint with deleting", async () => {
+    await router(nros2()).client.withSession(async (s) => assert.equal(smsOf(s).markRead, undefined));
   });
 
-  it("reports a mark as read that did not take, or that deleted the message, and sends none without the list", async () => {
-    const kept = nros2();
-    kept.keepsAll = true;
-    const deaf = nros2();
-    deaf.knowsNew = false;
-    for (const web of [kept, deaf]) {
-      const check = newCheck();
-      await router(web).client.withSession((s) => smsWritesOf(s).markRead([4], check));
-      assert.equal(check.readback, "mismatch");
-      assert.equal(web.smsWrites.length, 1);
-    }
+  it("opens a conversation and marks it read from the console, by REST and with the agents' tool, without a request to the router", async () => {
     const web = nros2();
-    const { client, mock } = router(web);
-    const answer = mock.handler;
-    mock.handler = (req) => (req.path === `${SMS}/list` && req.body.includes("type=new") ? { status: 500, text: "" } : answer(req));
-    await assert.rejects(client.withSession((s) => smsWritesOf(s).markRead([4], newCheck())), CpeApiError);
-    assert.deepEqual(web.smsWrites, []);
+    web.sms?.push({ index: 7, contact: "Three", at: seconds("2026-11-11T09:00:00"), text: "Welcome", fresh: true }, { index: 8, contact: FRIEND, at: seconds("2026-11-11T10:00:00"), text: "Here", fresh: true });
+    const fx = fixtureOn(web);
+    const daemon = await served(fx);
+    try {
+      await fx.core.monitor.refreshTelemetry();
+      await fx.service.sync("full");
+      const unread = (): string[] => fx.service.listThreads({ filter: "unread" }).map((thread) => thread.latestMessage.content).sort();
+      assert.deepEqual(unread(), ["Here", "Welcome"]);
+      const asked = fx.mock.requests.length;
+      // The console: the conversation is fetched, then its button names the conversation
+      const key = encodeURIComponent(FRIEND);
+      assert.equal((await daemon.console("GET", `/api/sms/thread?key=${key}`)).status, 200);
+      assert.deepEqual((await daemon.console("POST", "/api/sms/read", { threadKey: FRIEND }))["count"], 2);
+      assert.deepEqual(unread(), ["Welcome"]);
+      // A token, by message; then the agents' tool on what is left
+      web.sms?.push({ index: 9, contact: "Three", at: seconds("2026-11-11T11:00:00"), text: "Top up", fresh: true });
+      const [first] = fx.service.getThread("Three").messages;
+      assert.equal((await daemon.token("/api/sms/read", { uids: [first?.uid] }))["count"], 1);
+      assert.deepEqual(unread(), []);
+      assert.equal(fx.mock.requests.length, asked, "not even a session");
+      await fx.service.sync("full");
+      assert.deepEqual(unread(), ["Top up"]);
+      const before = fx.mock.requests.length;
+      assert.equal((await daemon.tool("mark_sms_read", { threadKey: "Three" }))["count"], 1);
+      assert.equal(fx.mock.requests.length, before);
+      // Read here and still new on the router, sync after sync
+      await fx.service.sync("full");
+      await fx.core.monitor.refreshTelemetry();
+      assert.deepEqual(unread(), []);
+      assert.equal(fx.service.getStatus().unreadOnCpe, 0, "nothing left for the badge");
+      assert.equal(fx.service.getStatus().syncPending, false);
+      assert.deepEqual(web.sms?.filter((sms) => sms.fresh).map((sms) => sms.index), [4, 3, 7, 8, 9]);
+      nothingDeleted(fx.mock, web);
+      assert.deepEqual(fx.core.scheduler.genericWrites, []);
+    } finally {
+      await daemon.close();
+      await fx.cleanup();
+    }
+  });
+
+  it("notices a new message by the router's count, tells it once, and marks it read in FengSui alone where that is automatic", async () => {
+    const web = nros2();
+    const fx = fixtureOn(web, { autoMarkRead: true });
+    try {
+      await fx.core.monitor.refreshTelemetry();
+      await fx.service.sync("full");
+      web.sms?.push({ index: 7, contact: "Three", at: seconds("2026-11-11T09:00:00"), text: "Welcome", fresh: true });
+      const polled = await fx.core.monitor.refreshTelemetry();
+      assert.ok(polled?.sms);
+      fx.service.observeCounters(polled.sms);
+      assert.equal(fx.service.getStatus().syncInProgress, true, "the count moved");
+      await fx.service.sync("full");
+      await new Promise((resolve) => setImmediate(resolve));
+      assert.deepEqual((fx.named("sms:new") as Array<{ content: string }>).map((m) => m.content), ["Welcome"]);
+      assert.deepEqual(fx.named("sms:updated").map((event) => (event as { action: string }).action), ["read"]);
+      assert.equal(fx.service.getThread("Three").messages[0]?.isUnread, false);
+      await fx.service.sync("full");
+      assert.equal(fx.service.getThread("Three").messages[0]?.isUnread, false);
+      assert.equal(web.sms?.find((sms) => sms.index === 7)?.fresh, true);
+      assert.equal(fx.named("sms:new").length, 1);
+      nothingDeleted(fx.mock, web);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("deletes a message from FengSui with one request that carries no `type`, read before or not", async () => {
+    const web = nros2();
+    const fx = fixtureOn(web);
+    try {
+      await fx.core.monitor.refreshTelemetry();
+      await fx.service.sync("full");
+      await fx.service.markRead({ threadKey: FRIEND });
+      const target = fx.service.getThread(FRIEND).messages.find((m) => m.direction === "in");
+      await fx.service.deleteMessages({ uids: [target?.uid ?? ""] });
+      assert.deepEqual(fx.mock.requests.filter((req) => req.path === `${SMS}/del`).map((req) => [req.method, req.body]), [["POST", "channel=cpe&ids=3%2C4"]]);
+      assert.deepEqual(web.sms?.map((sms) => sms.index), [0, 5]);
+      assert.deepEqual(fx.core.scheduler.genericWrites.map((r) => [r.action, r.readback]), [["sms_delete", "match"]]);
+    } finally {
+      await fx.cleanup();
+    }
   });
 
   it("reports a delete the router refused", async () => {
@@ -323,7 +437,7 @@ describe("NRadio SMS (NROS 2)", () => {
       await fx.core.monitor.refreshTelemetry();
       await fx.service.sync("full");
       assert.equal(fx.core.scheduler.device.writeState("smsWrite"), "enabled");
-      assert.deepEqual(fx.service.getStatus().abilities, { send: true, delete: "message", markRead: "router" });
+      assert.deepEqual(fx.service.getStatus().abilities, { send: true, delete: "message", markRead: "fengsui" });
       const sent = await fx.service.send({ phones: [FRIEND], content: "On my way", source: "web" });
       assert.equal(sent.result.timedOutWaitingStatus, false);
       web.goesOut = false;

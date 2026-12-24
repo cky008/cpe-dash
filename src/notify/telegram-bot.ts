@@ -1714,7 +1714,8 @@ export class TelegramBot implements NotificationChannel {
       const smsStatus = this.sms.getStatus();
       lines.push(
         this.#tx("status_line_sms", {
-          unread: smsStatus.unreadOnCpe ?? smsStatus.mirror.unreadTotal,
+          // As the console's badge: the larger of FengSui's count and the router's (a router whose read state FengSui keeps reports 0)
+          unread: Math.max(smsStatus.mirror.unreadTotal, smsStatus.unreadOnCpe ?? 0),
           used: smsStatus.storageUsedPercent ?? "—",
           threads: smsStatus.mirror.threadsTotal,
         })

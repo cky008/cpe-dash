@@ -68,7 +68,8 @@ export interface RouterFamilyFacts {
   /**
    * Who keeps a message's read state on this family (it reads SMS when `reads` names `smsRead`). Left
    * out: the router does, and FengSui follows it. `fengsui`: the family's interface cannot mark a
-   * message read, or marks every message it lists, so FengSui keeps the state itself and writes none.
+   * message read, marks every message it lists, or marks one through the endpoint that deletes, so
+   * FengSui keeps the state itself and writes none.
    */
   smsReadState?: "fengsui";
   /** Network modes the driver can switch to with a band lock (none: the family's interface has no band lock on record). */
@@ -310,6 +311,8 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     // NROS 2 (C2000 MAX 2.1.7, C2000 Pro 2.2.5)
     reads: ["telemetry", "neighbors", "topology", "smsRead"],
     writes: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "smsWrite", "networkMode", "simSlot", "apn", "neighborScan"],
+    // The router's page marks a message read by a delete with one more field, which a firmware may ignore
+    smsReadState: "fengsui",
     networkModes: ["auto", "lte", "nr_sa", "nr_nsa"],
     nrBandLock: true,
     // 3G only and 2G only as well, on a module whose own list names them (read in the session)

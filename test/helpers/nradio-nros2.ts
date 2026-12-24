@@ -47,8 +47,6 @@ export class Nros2 {
   goesOut = true;
   /** A delete that answers as done and leaves everything. */
   keepsAll = false;
-  /** A firmware that takes no notice of `type=new` and deletes. */
-  knowsNew = true;
   /** SMS writes as they came in. */
   readonly smsWrites: Array<{ route: string; fields: Record<string, string> }> = [];
   /** The page that switches the SIM card (`null`: one card, no choice), the cards by the router's type (`0`: a slot). */
@@ -188,11 +186,21 @@ export class Nros2 {
     return { json: { result: { code: 0, item: parts.map((_, i) => ({ code: 0, index: String(next + i), timestamp: at })) } } };
   }
 
+  /**
+   * Deleting. The router's own page also marks a message read here, with `type=new`: a firmware that
+   * ignores the field would delete it, so FengSui must never send it. The error is thrown a second time
+   * outside the request, where no `catch` in the code under test can swallow it: the test fails.
+   */
   #remove(stored: StoredNradioSms[], form: URLSearchParams): LanReply {
+    if (form.has("type")) {
+      const error = new Error("sms/del with `type` reached the mock router: it could delete the messages");
+      queueMicrotask(() => {
+        throw error;
+      });
+      throw error;
+    }
     const ids = (form.get("ids") ?? "").split(",").map(Number);
-    if (form.get("type") === "new" && this.knowsNew) {
-      for (const sms of stored) if (ids.includes(sms.index) && !this.keepsAll) sms.fresh = false;
-    } else if (!this.keepsAll) this.sms = stored.filter((sms) => !ids.includes(sms.index));
+    if (!this.keepsAll) this.sms = stored.filter((sms) => !ids.includes(sms.index));
     return { json: { result: { code: 0 } } };
   }
 }

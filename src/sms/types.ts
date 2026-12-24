@@ -62,8 +62,9 @@ export interface SmsCounters {
   /** How many messages fit (`0`: the router does not say). */
   localMax: number;
   /**
-   * The handle of the newest message, on a router whose counts alone would miss a new one (it can
-   * only count the page it lists): a sync starts when this moves, as when a count does.
+   * A number that moves with a new message, on a router whose counts alone would miss one: the handle
+   * of the newest message (a router that can only count the page it lists), or the router's own count
+   * of new messages where FengSui keeps the read state. A sync starts when it moves, as when a count does.
    */
   newest?: number;
 }

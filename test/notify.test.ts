@@ -20,7 +20,10 @@ import { CpeApiError } from "../src/session-errors.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { daemonOn } from "./helpers/driver-daemon.ts";
 import { createMockSmsCpe } from "./helpers/mock-sms-cpe.ts";
+import { Nros2 } from "./helpers/nradio-nros2.ts";
+import { NRADIO_PASSWORD, NRADIO_URL, NradioPages, nradioRouter } from "./helpers/nradio-router.ts";
 import { OPENWRT_PASSWORD, openwrtRouter } from "./helpers/openwrt-router.ts";
+import { createBrandSmsFixture } from "./helpers/sms-brand-fixture.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
 import { ZTE_PASSWORD, zteRouter } from "./helpers/zte-goform-router.ts";
 import { mockConnection } from "./helpers/connection.ts";
@@ -1602,6 +1605,32 @@ describe("TelegramBot", () => {
     await fx.cleanup();
   });
 
+  it("counts unread in /status as the console's badge does, on a router whose read state FengSui keeps", async () => {
+    const at = (text: string): number => Math.floor(new Date(text).getTime() / 1000);
+    const web = new Nros2();
+    web.sms = [
+      { index: 0, contact: "DemoBank", at: at("2026-11-09T08:00:00"), text: "Statement ready", fresh: true },
+      { index: 1, contact: "Three", at: at("2026-11-10T08:00:00"), text: "Welcome", fresh: true },
+    ];
+    const { mock } = nradioRouter({ pages: new NradioPages(), nros2: web, bridge: false });
+    const fx = createBrandSmsFixture({ family: "nradio", cpeUrl: NRADIO_URL, username: "root", password: NRADIO_PASSWORD, fetchImpl: mock.fetchImpl });
+    const tg = cellularBot(fx.core, "en", fx.service);
+    try {
+      await fx.core.monitor.refreshTelemetry();
+      await fx.service.sync("full");
+      // Such a router reports no unread count of its own: the count is FengSui's
+      assert.equal(fx.service.getStatus().unreadOnCpe, 0);
+      await tg.message("/status");
+      assert.match(tg.card().text, /SMS: unread 2 · /);
+      assert.equal((await fx.service.markRead({ threadKey: "Three" })).count, 1);
+      await tg.message("/status");
+      assert.match(tg.card().text, /SMS: unread 1 · /);
+    } finally {
+      await tg.close();
+      await fx.cleanup();
+    }
+  });
+
   it("keeps the last update it took across a restart, so an update is never handled twice", async () => {
     // A status request, and one update Telegram (or a proxy in front of it) wrote wrong
     const fx = createBotFixture({ updates: [[{ update_id: "x" as never, message: { message_id: 1, chat: { id: 1001 }, text: "/status" } }, { update_id: 41, message: { message_id: 2, chat: { id: 1001 }, text: "/status" } }]] });
@@ -2240,14 +2269,14 @@ describe("TelegramBot notification outbox", () => {
   });
 });
 
-/** A bot on a daemon core of any brand, in private chat 1001, English. */
-function cellularBot(core: FengSuiCore, locale: "en" | "zh-CN" = "en") {
+/** A bot on a daemon core of any brand, in private chat 1001, English; with that daemon's SMS where a test gives it. */
+function cellularBot(core: FengSuiCore, locale: "en" | "zh-CN" = "en", sms: SmsService | null = null) {
   const dir = tempDir("fengsui-tg-cell-");
   const tg = createFakeTelegram();
   const api = new TelegramApi({ token: TOKEN, fetchImpl: tg.fetchImpl });
   const state = new TelegramStateStore({ filePath: path.join(dir, "telegram.json"), cipher: StorageCipher.fromSecret("bot_key") });
   const logs: string[] = [];
-  const bot = new TelegramBot({ api, core, state, sms: null, authToken: "dashboard_api_token", allowedChatIds: ["1001"], defaultCountryCode: "+353", locale, log: (line) => logs.push(line) });
+  const bot = new TelegramBot({ api, core, state, sms, authToken: "dashboard_api_token", allowedChatIds: ["1001"], defaultCountryCode: "+353", locale, log: (line) => logs.push(line) });
   let updateId = 0;
   const message = (text: string, extra: Partial<NonNullable<TelegramUpdate["message"]>> = {}) =>
     bot.handleUpdate({ update_id: ++updateId, message: { message_id: 500 + updateId, chat: { id: 1001, type: "private" }, text, ...extra } });

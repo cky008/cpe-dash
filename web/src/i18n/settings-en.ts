@@ -94,7 +94,7 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   sinr_threshold_note: "Either one below its threshold counts as weak signal.",
   sec_sms: "SMS",
   sms_auto_read: "Mark new SMS as read after sync",
-  sms_auto_read_note: "Mark new messages as read on the router, independently of forwarding and notifications.",
+  sms_auto_read_note: "Mark new messages as read, on the router too where it keeps the read state, independently of forwarding and notifications.",
   sms_trash_days: "Keep deleted SMS for",
   sms_trash_days_note: "A deleted message leaves the router but stays this many days in the SMS centre's Recently deleted, where it can be restored, then is deleted for good. 0 keeps nothing: a delete is final at once. A shorter time clears what is already older at once.",
   country_code: "Default country code",

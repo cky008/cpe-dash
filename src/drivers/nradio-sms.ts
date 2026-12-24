@@ -88,14 +88,19 @@ function missingList(): never {
   throw new CpeAnswerFormatError("sms/list: no message list");
 }
 
-/** `unread` answers one entry per module: how many messages are new, and how many fit. */
+/**
+ * `unread` answers one entry per module: how many messages are new, and how many fit. FengSui keeps
+ * the read state, so the router's count of new messages is no unread count here: FengSui never takes
+ * a message off it except by deleting it. It goes out as `newest`, the number whose change starts a
+ * sync, because the firmware on record gives no other that moves with a new message.
+ */
 export function parseNradioUnread(result: unknown, iface: string): SmsCounters | null {
   const own = Array.isArray(result) ? result.filter(isPlainObject).find((entry) => textOf(entry["iface"]) === iface) : undefined;
   const count = nonNegativeOf(own?.["count"]);
   if (!own || count === null) return null;
   const used = nonNegativeOf(own["used"]) ?? 0;
   // The firmware on record leaves `used` at 0 whatever is stored: then nothing is said of the storage
-  return { localUnread: count, localInbox: used, localOutbox: 0, localDraft: 0, localMax: used > 0 ? (nonNegativeOf(own["max"]) ?? 0) : 0 };
+  return { localUnread: 0, localInbox: used, localOutbox: 0, localDraft: 0, localMax: used > 0 ? (nonNegativeOf(own["max"]) ?? 0) : 0, newest: count };
 }
 
 /** What the router made of a send (`result.code`, and a `code` and an `index` for each part it sent). */
@@ -174,7 +179,7 @@ export class NradioSms implements DriverSms {
 
   async #assembled(): Promise<AssembledSms[]> {
     const stored = await this.#listing();
-    // The router's own unread count goes by its list of new messages
+    // A message FengSui sees for the first time is unread while it is on the router's list of new ones
     const fresh = stored.length === 0 ? null : await this.#fresh();
     return assembleSegments(fresh === null ? stored : stored.map((segment) => ({ ...segment, unread: fresh.has(segment.index) })));
   }
@@ -182,7 +187,7 @@ export class NradioSms implements DriverSms {
   /** The handles of the messages the router counts as new (`null`: it did not say). */
   async #fresh(): Promise<Set<number> | null> {
     try {
-      return await this.#new();
+      return new Set((await this.#listing("new")).map((segment) => segment.index));
     } catch (err) {
       if (this.#port.http().cut.aborted) throw err;
       return null;
@@ -195,7 +200,10 @@ export class NradioSms implements DriverSms {
 
   async counters(listed?: ReadonlyArray<SmsWireMessage>): Promise<SmsCounters> {
     const iface = await this.#channel();
-    return parseNradioUnread(await this.#ask("unread", null), iface) ?? countListed(listed ?? (await this.list()), 0, { unread: true });
+    const counted = parseNradioUnread(await this.#ask("unread", null), iface);
+    if (counted) return counted;
+    const messages = listed ?? assembleSegments(await this.#listing()).map((entry) => entry.message);
+    return { ...countListed(messages, 0, { unread: false }), newest: messages.reduce((max, message) => Math.max(max, message.index), 0) };
   }
 
   /**
@@ -247,47 +255,27 @@ export class NradioSms implements DriverSms {
     }
   }
 
-  /** `sms/del` with every stored part of the messages by name. It is never sent without them: `ids` left out could stand for all. */
+  /**
+   * `sms/del` with every stored part of the messages by name. It is never sent without them: `ids` left
+   * out could stand for all. The router's page also marks a message read here, by adding `type=new`.
+   * FengSui never sends that: a firmware that ignores the field would delete the message.
+   */
   async delete(indices: ReadonlyArray<number>, check: WriteCheck): Promise<void> {
     const wanted = storedIndices(indices);
     const before = (await this.#assembled()).filter((entry) => wanted.includes(entry.message.index));
     // Already gone from the router: nothing to send
     if (before.length === 0) return settleCheck(check, true);
-    await this.#remove(check, before.flatMap((entry) => entry.parts), []);
+    await this.#remove(check, before.flatMap((entry) => entry.parts));
     const after = await this.list().catch(() => null);
     // A handle set free may already belong to another message
     const left = after?.filter((m) => before.some(({ message }) => message.index === m.index && message.date === m.date && message.phone === m.phone)) ?? null;
     settleSmsListing(check, left, before.map((entry) => entry.message.index), "gone");
   }
 
-  /**
-   * `sms/del` with `type=new`, as the router's page does when a conversation is opened: the messages
-   * leave the list of new ones and stay stored. Only messages on that list are named.
-   */
-  async markRead(indices: ReadonlyArray<number>, check: WriteCheck): Promise<void> {
-    const wanted = storedIndices(indices);
-    const fresh = await this.#new();
-    const messages = (await this.#assembled()).filter((entry) => wanted.includes(entry.message.index));
-    const handles = messages.flatMap((entry) => entry.parts).filter((part) => fresh.has(part));
-    if (handles.length === 0) return settleCheck(check, true);
-    await this.#remove(check, handles, [["type", "new"]]);
-    const stored = await this.#listing().catch(() => null);
-    const unread = stored && (await this.#new().catch(() => null));
-    if (!stored || !unread) return settleCheck(check, null);
-    // Off the list is read; a message no longer stored was deleted, which is not what was asked
-    const wrong = handles.filter((part) => unread.has(part) || !stored.some((segment) => segment.index === part));
-    settleCheck(check, wrong.length === 0 ? true : wrong.length === handles.length ? false : null, "no_change", "unclear_change");
-  }
-
-  /** The handles on the router's list of new messages. */
-  async #new(): Promise<Set<number>> {
-    return new Set((await this.#listing("new")).map((segment) => segment.index));
-  }
-
-  async #remove(check: WriteCheck, handles: ReadonlyArray<number>, type: ReadonlyArray<readonly [string, string]>): Promise<void> {
+  async #remove(check: WriteCheck, handles: ReadonlyArray<number>): Promise<void> {
     const channel = await this.#channel();
     noteSent(check, "nradio", `${SMS}/del`);
-    const code = intOf(fieldOf(await this.#ask("del", [["channel", channel], ["ids", handles.map((handle) => handle - 1).join(",")], ...type]), "code"));
+    const code = intOf(fieldOf(await this.#ask("del", [["channel", channel], ["ids", handles.map((handle) => handle - 1).join(",")]]), "code"));
     // The page takes 2 for done as well
     if (code !== null && code !== 0 && code !== 2) throw new CpeApiError(String(code), "sms/del refused");
   }

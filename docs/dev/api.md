@@ -639,7 +639,7 @@ export type AlertCode =
 
 - **`SmsCounters`**
   - `localMax`：CPE 短信容量（H168-383 通常为 500；0 表示这台路由器不报告容量）
-  - `newest`：只在计数看不出新短信的路由器上有（它只能数自己列出的那一页）：最新一条的存储句柄，变了就同步
+  - `newest`：只在计数看不出新短信的路由器上有：最新一条的存储句柄（路由器只能数自己列出的那一页时），或路由器自己数的新短信条数（已读状态由烽燧保管时）；变了就同步
 - **`SmsStatusSnapshot`**
   - `counters`：最近一次遥测捎带或同步得到的计数
   - `unreadOnCpe`：让位期间来自免登录 check-notifications 探测
