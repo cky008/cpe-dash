@@ -124,6 +124,8 @@ export function nradioModesOffered(netModeList: string | null): NetworkMode[] {
   return ["auto", "nr_sa", "nr_nsa", "lte", ...(access.includes("02") ? (["wcdma"] as const) : []), ...(access.includes("01") ? (["gsm"] as const) : [])];
 }
 const REFERER = "/html/content.html";
+/** How a read of `path` goes out: its answer's structure is in the device report under the path. */
+const reading = (path: string) => ({ referer: REFERER, shown: `${FAMILY} ${path}` });
 const TOKEN = /^[0-9A-Za-z]{8,64}$/;
 
 /** Every band of a RAT, as HiLink-style modules take "no lock". */
@@ -473,16 +475,16 @@ class NradioSession implements DriverSessionHandle {
    * `<HardwareVersion>`, notes library A table 3.2 row 8); `null` on a router without the bridge.
    */
   async #hardwareVersion(): Promise<string | null> {
-    const res = await this.#http.request({ method: "GET", path: DEVICE_INFO, referer: REFERER }).catch(() => null);
+    const res = await this.#http.request({ method: "GET", path: DEVICE_INFO, ...reading(DEVICE_INFO) }).catch(() => null);
     if (!res || res.status !== 200 || parseXmlError(res.text)) return null;
     return labelOf(getXmlTag(res.text, "HardwareVersion"));
   }
 
   async telemetry(): Promise<DriverTelemetry> {
     this.#guard();
-    const t = parseNradioTelemetry(await this.#http.getJson(RUNTIME, { referer: REFERER }), this.#overview);
+    const t = parseNradioTelemetry(await this.#http.getJson(RUNTIME, reading(RUNTIME)), this.#overview);
     // The overview rides on the same session; a firmware without it keeps its readings
-    const overview = await this.#http.getJson(OVERVIEW_STATUS, { referer: REFERER }).catch(() => null);
+    const overview = await this.#http.getJson(OVERVIEW_STATUS, reading(OVERVIEW_STATUS)).catch(() => null);
     return overview === null ? t : withNradioOverview(t, overview);
   }
 
@@ -490,7 +492,7 @@ class NradioSession implements DriverSessionHandle {
     this.#guard();
     let failure: CpeAnswerFormatError;
     try {
-      const list = parseNradioNeighbours(await this.#http.getJson(SCAN, { referer: REFERER }));
+      const list = parseNradioNeighbours(await this.#http.getJson(SCAN, reading(SCAN)));
       if (list !== null) return list;
       failure = new CpeAnswerFormatError("GET scaninfo: no neighbour list");
     } catch (err) {
@@ -508,14 +510,14 @@ class NradioSession implements DriverSessionHandle {
    * runs in the background, so it is never started here.
    */
   async #statusNeighbours(): Promise<DriverNeighbour[] | null> {
-    const { cpe } = runtimeOf(await this.#http.getJson(RUNTIME, { referer: REFERER }));
+    const { cpe } = runtimeOf(await this.#http.getJson(RUNTIME, reading(RUNTIME)));
     const [iface, sim] = [textOf(cpe["name"]), textOf(cpe["simno"]) ?? "1"];
     return iface === null ? null : parseNradioNeighbours(await this.#cellInfo(iface, sim));
   }
 
   /** The status of one module and SIM card (`null`: no answer FengSui can read). */
   async #cellInfo(iface: string, sim: string): Promise<unknown> {
-    return this.#optional(async () => this.#http.postForm(CELL_INFO, [["model", iface], ["sim_id", sim], ["earfcn", "1"], ["sim", "1"]], { referer: REFERER }));
+    return this.#optional(async () => this.#http.postForm(CELL_INFO, [["model", iface], ["sim_id", sim], ["earfcn", "1"], ["sim", "1"]], reading(CELL_INFO)));
   }
 
   /** `null` for a read that failed; a session that is over ends the work. */
@@ -559,7 +561,7 @@ class NradioSession implements DriverSessionHandle {
   /** The bridge's `net-mode`, `null` where the router has no bridge or it did not answer. */
   async #bridge(): Promise<string | null> {
     if (this.#absent.has(NET_MODE)) return null;
-    const res = await this.#optional(() => this.#http.request({ method: "GET", path: NET_MODE, referer: REFERER }));
+    const res = await this.#optional(() => this.#http.request({ method: "GET", path: NET_MODE, ...reading(NET_MODE) }));
     if (res !== null && res.status !== 200) this.#absent.add(NET_MODE);
     return res?.status === 200 && !parseXmlError(res.text) && getXmlTag(res.text, "NetworkMode") !== null ? res.text : null;
   }
@@ -578,7 +580,7 @@ class NradioSession implements DriverSessionHandle {
   }
 
   async #netMode(): Promise<string> {
-    const res = await this.#http.request({ method: "GET", path: NET_MODE, referer: REFERER });
+    const res = await this.#http.request({ method: "GET", path: NET_MODE, ...reading(NET_MODE) });
     if (res.status !== 200) throw new CpeAnswerFormatError(`GET ${NET_MODE}: HTTP ${res.status}`);
     const error = parseXmlError(res.text);
     if (error) throw new CpeApiError(error.code, `GET ${NET_MODE}`);
@@ -615,7 +617,7 @@ class NradioSession implements DriverSessionHandle {
   /** The module's mobile data switch (`<dataswitch>` `1` on, `0` off; `null`: it named neither, or the router has no bridge: undoing a lock there must not fail on it). */
   async #dataSwitch(): Promise<boolean | null> {
     this.#guard();
-    const res = await this.#http.request({ method: "GET", path: DATA_SWITCH, referer: REFERER });
+    const res = await this.#http.request({ method: "GET", path: DATA_SWITCH, ...reading(DATA_SWITCH) });
     if (res.status === 404) return null;
     if (res.status !== 200) throw new CpeAnswerFormatError(`GET ${DATA_SWITCH}: HTTP ${res.status}`);
     const error = parseXmlError(res.text);
@@ -646,7 +648,7 @@ class NradioSession implements DriverSessionHandle {
   async setAntennaMode(mode: AntennaModeName, check: WriteCheck): Promise<number> {
     const code = ANTENNA_CODES[mode];
     await this.#postXml(check, ANTENNA_SET, { antennasettype: code });
-    const res = await this.#http.request({ method: "GET", path: ANTENNA_SET, referer: REFERER }).catch(() => null);
+    const res = await this.#http.request({ method: "GET", path: ANTENNA_SET, ...reading(ANTENNA_SET) }).catch(() => null);
     const read = res && res.status === 200 && !parseXmlError(res.text) ? (getXmlTag(res.text, "antennasettype")?.trim() ?? null) : null;
     settleCheck(check, read === null || !/^\d$/.test(read) ? null : read === String(code));
     return code;
@@ -887,7 +889,7 @@ class NradioSession implements DriverSessionHandle {
           networkModes: [...new Set([...page.modes, ...(bridge === null ? [] : nradioModesOffered(null))])],
         };
       }
-      const list = await this.#http.request({ method: "GET", path: NET_MODE_LIST, referer: REFERER }).catch(() => null);
+      const list = await this.#http.request({ method: "GET", path: NET_MODE_LIST, ...reading(NET_MODE_LIST) }).catch(() => null);
       return {
         networkMode: nradioModeOf(getXmlTag(await this.#netMode(), "NetworkMode")),
         networkModes: nradioModesOffered(list && list.status === 200 && !parseXmlError(list.text) ? list.text : null),

@@ -59,6 +59,35 @@ import {
 import { type AntennaCodes, antennaCodes, decodeAntennaCode } from "./antenna-codes.ts";
 
 /**
+ * The reads whose answers' structure the device report shows, on every HiLink model: the signal, the
+ * locks, the network settings and the counters. Not the SIM card's PIN, the access points, Wi-Fi,
+ * the messages or the connected devices.
+ */
+export const SHOWN_ANSWERS: ReadonlySet<string> = new Set([
+  "/api/device/signal",
+  "/api/device/seccellinfo",
+  "/api/device/ri",
+  "/api/device/nbrcellinfo",
+  "/api/device/information",
+  "/api/device/basic_information",
+  "/api/device/antenna_set_type",
+  "/api/device/antenna_type",
+  "/api/net/cell-info",
+  "/api/net/ca-scell-info",
+  "/api/net/current-plmn",
+  "/api/net/register",
+  "/api/net/net-mode",
+  "/api/net/net-mode-list",
+  "/config/network/net-mode.xml",
+  "/api/net/lock-freq",
+  "/api/monitoring/status",
+  "/api/monitoring/traffic-statistics",
+  "/api/monitoring/month_statistics",
+  "/api/monitoring/start_date",
+  "/api/dialup/mobile-dataswitch",
+]);
+
+/**
  * The requests FengSui sends to a Huawei HiLink router for its reads and for the H168-383's verified
  * writes: which endpoints, in which order, and what is made of the answers. Everything here was
  * verified on the H168-383 (firmware 4.4.0.1) and must reach it unchanged, byte for byte; a model

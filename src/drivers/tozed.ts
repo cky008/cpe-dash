@@ -141,6 +141,8 @@ function wentSilent(err: unknown): boolean {
  * its way down) and a band lock that is in place already (`161`: the read-back tells).
  */
 const EMPTY_IS_AN_ANSWER: ReadonlySet<number> = new Set([6, 161]);
+/** The reads whose answers' structure the device report shows: the readings, the locks and the network mode. */
+const SHOWN: ReadonlySet<number> = new Set([113, 160, 161, 205, 207, 218, 222, 256, 282, 1001, 1002]);
 
 /** The boxes `cmd 12` lists by `subcmd`. */
 const SMS_INBOX = 0;
@@ -487,7 +489,7 @@ class TozedSession implements DriverSessionHandle {
     this.#guard();
     const answer = await call(this.#http, this.#sid, cmd, "GET");
     requireSuccess(answer, cmd);
-    return answer;
+    return SHOWN.has(cmd) ? this.#http.saw(`${FAMILY} cmd ${cmd}`, answer) : answer;
   }
 
   /** A reading by its usual command, or by the newer one where the router says it does not know that command. */

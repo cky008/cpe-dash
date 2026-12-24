@@ -222,6 +222,46 @@ export function openwrtStatusError(status: number, object: string, method: strin
   return new CpeApiError("ubus-6", `${object}.${method} refused (ubus status 6): the session may have expired, or the router's access list does not allow the call`);
 }
 
+const SHOWN_CALLS: ReadonlySet<string> = new Set(["system.info"]);
+
+/**
+ * The commands whose answers' structure the device report shows: the module's readings and locks. Not
+ * its SIM card and identifiers (`AT+CPIN?`, `AT+CGSN` …), its access points or its messages.
+ */
+const SHOWN_AT: ReadonlySet<string> = new Set([
+  "AT+CFUN?",
+  "AT+COPS?",
+  "AT+COPS=?",
+  'AT+QENG="servingcell"',
+  'AT+QENG="neighbourcell"',
+  "AT+QCAINFO",
+  "AT+QRSRP",
+  "AT+QTEMP",
+  'AT+QNWCFG="lte_csi"',
+  'AT+QNWCFG="nr5g_csi"',
+  "AT+QGDCNT?",
+  "AT+QGDNRCNT?",
+  "AT+QNWPREFCFG=?",
+  'AT+QNWPREFCFG="ue_capability_band"',
+  'AT+QNWPREFCFG="lte_band"',
+  'AT+QNWPREFCFG="nr5g_band"',
+  'AT+QNWPREFCFG="nsa_nr5g_band"',
+  'AT+QNWPREFCFG="mode_pref"',
+  'AT+QNWPREFCFG="nr5g_disable_mode"',
+  'AT+QNWLOCK="common/4g"',
+  'AT+QNWLOCK="common/5g"',
+  'AT+QNWLOCK="common/lte"',
+  'AT+QCFG="nwscanmode"',
+  'AT+QCFG="band"',
+  "AT+GTCCINFO?",
+  "AT+GTCAINFO?",
+  "AT+GTACT?",
+  "AT+GTACT=?",
+  "AT+GTCELLLOCK?",
+  FM350_TEMPERATURE,
+  "AT+MTSM=1",
+]);
+
 /**
  * OpenWrt's ubus (`POST /ubus`), plus the way an AT command reaches the module: the first of the
  * modem services that answers (`MODEM_RPC_CANDIDATES`), else QModem's own object. A ubus status 6
@@ -235,7 +275,7 @@ export class OpenwrtUbusClient extends UbusRpc {
   #atViaQmodem = false;
 
   constructor(http: LanHttp) {
-    super(http, { path: UBUS_PATH, statusError: openwrtStatusError });
+    super(http, { path: UBUS_PATH, statusError: openwrtStatusError, shown: { family: FAMILY, reads: SHOWN_CALLS } });
   }
 
   /**
@@ -273,6 +313,11 @@ export class OpenwrtUbusClient extends UbusRpc {
    * SIM card's tries). `timeoutMs`: how long this one request may take (a search for networks takes minutes).
    */
   async execAt(cmd: string, timeoutMs?: number): Promise<string> {
+    const answer = await this.#sendAt(cmd, timeoutMs);
+    return SHOWN_AT.has(cmd) && answer !== "" ? this.http.saw(`${FAMILY} ${cmd}`, answer) : answer;
+  }
+
+  async #sendAt(cmd: string, timeoutMs?: number): Promise<string> {
     if (!this.#atViaQmodem && !this.#resolvedModemRpc) {
       const probed = await this.#resolveAtChannel(PROBE_AT, cmd === PROBE_AT ? timeoutMs : undefined);
       if (cmd === PROBE_AT) return probed;

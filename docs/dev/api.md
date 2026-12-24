@@ -880,6 +880,12 @@ export type AlertCode =
   - `checks`：每个功能一行（能力登记表 [`src/features.ts`](../../src/features.ts) 的顺序，也就是「支持的设备」表的列序），功能名与读 / 写的划分和 VERIFIED_FEATURES 相同，照着就能写一条登记：
   - `checks`：读取项为 `verified` 或 `available` 时通常记作 `works`。邻区和终端列表还需要缓存里有数据，空列表或无缓存记作 `untested`。接口不可用时记作 `failed`。状态读数只看最近一次轮询有没有带上。
   - `checks`：写入项取当前型号该功能的最近一条记录。被路由器拒绝或回读不一致记作 `failed`，回读一致或已接受的无回读操作记作 `works`，其余记作 `untested`。
+  - `answers`：烽燧本来就要发的那些读取，路由器最近一次的应答是什么结构：每个读取一条 `{ request, format, truncated, fields }`（[`AnswerRecord`](../../src/device-profile.ts)，由 [`src/answer-shapes.ts`](../../src/answer-shapes.ts) 记录）。**没有任何取值**，连型号和固件也没有；不为它多发一个请求，也不改任何请求
+  - `answers.request`：驱动给这次读取起的固定名字，如 `pinsu get_mgdb_params (signal)`；只有点了名的读取才记，登录与注销、写入的应答、短信、USSD、PIN、Wi-Fi、接入点设置和已连接设备都不记
+  - `answers.format`：`json`、`xml` 或 `text`（AT 指令那样按行的应答；应答是网页时 `fields` 为空）。路由器回错误码时留着上一次读到的应答
+  - `answers.fields.tag`：路径，如 `data.mnet_sysmode`；列表的各项合成一条（`cells[].pci`）；AT 应答是每行的前缀（`+QENG`），没有前缀的行是 `(line)`。值本身是一段 JSON 文字的，展开后在名字后面加 `{}`（`network_information{}.rsrp`）。键名本身可能是数据的（MAC、长数字、不是普通字段名的）写成 `*`
+  - `answers.fields.shape`：在 `endpoints.fields.shape` 的基础上，数字带正负号和位数：`int(-2)` 是 -95 这样的数，`decimal(-2.1)` 是 -95.5 这样的数，后面写着单位的加 `+unit`；另有 `bool`、`null` 和 `0x(n)`。用逗号、分号隔开的值逐项写出，分隔符保留，如 `text(3),int(3),int(3)`，最多 32 项，再多以 `…` 结尾；用冒号隔开的频段列表（`1:3:78`）是 `list(3)`。名字像密码、SSID、会话、令牌或 SIM PIN 状态的键只写 `private`，连长度也不给。同一路径有几种时以 `|` 连接（最多 3 种）
+  - `answers`：每个名字只留最近一次，最多 64 个，每条最多 400 个叶子或 64 行；只在内存里，重启就没有，连接换到另一台路由器（地址、品牌或型号变了）时清空。锁频和锁小区的状态大多只在做这类写入前后才读，所以要先锁上，在锁定还开着的时候生成报告
 
 - **报告兼容性（阶段 2）**：控制台「烽燧设置 → 设备」先生成报告并完整显示，用户检查后复制或下载，再点「在 GitHub 报告」，在新标签页打开 `https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device%20report%3A%20<型号>%20·%20<固件>`（[`src/feedback.ts`](../../src/feedback.ts)；表单在 `.github/ISSUE_TEMPLATE/device-report.yml`）。**地址里只有模板与标题**，报告由用户自己粘贴或作为文件附上；烽燧不上传任何东西，也没有对应的后端路由。
 - **第二道防线**：报告生成后再经 [`src/sanitize.ts`](../../src/sanitize.ts) 的 `sanitizeDeviceReport` 过一遍（`GET /api/device/profile` 同样经 `sanitizeDeviceProfile`，因为令牌与智能体也读它）：任何字符串只要像 MAC、IPv6、连续 10 位以上数字（IMEI / IMSI / ICCID / 号码）或 `+` 开头的号码，就替换为 `<redacted>`；白名单以外的字符串连 IPv4 的样子都不能有（白名单里的版本号可以是 `4.4.0.1` 这样的点分形式）。测试用含全部 RFC 占位标识的响应生成报告，逐个断言它们不出现（[`test/device-report.test.ts`](../../test/device-report.test.ts)）。

@@ -211,7 +211,7 @@ class DecoSession implements DriverSessionHandle {
   }
 
   async telemetry(): Promise<DriverTelemetry> {
-    const internet = await this.#form("network", "internet", { operation: "read" });
+    const internet = this.#http.saw(`${FAMILY} deco network internet`, await this.#form("network", "internet", { operation: "read" }));
     // The address is on another form: a firmware without it costs the poll only the address
     const wan = fieldOf(await this.#form("network", "wan_ipv4", { operation: "read" }).catch(() => null), "wan");
     const address = ipv4Of(fieldOf(fieldOf(wan, "mobile_cpe"), "ip")) ?? ipv4Of(fieldOf(fieldOf(wan, "ip_info"), "ip"));

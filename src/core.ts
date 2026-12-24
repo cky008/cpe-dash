@@ -3,6 +3,7 @@ import { type DeviceReport, buildDeviceReport, statusReadsOf } from "./device-pr
 import { sanitizeDeviceReport } from "./sanitize.ts";
 import { BUILD_INFO, FENGSUI_VERSION } from "./version.ts";
 import type { GlobalTelemetrySnapshot } from "./cpe-domain.ts";
+import { AnswerShapes } from "./answer-shapes.ts";
 import { CpeMonitor, type CpeMonitorOptions } from "./cpe-monitor.ts";
 import { MutexSessionScheduler, type MutexSessionSchedulerOptions } from "./scheduler.ts";
 import type { EncryptedStateStore } from "./state-store.ts";
@@ -22,6 +23,8 @@ export interface FengSuiCore {
   readonly monitor: CpeMonitor;
   readonly controls: CpeControlService;
   readonly reports?: YearArchive;
+  /** The structure of the router's latest answers, for the device report. */
+  readonly answers: AnswerShapes;
 }
 
 export interface FengSuiCoreOptions
@@ -34,8 +37,9 @@ export interface FengSuiCoreOptions
 
 export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
   const { stateStore, timeseries } = options;
+  const answers = new AnswerShapes();
   const scheduler = new MutexSessionScheduler({
-    connection: options.connection,
+    connection: { ...options.connection, answers },
     stateStore,
     family: options.family,
     maxQueueDepth: options.maxQueueDepth,
@@ -61,7 +65,9 @@ export function createFengSuiCore(options: FengSuiCoreOptions): FengSuiCore {
   const controls = new CpeControlService({ scheduler, monitor, stateStore });
   // A generic redial or reboot on a model nobody verified is checked by the polls that follow it
   monitor.on("telemetry", (snapshot: GlobalTelemetrySnapshot) => scheduler.notePollForWrites(snapshot));
-  return { stateStore, scheduler, monitor, controls, reports: options.reports };
+  // Another router (its address, its brand, or its model at the same address): a report never mixes two
+  for (const event of ["connection:changed", "device:changed"]) scheduler.on(event, () => answers.clear());
+  return { stateStore, scheduler, monitor, controls, reports: options.reports, answers };
 }
 
 /** Stop polling, save the time series, drain the in-flight session (`finally` logout) and flush encrypted state. */
@@ -92,6 +98,7 @@ export function deviceReportOf(core: FengSuiCore): DeviceReport {
         neighbors: (core.monitor.getCachedNeighbors()?.totalCount ?? 0) > 0,
         topology: (core.monitor.getCachedTopology()?.hosts.length ?? 0) > 0,
       },
+      answers: core.answers.snapshot(),
     })
   );
 }

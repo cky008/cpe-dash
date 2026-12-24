@@ -1169,3 +1169,15 @@ Pro 系列（`/fh_api/`）原来只有读数和短信的读取。它的页面自
 - 联网状态读蜂窝那一路的 `ConnectionStatus`。走网线上网时它说的不是「能不能上网」，所以算未知，断网回退不会据此动手。
 
 实现依据见 `sources.md` 第 51 节。
+
+## 52. 设备报告里的应答结构（2026-12-24）
+
+设备报告的 `answers` 由 `src/answer-shapes.ts` 的 `AnswerShapes` 记录：每个守护进程一份，在 `createFengSuiCore` 里建，经连接设置传到各品牌的传输层。它只看已经读到的应答，不发请求，只在内存里，连接换到另一台路由器（`connection:changed`、`device:changed`）时清空。
+
+驱动给读取起名字，名字在名单上才记：`LanHttp` 有 `saw(名字, 应答)` 和请求选项 `shown`（应答是 2xx 才记）；ubus 由品牌给出方法名单；AT 按固定指令名；加密的应答（烽火、TP-Link）在解密之后交；华为由 HiLink 会话的 `onAnswer` 告知登录之后的 GET，`src/drivers/connection.ts` 按 `SHOWN_ANSWERS` 挑。登录过程里的读取、智能体的接口探查、连接测试都不记。
+
+记录器放在 `src/` 而不在 `src/protocols/`，因为 `src/core.ts` 不能引用协议部件（`test/router-backend.test.ts`）。
+
+值的形状是一张封闭的表（`int(-2)`、`decimal(-2.1)`、`text(n)`、`0x(n)`、`list(n)`、`empty`、`private` 等），可能本身就是数据的键名记成 `*`。一份报告最多 64 条读取。
+
+实现依据见 `sources.md` 第 52 节。

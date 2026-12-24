@@ -53,6 +53,8 @@ const WRITE = "/webpost.cgi";
 const PANEL = "/controlPanel.html";
 const AJAX = { "X-Requested-With": "XMLHttpRequest" } as const;
 const FORM = "application/x-www-form-urlencoded; charset=UTF-8";
+/** The reads whose answers' structure the device report shows: the page's panels, not the devices, the access point or the messages. */
+const SHOWN: ReadonlySet<string> = new Set(["about_sys", "up_5s", "get_networkserviceinfo", "nw_usage"].map((panel) => `DynUpdate=${panel}`));
 const SESSION_ID = /^[A-Za-z0-9_-]{8,128}$/;
 /** A user name of printable ASCII, short enough for the cookie the page keeps it in. */
 const USER_NAME = /^[\x21-\x7e]{1,64}$/;
@@ -129,7 +131,7 @@ class DlinkSession implements DriverSessionHandle {
     // Signed out (the page's five minutes passed, or someone else signed in): the router says so, or sends its login page
     if (answer === null) throw new CpeAnswerFormatError(`${label}: not an object`);
     if (fieldOf(answer, "login_fail") !== undefined) throw new CpeApiError("login_fail", `${label}: the router no longer takes this session`);
-    return answer;
+    return SHOWN.has(label) ? this.#http.saw(`${FAMILY} ${label}`, answer) : answer;
   }
 
   /** The token a write carries: the router's page asks for a fresh one before each write. */

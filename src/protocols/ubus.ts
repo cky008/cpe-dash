@@ -24,6 +24,14 @@ export interface UbusOptions {
   referer?: string;
   /** What a non-zero status becomes instead of `ubus-<status>` (`null`: the default). */
   statusError?: (status: number, object: string, method: string) => Error | null;
+  /** The reads whose answers' structure the device report shows, as `callName` writes them, under `family`. */
+  shown?: { family: string; reads: ReadonlySet<string> };
+}
+
+/** `object.method`, with the configuration asked for (`uci.get zwrt_zte_nwinfo`): one method reads them all. */
+function callName(object: string, method: string, args: Record<string, unknown>): string {
+  const config = args["config"];
+  return typeof config === "string" ? `${object}.${method} ${config}` : `${object}.${method}`;
 }
 
 export class UbusRpc {
@@ -60,7 +68,10 @@ export class UbusRpc {
     if (!isPlainObject(answer)) throw new CpeAnswerFormatError(`${object}.${method}: not an object`);
     const error = fieldOf(answer, "error");
     if (isPlainObject(error)) throw new CpeApiError(`rpc${intOf(fieldOf(error, "code")) ?? ""}`, `${object}.${method} refused`);
-    return this.#payload(object, method, fieldOf(answer, "result"));
+    const payload = this.#payload(object, method, fieldOf(answer, "result"));
+    const { shown } = this.#options;
+    const name = callName(object, method, args);
+    return shown?.reads.has(name) ? this.http.saw(`${shown.family} ${name}`, payload) : payload;
   }
 
   /**

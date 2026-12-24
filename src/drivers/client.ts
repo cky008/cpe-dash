@@ -2,6 +2,7 @@ import { type ApiErrorTally, type LoginScheme, loginSchemeStrength } from "../de
 import type { DriverFamily } from "../router-family.ts";
 import { type SessionAttempt, type SessionAttemptContext, SessionClient, type SessionPrecheck, type SessionProtocol, raceSignal } from "../session-client.ts";
 import { CpeApiError } from "../session-errors.ts";
+import type { AnswerShapes } from "../answer-shapes.ts";
 import { LanHttp, deadlineSignal } from "../protocols/transport.ts";
 import type { DriverSession, DriverSessionHandle } from "./types.ts";
 
@@ -64,6 +65,8 @@ export interface DriverCpeClientOptions {
   fetchImpl?: typeof fetch;
   sessionMaxHoldMs?: number;
   apiErrors?: ApiErrorTally;
+  /** Where the reads a driver names leave the structure of their answers (the device report). */
+  answers?: AnswerShapes;
   /** How long the `finally` logout may take (default 4 s; lower only in tests). */
   logoutTimeoutMs?: number;
   /** `CPE_ALLOW_PLAINTEXT_LOGIN` (default `false`): a login may send the password Base64-encoded. */
@@ -105,11 +108,11 @@ export function isInsideDriverSession(client: DriverCpeClient): boolean {
  * session still owes the router (a connect its work was cut off from sending); after it the
  * transport is closed, so work a cut left behind sends nothing once the session is over.
  */
-function driverSessionProtocol(protocol: DriverProtocol, logoutTimeoutMs: number, memory: DriverLoginMemory): SessionProtocol<DriverSession> {
+function driverSessionProtocol(protocol: DriverProtocol, logoutTimeoutMs: number, memory: DriverLoginMemory, answers?: AnswerShapes): SessionProtocol<DriverSession> {
   return {
     retryOccupiedLogin: false,
     attempt(ctx: SessionAttemptContext): SessionAttempt<DriverSession> {
-      const http = new LanHttp({ baseUrl: ctx.baseUrl, fetchImpl: ctx.fetchImpl, timeoutMs: ctx.timeoutMs, signal: ctx.deadline });
+      const http = new LanHttp({ baseUrl: ctx.baseUrl, fetchImpl: ctx.fetchImpl, timeoutMs: ctx.timeoutMs, signal: ctx.deadline, ...(answers ? { answers } : {}) });
       const startedMs = performance.now();
       let handle: DriverSessionHandle | null = null;
       /** The login, while it runs: a family's login may do more after the router handed it a session. */
@@ -194,7 +197,7 @@ export class DriverCpeClient extends SessionClient<DriverSession> {
 
   constructor(options: DriverCpeClientOptions) {
     const memory: DriverLoginMemory = { scheme: null, allowPlainLogin: options.allowPlainLogin === true };
-    super(driverSessionProtocol(options.protocol, options.logoutTimeoutMs ?? LOGOUT_TIMEOUT_MS, memory), {
+    super(driverSessionProtocol(options.protocol, options.logoutTimeoutMs ?? LOGOUT_TIMEOUT_MS, memory, options.answers), {
       cpeUrl: options.cpeUrl,
       cpeUsername: options.cpeUsername ?? "",
       cpePassword: options.cpePassword,

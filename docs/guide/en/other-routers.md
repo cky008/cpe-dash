@@ -120,9 +120,11 @@ Your feedback helps verify more router models:
 2. Under "FengSui settings → Device", click "Create device report", review the contents, and copy or download the JSON. Above the report, the features are listed by what works, what does not, and what you have not tried yet: the issue form can take these over. It also says when the report was created, when the router was identified, when each part was last read, and which FengSui build made it (the first 9 digits of the commit, or "unknown").
 3. Click "Report on GitHub", open a new issue, paste the report, and note which features work and which do not.
 
-The report contains only API structures and safe metadata (model, firmware, web interface version, feature toggles, and band numbers). It excludes IMEI, IMSI, MAC addresses, IP addresses, phone numbers, cell identifiers, and Wi-Fi network names. FengSui never uploads anything automatically.
+The report contains only the structure of the router's API and answers, and safe metadata (model, firmware, web interface version, feature toggles, and band numbers). It excludes IMEI, IMSI, MAC addresses, IP addresses, phone numbers, cell identifiers, and Wi-Fi network names. FengSui never uploads anything automatically.
 
 The report ends with `checks`, one line per feature with its result on your router: `works`, `failed`, or `untested`. A read that had data, or a write that read back as written in the write record, is `works`. Maintainers record that line in `VERIFIED_FEATURES` in the codebase, and its mark under [Supported devices](supported-devices.md) turns into ✓: the table on the documentation site follows once the record is pushed, and the console shows it as verified from the next release. Once every feature FengSui implements on your model is confirmed, the model counts as verified.
+
+The `answers` part shows what the router's answers look like: which fields they have, and how many digits or characters each value has, with its minus sign and decimal point, but not the value itself. FengSui asks the router nothing extra for it. Firmwares can write the same reading differently, and this part tells the developers which way yours does. To include how a band or cell lock is written, set the lock and create the report before you release it.
 
 Only the latest write for each feature on the reported model counts. It may be from an earlier version. When retesting a change, save reports before and after the test on the same firmware. A result for one feature is useful on its own.
 

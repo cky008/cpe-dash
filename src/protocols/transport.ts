@@ -1,3 +1,4 @@
+import type { AnswerShapes } from "../answer-shapes.ts";
 import { CpeAnswerFormatError, CpeTransportError, routerPathLabel } from "../session-errors.ts";
 import { readBoundedResponseText } from "../http-body.ts";
 import { parseJsonSafeNullProto } from "../json-safe.ts";
@@ -37,6 +38,8 @@ export interface LanHttpOptions {
   timeoutMs: number;
   /** The session's deadline and cancellation. */
   signal: AbortSignal;
+  /** Where the reads a driver names leave the structure of their answers (`saw`). */
+  answers?: AnswerShapes;
 }
 
 export interface LanRequest {
@@ -52,6 +55,8 @@ export interface LanRequest {
   /** Read a redirect instead of failing on it (only for a login that answers with one). */
   redirect?: "error" | "manual";
   timeoutMs?: number;
+  /** A read whose answer's structure the device report shows, by this name (`saw` says which reads may). */
+  shown?: string;
 }
 
 export interface LanResponse {
@@ -78,6 +83,7 @@ export class LanHttp {
   readonly #session: AbortSignal;
   readonly #cookies = new Map<string, string>();
   readonly #owed: OwedRequest[] = [];
+  readonly #answers: AnswerShapes | undefined;
 
   constructor(options: LanHttpOptions) {
     this.baseUrl = options.baseUrl.replace(/\/+$/, "");
@@ -86,6 +92,17 @@ export class LanHttp {
     this.#timeoutMs = options.timeoutMs;
     this.#signal = options.signal;
     this.#session = options.signal;
+    this.#answers = options.answers;
+  }
+
+  /**
+   * The router answered the read `request` with `answer` (its text or its parsed JSON): its structure
+   * goes to the device report, no value of it. Only a read says so, under a fixed name; never the login
+   * or logout, an answer to a write, messages, devices, Wi-Fi or access point settings. Hands `answer` back.
+   */
+  saw<T>(request: string, answer: T): T {
+    this.#answers?.note(request, answer);
+    return answer;
   }
 
   /** Aborts when the session is cut short (its deadline, a stop): work that waits on anything but a request watches it. */
@@ -236,6 +253,7 @@ export class LanHttp {
           if (signal.aborted) throw signal.reason instanceof Error ? signal.reason : err;
           throw new CpeAnswerFormatError(`${label}: ${err instanceof Error ? err.message : String(err)}`);
         }
+        if (req.shown !== undefined && res.ok) this.saw(req.shown, text);
         const location = res.status >= 300 && res.status < 400 ? res.headers.get("location") : null;
         return { status: res.status, text, location };
       } finally {

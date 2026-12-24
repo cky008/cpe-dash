@@ -158,6 +158,8 @@ export class EphemeralCpeSession {
   readonly #closing = new AbortController();
   /** Counts every error code the router answers (the device report's error statistics). */
   readonly #onApiError: ((method: "GET" | "POST", apiPath: string, code: string) => void) | null;
+  /** Told every answer to a GET of the signed-in session (the device report shows the structure of some). */
+  readonly #onAnswer: ((apiPath: string, text: string) => void) | null;
   #loginScheme: LoginScheme | null = null;
   #eccVerified = false;
   #tokenFlow: TokenFlow | null = null;
@@ -170,6 +172,7 @@ export class EphemeralCpeSession {
     fetchImpl: typeof fetch;
     deadline?: AbortSignal;
     onApiError?: (method: "GET" | "POST", apiPath: string, code: string) => void;
+    onAnswer?: ((apiPath: string, text: string) => void) | undefined;
   }) {
     this.baseUrl = opts.baseUrl;
     this.username = opts.username;
@@ -185,6 +188,7 @@ export class EphemeralCpeSession {
     this.#postChain = Promise.resolve();
     this.#deadline = opts.deadline ?? null;
     this.#onApiError = opts.onApiError ?? null;
+    this.#onAnswer = opts.onAnswer ?? null;
   }
 
   /** How this session logged in (`null` until it did); recorded for the device profile, changes nothing. */
@@ -345,6 +349,7 @@ export class EphemeralCpeSession {
     // Preserve HiLink error codes above, even on a failing HTTP status.
     // A proxy's error response must not be used as live data.
     if (!foreign && !res.ok) throw new CpeAnswerFormatError(`Unexpected router GET status ${res.status}`);
+    if (!foreign && !releasing && this.loggedIn) this.#onAnswer?.(apiPath, text);
     return text;
   }
 
@@ -745,6 +750,8 @@ export interface HuaweiCpeClientOptions {
   sessionMaxHoldMs?: number;
   /** Where router error codes are counted (a connection test's throwaway client shares the live one's). */
   apiErrors?: ApiErrorTally;
+  /** Told the answers of a signed-in session's GETs, those of `peek` left out (the driver picks which the device report shows). */
+  onAnswer?: (apiPath: string, text: string) => void;
   /**
    * Whether the router is identified as a model nobody verified, asked at each login (the write gate
    * knows): a SCRAM answer FengSui cannot place then latches the breaker like a legacy one (R1-04).
@@ -816,7 +823,7 @@ interface HilinkMemory {
  * router names), `POST /api/user/logout` in `finally`. A `108003` at login may be tried again when
  * the caller does not respect the browser (the password itself was not refused).
  */
-function hilinkProtocol(memory: HilinkMemory): SessionProtocol<EphemeralCpeSession> {
+function hilinkProtocol(memory: HilinkMemory, onAnswer?: (apiPath: string, text: string) => void): SessionProtocol<EphemeralCpeSession> {
   return {
     retryOccupiedLogin: true,
     attempt(ctx: SessionAttemptContext): SessionAttempt<EphemeralCpeSession> {
@@ -828,6 +835,7 @@ function hilinkProtocol(memory: HilinkMemory): SessionProtocol<EphemeralCpeSessi
         fetchImpl: ctx.fetchImpl,
         deadline: ctx.deadline,
         onApiError: (method, apiPath, code) => ctx.apiErrors.record(method, apiPath, code),
+        onAnswer,
       });
       let passwordType: string | null = null;
       return {
@@ -876,7 +884,7 @@ export class HuaweiCpeClient extends SessionClient<EphemeralCpeSession> {
       allowPlainLogin: config.allowPlainLogin === true,
       unverifiedModel: config.unverifiedModel ?? (() => false),
     };
-    super(hilinkProtocol(memory), {
+    super(hilinkProtocol(memory, config.onAnswer), {
       cpeUrl: config.cpeUrl,
       cpeUsername: config.cpeUsername ?? "admin",
       cpePassword: config.cpePassword,

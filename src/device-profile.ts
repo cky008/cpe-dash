@@ -215,6 +215,16 @@ export interface EndpointObservation {
   truncated: boolean;
 }
 
+/** The structure of the router's latest answer to one read (`src/answer-shapes.ts`): shapes only, no value of any kind. */
+export interface AnswerRecord {
+  /** The driver's own name for the read. */
+  request: string;
+  format: StructureKind;
+  fields: FieldShape[];
+  /** More leaves than the record keeps. */
+  truncated: boolean;
+}
+
 /** What one probe found; stored encrypted. Verification and features are derived when read. */
 export interface DeviceProbeResult {
   identity: DeviceIdentity;
@@ -289,9 +299,9 @@ export interface Structure {
   truncated: boolean;
 }
 
-const MAX_LEAVES = 400;
-const MAX_DEPTH = 8;
-const MAX_PATH_LENGTH = 96;
+export const MAX_LEAVES = 400;
+export const MAX_DEPTH = 8;
+export const MAX_PATH_LENGTH = 96;
 const ELEMENT_NAME = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/;
 const UNSAFE_NAMES: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
 
@@ -485,11 +495,15 @@ const MAX_SHAPES = 3;
  * Each tag path of an answer once, with up to three value shapes and how often it came; a value only
  * where `valueOf` keeps one (by default none).
  */
-export function observeFields(leaves: ReadonlyArray<StructureLeaf>, valueOf: (tag: string, text: string) => string | null = () => null): FieldShape[] {
+export function observeFields(
+  leaves: ReadonlyArray<StructureLeaf>,
+  valueOf: (tag: string, text: string) => string | null = () => null,
+  shapeOf: (text: string) => string = valueShape
+): FieldShape[] {
   const byTag = new Map<string, { shapes: string[]; count: number; value: string | null }>();
   for (const leaf of leaves) {
     const text = decodeEntities(leaf.raw);
-    const shape = valueShape(text);
+    const shape = shapeOf(text);
     const seen = byTag.get(leaf.path);
     if (seen) {
       seen.count += 1;
@@ -913,6 +927,8 @@ export interface DeviceReport {
    * router showed: an entry can be written from it (CONTRIBUTING.md says which results count).
    */
   checks: DeviceReportCheck[];
+  /** The structure of the router's latest answer to each read FengSui makes anyway: paths and value shapes, no values. */
+  answers: AnswerRecord[];
 }
 
 /**
@@ -996,7 +1012,10 @@ export function buildDeviceReport(input: {
   statusReads?: Partial<Record<StatusReadFeature, boolean>>;
   /** Only presence, never the number or contents of cells or hosts. */
   listData?: Partial<Record<"neighbors" | "topology", boolean>>;
+  /** What the connection's reads were answered with (`AnswerShapes.snapshot`). */
+  answers?: ReadonlyArray<AnswerRecord>;
 }): DeviceReport {
+  const answers = [...(input.answers ?? [])];
   const apiErrors = { sinceIso: input.apiErrors.sinceIso, entries: input.apiErrors.entries.map((e) => ({ ...e })) };
   // Shortened: the report's second pass blanks 10 digits in a row, which a full commit can hold
   const build = input.build ? { build: { commit: input.build.commit?.slice(0, 9) ?? null, builtAtIso: input.build.builtAtIso } } : {};
@@ -1023,7 +1042,7 @@ export function buildDeviceReport(input: {
     }));
   // A history export with no identity cannot establish that a feature works on this router.
   const checks = deviceReportChecks(access, model ? writes : [], input.statusReads, input.listData);
-  if (!input.probe) return { ...base, verification: "unknown", identity: null, capabilities: null, endpoints: [], apiErrors, access, writes, checks };
+  if (!input.probe) return { ...base, verification: "unknown", identity: null, capabilities: null, endpoints: [], apiErrors, access, writes, checks, answers };
   const profile = deviceProfileOf(input.probe, input.access?.family);
   const observed = new Map(input.probe.observations.map((o) => [o.path, o]));
   return {
@@ -1044,6 +1063,7 @@ export function buildDeviceReport(input: {
     access,
     writes,
     checks,
+    answers,
   };
 }
 

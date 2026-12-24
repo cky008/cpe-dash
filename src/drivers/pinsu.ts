@@ -49,11 +49,13 @@ function requireOk(answer: Record<string, unknown>, what: string): void {
   if (code !== "0") throw new CpeApiError(code !== null && /^\d{1,6}$/.test(code) ? code : "refused", `${what} refused`);
 }
 
-async function mgdb(http: LanHttp, keys: ReadonlyArray<string>): Promise<Record<string, unknown>> {
+/** `read`: what the values are of, under which the device report shows the structure of the answer. */
+async function mgdb(http: LanHttp, keys: ReadonlyArray<string>, read?: "signal" | "locks" | "cellular settings"): Promise<Record<string, unknown>> {
   const answer = await post(http, "/action/get_mgdb_params", { keys });
   const code = textOf(answer["retcode"]);
   // Some firmwares answer the values without a retcode
   if (code !== null && code !== "0") throw new CpeApiError(/^\d{1,6}$/.test(code) ? code : "refused", "get_mgdb_params refused");
+  if (read) http.saw(`${FAMILY} get_mgdb_params (${read})`, answer);
   // The values sit in `data` on the routers public clients talk to; a flat answer is read as before
   const data = answer["data"];
   return isPlainObject(data) ? data : answer;
@@ -439,17 +441,17 @@ class PinsuSession implements DriverSessionHandle {
 
   async telemetry(): Promise<DriverTelemetry> {
     this.#guard();
-    return parsePinsuTelemetry(await this.#values(PINSU_TELEMETRY_KEYS, STATUS_KEYS, NAME_KEYS));
+    return parsePinsuTelemetry(await this.#values("signal", PINSU_TELEMETRY_KEYS, STATUS_KEYS, NAME_KEYS));
   }
 
   /** `keys`, and each group of `more` where the firmware takes it: a list it refuses is asked again without its last group. */
-  async #values(keys: ReadonlyArray<string>, ...more: ReadonlyArray<string>[]): Promise<Record<string, unknown>> {
+  async #values(read: "signal" | "cellular settings", keys: ReadonlyArray<string>, ...more: ReadonlyArray<string>[]): Promise<Record<string, unknown>> {
     this.#guard();
     try {
-      return await mgdb(this.#http, [...keys, ...more.flat()]);
+      return await mgdb(this.#http, [...keys, ...more.flat()], read);
     } catch (err) {
       if (more.length === 0 || !(err instanceof CpeApiError || err instanceof CpeAnswerFormatError)) throw err;
-      return await this.#values(keys, ...more.slice(0, -1));
+      return await this.#values(read, keys, ...more.slice(0, -1));
     }
   }
 
@@ -491,7 +493,7 @@ class PinsuSession implements DriverSessionHandle {
 
   async lockState(): Promise<DriverLockState> {
     this.#guard();
-    return parsePinsuLockState(await mgdb(this.#http, LOCK_KEYS));
+    return parsePinsuLockState(await mgdb(this.#http, LOCK_KEYS, "locks"));
   }
 
   async #write(check: WriteCheck, action: string, body: unknown): Promise<void> {
@@ -571,7 +573,7 @@ class PinsuSession implements DriverSessionHandle {
    */
   readonly cellular: DriverCellular = {
     read: async () => {
-      const raw = await this.#values(["mnet_acqorder"], ["mnet_nr5g_config_mode", "dialup_roamswitch", "mnet_sim_slot"]);
+      const raw = await this.#values("cellular settings", ["mnet_acqorder"], ["mnet_nr5g_config_mode", "dialup_roamswitch", "mnet_sim_slot"]);
       const networkMode = parsePinsuLockState(raw).networkMode;
       const dataRoaming = switchOf(raw["dialup_roamswitch"]);
       const simSlot = simSlotOf(raw["mnet_sim_slot"]);

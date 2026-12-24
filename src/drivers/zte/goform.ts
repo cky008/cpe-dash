@@ -310,7 +310,8 @@ async function getCmd(http: LanHttp, keys: ReadonlyArray<string>, multi = true, 
   query.push(["_", String(Date.now())]);
   const answer = await http.getJson(at.get, { query, referer: REFERER, headers: XHR });
   if (!isPlainObject(answer)) throw new CpeAnswerFormatError("GET goform_get_cmd_process: not an object");
-  return answer;
+  const shown = SHOWN.get(keys) ?? (keys.length === 1 && SHOWN_ALONE.has(keys[0] ?? "") ? keys[0] : undefined);
+  return shown === undefined ? answer : http.saw(`${FAMILY} ${shown}`, answer);
 }
 
 async function setCmd(http: LanHttp, fields: ReadonlyArray<readonly [string, string]>, at: ZteEndpoints = GOFORM): Promise<Record<string, unknown>> {
@@ -1053,6 +1054,21 @@ const NR_LOCK_KEYS = ["nr5g_band_mask", "Z5g_lockband_no_format_mask", "Z5g_lock
 /** The 5G bands for use beside a 4G anchor, which a router can limit apart from the standalone ones. */
 const NSA_LOCK_KEYS = ["nr5g_nsa_band_lock", "Z5g_lockband_nsa_mask"] as const;
 
+/** The F50 family's telemetry read, without the key it answers alone. */
+const F50_TELEMETRY_KEYS = ZTE_TELEMETRY_KEYS.filter((key) => key !== "network_information");
+const PREFIXED_NAMES = [...PREFIXED_KEYS.map(([, name]) => name), PREFIXED_CELL_ID];
+/** The reads whose answers' structure the device report shows, by their list of keys: not the access points', the devices' or the messages'. */
+const SHOWN: ReadonlyMap<ReadonlyArray<string>, string> = new Map<ReadonlyArray<string>, string>([
+  [ZTE_TELEMETRY_KEYS, "telemetry"],
+  [F50_TELEMETRY_KEYS, "telemetry"],
+  [PREFIXED_NAMES, "telemetry (prefixed names)"],
+  [ZTE_STATUS_KEYS, "status"],
+  [NEIGHBOUR_KEYS, "neighbours"],
+  [LOCK_KEYS, "locks"],
+  [NSA_LOCK_KEYS, "locks (NSA)"],
+]);
+const SHOWN_ALONE: ReadonlySet<string> = new Set(["network_information", "locked_cell_info", SCELL_SIGNALS, "m_netselect_contents"]);
+
 /** What the NSA keys read (`null`: the router names none), also where it is the same as the other list. */
 function nsaLockOf(raw: Record<string, unknown>): number[] | "all" | null {
   return firstOf((value) => {
@@ -1435,7 +1451,7 @@ class ZteGoformSession implements DriverSessionHandle {
     let raw = await getCmd(this.#http, ZTE_TELEMETRY_KEYS, true, this.#at);
     // Requests of their own: some firmware blanks a whole answer over one name it refuses
     if (this.#at.variant === "goform" && needsPrefixedNames(raw)) {
-      raw = withPrefixedNames(raw, await getCmd(this.#http, [...PREFIXED_KEYS.map(([, name]) => name), PREFIXED_CELL_ID], true, this.#at).catch(() => ({})));
+      raw = withPrefixedNames(raw, await getCmd(this.#http, PREFIXED_NAMES, true, this.#at).catch(() => ({})));
     }
     if (textOf(raw["lte_multi_ca_scell_info"]) !== null) {
       const signals = await getCmd(this.#http, [SCELL_SIGNALS], true, this.#at).catch(() => ({}) as Record<string, unknown>);
@@ -1446,7 +1462,7 @@ class ZteGoformSession implements DriverSessionHandle {
 
   /** The F50 family leaves `network_information` incomplete beside other keys, so it is asked for alone; its fields may come unwrapped. */
   async #f50Telemetry(): Promise<DriverTelemetry> {
-    const raw = await getCmd(this.#http, ZTE_TELEMETRY_KEYS.filter((key) => key !== "network_information"), true, this.#at);
+    const raw = await getCmd(this.#http, F50_TELEMETRY_KEYS, true, this.#at);
     const answer = await getCmd(this.#http, ["network_information"], false, this.#at).catch(() => ({}) as Record<string, unknown>);
     return parseZteGoformTelemetry({ ...raw, network_information: zteNetworkInformation(answer["network_information"]) ?? answer }, 5);
   }

@@ -26,6 +26,8 @@ import { ROUTER_FAMILY_FACTS } from "../src/router-family.ts";
 import { DeviceReadOnlyError } from "../src/scheduler.ts";
 import { DriverLoginMethodError } from "../src/drivers/login.ts";
 import type { DriverSession, DriverSmsSendOptions } from "../src/drivers/types.ts";
+import { answersOf, fieldsOf } from "./helpers/answer-shapes.ts";
+import { daemonOn } from "./helpers/driver-daemon.ts";
 import { type Conversations, FRIEND, fiberhomeProRouter, smsSeed } from "./helpers/fiberhome-pro-router.ts";
 import { FIBERHOME_PASSWORD } from "./helpers/fiberhome-router.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
@@ -338,6 +340,22 @@ describe("fiberhome SMS: through the SMS service", () => {
     } finally {
       await fx.cleanup();
     }
+  });
+});
+
+describe("FiberHome Pro: its answers in the device report", () => {
+  it("shows the nodes' structure as decrypted, never a value, a message or a session id", async () => {
+    const start = () => ({
+      fetchImpl: fiberhomeProRouter().mock.fetchImpl,
+      daemon: (fetchImpl: typeof fetch) => daemonOn("fiberhome", fetchImpl, "http://192.168.8.1", PASSWORD, "admin"),
+    });
+    const shapes = fieldsOf(
+      // An encrypted body begins with six random letters
+      await answersOf(start, { same: (request) => request.replace(/"[0-9a-z]{6}([0-9a-f]{32,})"/, '"$1"'), known: ["LG6851F", "RP0301", "WKE2.094.476A01", "Three", "142", "46500", "41000", "5368709120", "85899345920"] })
+    );
+    assert.deepEqual(Object.keys(shapes), ["fiberhome pro get_value_by_xmlnode (signal)", "fiberhome pro get_xml_childnode_value (carriers)", "fiberhome pro get_value_by_xmlnode (locks)"]);
+    assert.deepEqual(shapes["fiberhome pro get_value_by_xmlnode (locks)"], ["LockEnable int(1)", "lockBandEnable int(1)", "LTELockBAND empty", "NRLockBAND empty", "networkMode int(1)", "ENDC int(1)"]);
+    assert.ok(shapes["fiberhome pro get_value_by_xmlnode (signal)"]?.includes("Modem5GTemperature int(5)"));
   });
 });
 

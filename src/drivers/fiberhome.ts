@@ -517,13 +517,15 @@ class FiberhomeProSession implements DriverSessionHandle {
     if (!this.#open) throw new DriverSessionClosedError();
   }
 
-  async #call(method: string, dataObj: Record<string, unknown> | null): Promise<unknown> {
+  /** `read`: what the call reads, under which the device report shows the structure of its answer. */
+  async #call(method: string, dataObj: Record<string, unknown> | null, read?: string): Promise<unknown> {
     this.#guard();
-    return await proCall(this.#http, this.#cipher, PRO_WEB, method, dataObj);
+    const answer = await proCall(this.#http, this.#cipher, PRO_WEB, method, dataObj);
+    return read === undefined ? answer : this.#http.saw(`${FAMILY} pro ${method} (${read})`, answer);
   }
 
   async #nodes(): Promise<Record<string, unknown>> {
-    const answer = await this.#call("get_value_by_xmlnode", { ...PRO_NODES });
+    const answer = await this.#call("get_value_by_xmlnode", { ...PRO_NODES }, "signal");
     if (!isPlainObject(answer)) throw new CpeAnswerFormatError("get_value_by_xmlnode: not an object");
     this.#reading = answer;
     return answer;
@@ -537,7 +539,7 @@ class FiberhomeProSession implements DriverSessionHandle {
   async telemetry(): Promise<DriverTelemetry> {
     const raw = await this.#nodes();
     // A firmware without the table keeps the other readings
-    return parseFiberhomeProTelemetry(raw, await this.#call("get_xml_childnode_value", SCC_QUERY).catch(() => null));
+    return parseFiberhomeProTelemetry(raw, await this.#call("get_xml_childnode_value", SCC_QUERY, "carriers").catch(() => null));
   }
 
   async neighbours(): Promise<DriverNeighbour[]> {
@@ -547,7 +549,7 @@ class FiberhomeProSession implements DriverSessionHandle {
 
   /** The settings the locks and the mode are kept in, one request; the names the first series' own answers use. */
   async #settings(): Promise<Record<string, unknown>> {
-    const answer = await this.#call("get_value_by_xmlnode", { ...PRO_SETTINGS });
+    const answer = await this.#call("get_value_by_xmlnode", { ...PRO_SETTINGS }, "locks");
     if (!isPlainObject(answer)) throw new CpeAnswerFormatError("get_value_by_xmlnode: not an object");
     return answer;
   }
@@ -556,7 +558,7 @@ class FiberhomeProSession implements DriverSessionHandle {
     const settings = await this.#settings();
     const enabled = switchOf(settings["LockEnable"]);
     // Cells left in the table with its switch off lock nothing
-    return lockStateOf(settings, { enabled, cells: enabled === true ? await readCellRows((method, data) => this.#call(method, data)) : [] }, settings);
+    return lockStateOf(settings, { enabled, cells: enabled === true ? await readCellRows((method, data) => this.#call(method, data, "cell lock")) : [] }, settings);
   }
 
   /** A write of the page's own endpoint: once, its answer checked for a refusal; whether it took is the read-back's to say. */
@@ -752,13 +754,16 @@ function endedSession(text: string, answer: unknown): boolean {
   return flag === true || flag === "true" || flag === 1 || flag === "1";
 }
 
+/** The app's readings whose answers' structure the device report shows. */
+const SHOWN: ReadonlySet<string> = new Set(["app_get_base_info", "app_get_airplane", "app_get_lockband", "app_get_lockcell", "app_get_cell_list", "app_get_network_info"]);
+
 /** A reading of the app's by GET; an ended session is named as such, like a call's. */
 async function toolGet(http: LanHttp, method: string): Promise<unknown> {
   const res = await http.request({ method: "GET", path: TOOL, query: [["ajaxmethod", method]], referer: GET_REFERER });
   if (endedSession(res.text, null)) throw new CpeApiError("timeout", `${method}: the router ended the session`);
   const answer = jsonAnswer(res, method);
   if (endedSession("", answer)) throw new CpeApiError("timeout", `${method}: the router ended the session`);
-  return answer;
+  return SHOWN.has(method) ? http.saw(`${FAMILY} ${method}`, answer) : answer;
 }
 
 /** One call, with a fresh `sessionid` and the page the router expects for it. */
@@ -774,15 +779,16 @@ async function tool(http: LanHttp, method: string, dataObj: Record<string, unkno
   if (res.text.includes("timeout")) throw new CpeApiError("timeout", `${method}: the router ended the session`);
   const parsed = jsonAnswer(res, method);
   if (!isPlainObject(parsed)) throw new CpeAnswerFormatError(`${method}: not an object`);
-  return parsed;
+  return SHOWN.has(method) ? http.saw(`${FAMILY} ${method}`, parsed) : parsed;
 }
 
 /**
  * One call of the web page's endpoint: the request and its answer encrypted under a fresh
  * `sessionid`. An answer that is not such a message (a router that wants another login for this
- * endpoint, a firmware without it) is one FengSui cannot read.
+ * endpoint, a firmware without it) is one FengSui cannot read. `read`: what a node read is of, under
+ * which the device report shows the structure of its answer.
  */
-async function web(http: LanHttp, method: string, dataObj: Record<string, unknown> | null): Promise<unknown> {
+async function web(http: LanHttp, method: string, dataObj: Record<string, unknown> | null, read?: string): Promise<unknown> {
   const sessionid = await freshSession(http);
   const res = await http.request({
     method: "POST",
@@ -794,7 +800,8 @@ async function web(http: LanHttp, method: string, dataObj: Record<string, unknow
   if (res.status < 200 || res.status >= 300) throw new CpeAnswerFormatError(`${method}: HTTP ${res.status}`);
   const plain = fiberhomeDecrypt(res.text, sessionid);
   if (plain === null) throw new CpeAnswerFormatError(`${method}: not an answer of this session`);
-  return plain.trim() === "" ? {} : parseJsonText(plain, method);
+  const answer = plain.trim() === "" ? {} : parseJsonText(plain, method);
+  return read === undefined ? answer : http.saw(`${FAMILY} ${method} (${read})`, answer);
 }
 
 function nbrList(raw: Record<string, unknown>, key: string): string[] {
@@ -1171,9 +1178,10 @@ class FiberhomeSession implements DriverSessionHandle {
     // Airplane mode and the connection ride on the same session; a firmware without a call keeps the other readings
     const airplane = await toolGet(this.#http, "app_get_airplane").catch(() => null);
     const header = await this.#http.getJson(WEB, { query: [["ajaxmethod", "get_header_info"]], referer: GET_REFERER }).catch(() => null);
+    if (header !== null) this.#http.saw(`${FAMILY} get_header_info`, header);
     const airplaneMode = fiberhomeAirplaneOf(airplane);
     const connected = fiberhomeConnectedOf(header);
-    const carriers = parseFiberhomeCarriers(await web(this.#http, "get_xml_childnode_value", SCC_QUERY).catch(() => null), read);
+    const carriers = parseFiberhomeCarriers(await web(this.#http, "get_xml_childnode_value", SCC_QUERY, "carriers").catch(() => null), read);
     const t = { ...read, carriers, ...(connected === null ? {} : { wan: { ...read.wan, connected } }) };
     return airplaneMode === null ? t : { ...t, status: { airplaneMode } };
   }
@@ -1197,8 +1205,8 @@ class FiberhomeSession implements DriverSessionHandle {
   async #readPlace(form: CellForm): Promise<CellPlace> {
     if (form === "list") return listPlace(await tool(this.#http, "app_get_cell_list", null));
     if (form === "single") return singlePlace(await tool(this.#http, "app_get_lockcell", null));
-    const enabled = switchOf(fieldOf(await web(this.#http, "get_value_by_xmlnode", { LockEnable: LOCK_ENABLE }), "LockEnable"));
-    return { enabled, cells: await readCellRows((method, data) => web(this.#http, method, data)) };
+    const enabled = switchOf(fieldOf(await web(this.#http, "get_value_by_xmlnode", { LockEnable: LOCK_ENABLE }, "cell lock"), "LockEnable"));
+    return { enabled, cells: await readCellRows((method, data) => web(this.#http, method, data, "cell lock")) };
   }
 
   /** The places that answer with a lock's switch. A model with none of them is read as the single cell, as its answer stands. */

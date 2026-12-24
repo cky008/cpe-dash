@@ -87,13 +87,29 @@ const PATH = "/ubus/";
 export const ZWRT_ANONYMOUS = UBUS_ANONYMOUS_SESSION;
 const SESSION_ID = /^[0-9A-Za-z]{16,64}$/;
 
+/** The answers whose structure the device report shows: not the SIM card's, the profiles', the devices' or the messages'. */
+const SHOWN: ReadonlySet<string> = new Set([
+  "uci.get zwrt_common_info",
+  "uci.get zwrt_zte_nwinfo",
+  "zte_nwinfo_api.nwinfo_get_netinfo",
+  "zte_nwinfo_api.nwinfo_get_lte_nbr_contents",
+  "zte_nwinfo_api.nwinfo_get_nr5g_nbr_contents",
+  "zte_nwinfo_api.nwinfo_m_netselect_contents",
+  "zwrt_data.get_wwandst",
+  "zwrt_data.get_wwaniface",
+  "zwrt_data.get_wwandst_monthlimit",
+  "zwrt_mc.device.manager.get_device_info",
+  "zwrt_bsp.thermal.get_cpu_temp",
+  "system.info",
+]);
+
 /**
  * zWRT's ubus (`POST /ubus/`, with the time stamp and referer its page sends), whose methods all
  * answer an object: a payload that is not one reads as empty.
  */
 class Rpc extends UbusRpc {
   constructor(http: LanHttp) {
-    super(http, { path: PATH, stamp: true, referer: "/" });
+    super(http, { path: PATH, stamp: true, referer: "/", shown: { family: FAMILY, reads: SHOWN } });
   }
 
   override async call(object: string, method: string, args: Record<string, unknown> = {}, timeoutMs?: number, headers?: Readonly<Record<string, string>>): Promise<Record<string, unknown>> {

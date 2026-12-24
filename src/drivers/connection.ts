@@ -1,5 +1,6 @@
 import { deadlineSignal } from "../protocols/transport.ts";
 import type { CertificateTrust, RouterCertificate } from "../router-trust.ts";
+import type { AnswerShapes } from "../answer-shapes.ts";
 import { HuaweiCpeClient } from "../protocols/hilink/client.ts";
 import { ApiErrorTally, type LoginScheme } from "../device-profile.ts";
 import { type RouterFamily, isDriverFamily } from "../router-family.ts";
@@ -9,6 +10,7 @@ import type { CpeLoginState, SessionExecutionOutcome } from "../types.ts";
 import { DriverRouterSession, driverFamilyDriver } from "./adapter.ts";
 import { createDriverClient } from "./brands.ts";
 import { HilinkRouterSession, huaweiDriver } from "./huawei/driver.ts";
+import { SHOWN_ANSWERS } from "./huawei/requests.ts";
 import { CounterRates } from "./snapshot.ts";
 
 /**
@@ -87,6 +89,8 @@ export interface ConnectionOptions {
   sessionMaxHoldMs?: number;
   /** Where router error codes are counted; default a tally of the connection's own. */
   apiErrors?: ApiErrorTally;
+  /** Where the structure of the router's answers is kept for the device report (left out, as in a connection test: nowhere). */
+  answers?: AnswerShapes;
   /** `CPE_REQUIRE_ECC_SIGNATURE` (HiLink; default `true`): end a session whose router, known to sign its encryption key, sends it unsigned. */
   requireEccSignature?: boolean;
   /** `CPE_ALLOW_PLAINTEXT_LOGIN` (default `false`): a login may send the password Base64-encoded, as older pages ask. */
@@ -103,6 +107,7 @@ export interface ConnectionSettings extends ConnectionTarget {
   respectBrowserSession: boolean;
   sessionMaxHoldMs?: number;
   apiErrors: ApiErrorTally;
+  answers?: AnswerShapes;
   requireEccSignature?: boolean;
   allowPlainLogin?: boolean;
 }
@@ -134,6 +139,7 @@ export function connectionSettings(options: ConnectionOptions): ConnectionSettin
     respectBrowserSession: options.respectBrowserSession ?? true,
     ...(options.sessionMaxHoldMs !== undefined ? { sessionMaxHoldMs: options.sessionMaxHoldMs } : {}),
     apiErrors: options.apiErrors ?? new ApiErrorTally(),
+    ...(options.answers !== undefined ? { answers: options.answers } : {}),
     ...(options.requireEccSignature !== undefined ? { requireEccSignature: options.requireEccSignature } : {}),
     ...(options.allowPlainLogin !== undefined ? { allowPlainLogin: options.allowPlainLogin } : {}),
   };
@@ -156,9 +162,11 @@ export function routerConnection(family: RouterFamily, settings: ConnectionSetti
     ...(settings.sessionMaxHoldMs !== undefined ? { sessionMaxHoldMs: settings.sessionMaxHoldMs } : {}),
     apiErrors: settings.apiErrors,
   };
+  const { answers } = settings;
   if (!isDriverFamily(family)) {
     const client = new HuaweiCpeClient({
       ...shared,
+      ...(answers !== undefined ? { onAnswer: (apiPath: string, text: string) => { if (SHOWN_ANSWERS.has(apiPath)) answers.note(apiPath, text); } } : {}),
       ...(settings.requireEccSignature !== undefined ? { requireEccSignature: settings.requireEccSignature } : {}),
       allowPlainLogin: settings.allowPlainLogin === true,
       unverifiedModel: () => ctx.device.unverifiedModel,
@@ -179,7 +187,7 @@ export function routerConnection(family: RouterFamily, settings: ConnectionSetti
       loginFree: { get: (apiPath) => client.getPublic(apiPath), loginState: () => client.getLoginState() },
     };
   }
-  const client = createDriverClient(family, { ...shared, allowPlainLogin: settings.allowPlainLogin === true });
+  const client = createDriverClient(family, { ...shared, ...(answers !== undefined ? { answers } : {}), allowPlainLogin: settings.allowPlainLogin === true });
   const rates = new CounterRates();
   return {
     driver: driverFamilyDriver(family),

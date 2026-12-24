@@ -125,6 +125,12 @@ const MR_BANDS_OFF = { bandSelectSwitch: "0", bandSelectedMaskL: "0", bandSelect
 const NX_BAND_SEARCH = "DEV2_LTE_BAND_SEARCH";
 const NX_NETWORK_SEARCH = "DEV2_LTE_NETWORK_SEARCH";
 const NX_CELL_LOCKS = { LTE: "DEV2_LTE_4G_CELL_LOCK", NR: "DEV2_LTE_5G_CELL_LOCK" } as const;
+/** The objects whose structure the device report shows: not the access points, the SIM lock, the devices or the messages. */
+const SHOWN: ReadonlySet<string> = new Set([
+  ...["IGD_DEV_INFO", "WAN_LTE_LINK_CFG", "WAN_LTE_INTF_CFG", "LTE_NET_STATUS", "LTE_WAN_CFG", MR_CELL_LOCK],
+  ...["DEV2_DEV_INFO", "DEV2_LTE_LINK_CFG", "DEV2_XTP_LTE_INTF_CFG", "DEV2_LTE_NET_STATUS", "DEV2_LTE_WAN_CFG", "DEV2_LTE_SERVING_CELL_INFO"],
+  ...[NX_BAND_SEARCH, NX_NETWORK_SEARCH, NX_CELL_LOCKS.LTE, NX_CELL_LOCKS.NR],
+]);
 
 interface Objects {
   key: string;
@@ -396,18 +402,24 @@ class TplinkSession implements DriverSessionHandle {
     }
   }
 
+  /** A result as it was read, noted when it is a whole reading: one asked for a single attribute would take its place. */
+  #noted(action: TplinkAction, result: TplinkResult): TplinkResult {
+    const read = action.operation === "get" || action.operation === "list";
+    return read && result !== null && SHOWN.has(action.oid) && action.attrs?.length !== 1 ? this.#http.saw(`${FAMILY} ${action.oid}`, result) : result;
+  }
+
   /** Run actions and hand back one result each: the MR series takes them in one frame, the EX and NX series one by one. */
   async #run(actions: ReadonlyArray<TplinkAction>): Promise<TplinkResult[]> {
     if (this.#dialect === "mr") {
       const answer = parseMrAnswer(await this.#exchange(mrFrame(actions)), actions.length);
       if (answer.error !== null && answer.error !== 0) throw new CpeApiError(String(answer.error), `the router refused the request (${answer.error})`);
-      return answer.results;
+      return answer.results.map((result, i) => { const action = actions[i]; return action ? this.#noted(action, result) : result; });
     }
     const results: TplinkResult[] = [];
     for (const action of actions) {
       const answer = parseExAnswer(await this.#exchange(exRequest(action)));
       if (!answer.ok) throw new CpeApiError(String(answer.code ?? "refused"), `the router refused ${action.oid}`);
-      results.push(answer.result);
+      results.push(this.#noted(action, answer.result));
     }
     return results;
   }
