@@ -671,8 +671,14 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "nradio",
     features: ["bandLock"],
-    zh: "锁 5G 频段要路由器的蜂窝模组报告它的 5G 频段设置，不报告的型号只能锁 4G 频段",
-    en: "locking 5G bands needs the cellular module to report its 5G band setting; a model that does not locks 4G bands only",
+    zh: "锁 5G 频段要路由器的锁频页列出 5G 频段，或者蜂窝模组报告它的 5G 频段设置，两样都没有的型号只能锁 4G 频段",
+    en: "locking 5G bands needs the router's lock page to list 5G bands, or its cellular module to report the 5G band setting; a model with neither locks 4G bands only",
+  },
+  {
+    family: "nradio",
+    features: ["bandLock", "cellLock", "networkMode"],
+    zh: "锁频、锁小区和网络制式都是实验性的，在某个型号上可能不起作用：写法来自 C2000 MAX 和 C2000 Pro 的公开资料，还没有在真机上验证过。烽燧先用路由器自己设置页的写法，读回来没变再换另一种",
+    en: "the band lock, the cell lock and the network mode are experimental and may not work on a given model: how they are written comes from public records of the C2000 MAX and C2000 Pro, not yet verified on a real router. FengSui starts with what the router's own settings pages send, and tries another way when the setting reads back unchanged",
   },
   {
     family: "fiberhome",

@@ -1617,3 +1617,44 @@ RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），�
 **没做的**：Pro 系列的锁频、锁小区、网络制式、飞行模式和发短信（新的写入，另做）；签约速率（AMBR，单位 kbit/s），烽燧还没有放它的地方。
 
 **还不清楚的**：三处锁小区在同一台路由器上是不是同一份设置；LG6151M 的 `/fh_api/` 固件该走哪种登录。
+
+## 43. 鲲鹏无限（NRadio）：运行状态、NSA、锁定与网络制式的几种写法（2026-12-24）
+
+本节都依据公开资料，未在真机上验证。只取接口名、字段名、取值和应答格式，没有复制代码、测试数据或标识符。
+
+出处：
+
+- **甲**：[561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer/tree/a2baa6f78cdf614a1b8b03ab0ede6a397263e1b6) `a2baa6f78cdf`（仓库是 MIT，里面的厂商页面文件版权归鲲鹏无限）。用的是其中收的 C2000 MAX 2.1.7 管理页的脚本和模板。
+- **乙**：[afiradavizaa-hub/nradio-c2000-pro-manager](https://github.com/afiradavizaa-hub/nradio-c2000-pro-manager/tree/5d4e1ef5bb) `5d4e1ef5bb`（未声明许可证）。C2000 Pro 的客户端，读取在真机上用过，写入没有在真机上执行过。
+- **丙**：[lichuanqi/ha-kunpeng-cpe](https://github.com/lichuanqi/ha-kunpeng-cpe/tree/97a6a1d4160bf3598668168070f354cd6f9a10ba) `97a6a1d4160b`（未声明许可证）。C2000 Pro 真机的运行状态应答。
+
+读取：
+
+- **运行状态**：`result.cpe[]` 每个蜂窝模组一项，联网状态在 `result.wans[]` 里同名的那一项，`status` 为 `0` 是已连接（甲、丙）。原来找的 `cpe_4` 保留作后备。两种都没有就报「读不懂」，不当作没有信号。
+- **NSA**：`band` 是 5G 频段，`band1` 是 4G 频段。`mode` 写成 `NR NSA(LTE)` 时反过来（甲）。频点和 PCI 可能属于任意一路，所以放到频段装得下这个频点的那一路，两路都装不下就都不放。没有 NSA 的真机应答可以对照。
+- **附近的基站**：原来的 `cpestatus/scaninfo` 在甲收的那一版管理页里没有。读不到时改读 `POST nradio/cellular/cpestatus/info`（字段 `model`、`sim_id`、`earfcn`、`sim`）里的 `result.neighbour`，这是模组当时量到的列表。路由器自己的完整扫描是 `cpescan/scaninfo`，一次可能要一分钟，没有接。
+- **锁小区读回**：同一个应答的 `result.cfg.nr` 和 `result.cfg.lte`（甲、乙）。
+- **令牌**：概览页没有时，从设置页的隐藏字段 `token` 或 SIM 卡页的脚本里取（甲）。一次登录里各页的令牌相同。
+
+写入。每种写法发完都读回，没变或被拒才换下一种；变成了别的值就写回原值一次：
+
+| 写入 | 写法名 | 发什么 | 出处 | 结果是「生效」「被拒」「没变化」分别说明什么 |
+| --- | --- | --- | --- | --- |
+| 锁频段 | `page` | 提交 `nradio/cellular/cpelock` 页：`earfreq_mode=band`、`custom_freq=1`、`freq=sa-78,nsa-78,lte-1:3`（十进制，每个标签都写上，空的表示自动） | 甲；乙的代码 | 生效：`freq` 读回一致。被拒：没有这个页面，或令牌不对。没变化：页面收了表单但没存 |
+| 锁频段 | `api` | `/api/net/net-mode` 掩码 | 没有公开出处，原来就这么发，按主人的决定留在最后 | 生效：这台路由器真有这套接口 |
+| 锁小区 | `route` | `POST nradio/cellular/cpestatus/earfcn_lock`：`model`、`sim_id`、`action`、`model_type`（4 / 5）、`earfcn`、`pci`、`band` | 甲；乙的代码 | 不管成不成都回 `code: 0`，所以只看 `cpestatus/info` 读回 |
+| 锁小区 | `page` | 提交 `cpelock` 页的 `custom_earfcn4/5`、`earfcn4/5`、`pci4/5`、`band4/5` | 甲；乙的代码 | 同上 |
+| 锁小区 | `api` | `/api/net/lock-freq` | 没有公开出处，留在最后 | 没有读回，记为「不确定」 |
+| 解除锁定 | `page` | 提交 `cpelock` 页，`custom_freq=0`，小区字段不带 | 甲 | 生效：频段和小区都读回为空 |
+| 解除锁定 | `route` | `earfcn_lock`，`action=0` | 甲 | 同上 |
+| 网络制式 | `page` | 提交 `nradio/cellular/cpecfg` 页，`mode` 是 `auto`、`nsa`、`sa_only`、`lte`，其余字段原样带回（页面会清掉没带的开关） | 甲；乙的代码（没有 `nsa`） | 生效：`mode` 读回一致 |
+| 网络制式 | `api` | `/api/net/net-mode` 代码 | 没有公开出处，留在最后 | 生效：这台路由器真有这套接口 |
+
+- 路由器自己的锁小区写法会清掉锁频段。
+- 等多久：每种写法最多读回 3 次，每次隔 2 秒。乙的客户端隔 1.5 秒或 2 秒查一次。
+
+没有做的：
+
+- 短信、接入点、切 SIM 卡：甲里有接口（`nradio/cellular/sms/*`、`nradio/cellular/apn/*`、`nradio/system/sim/mode`），属于新功能，另做。
+- 型号和版本在概览页上的中文字样、重启请求的写法、流量计数什么时候清零：公开资料不够，等真机，保持原样。
+- `/api/` 下 5G 单频段锁和解锁带 `scstype` 的写法：没有公开出处，没有加。

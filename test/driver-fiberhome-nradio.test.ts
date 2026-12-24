@@ -261,6 +261,7 @@ function nradioRouter(opts: { loginStatus?: number; noCookie?: boolean; overview
     if (req.path === "/api/net/net-mode" && req.method === "GET") return { text: netMode };
     if (req.path === "/api/device/information" && req.method === "GET") return { text: "<response><DeviceName>module</DeviceName><HardwareVersion>HW1.0</HardwareVersion></response>" };
     if (req.path === "/cgi-bin/luci/nradio/logout") return { status: 302, headers: { location: "/" } };
+    if (req.method === "GET") return { status: 404, text: "" };
     posts.push({ path: req.path, body: req.body, token: req.query.get("token") });
     if (req.path === "/api/net/net-mode") {
       netMode = `<response><NetworkMode>${getXmlTag(req.body, "NetworkMode") ?? ""}</NetworkMode><NetworkBand>3FFFFFFF</NetworkBand><LTEBand>${getXmlTag(req.body, "LTEBand") ?? ""}</LTEBand>${nrTag ? nrPart(getXmlTag(req.body, nrTag) ?? "") : ""}</response>`;
@@ -328,7 +329,7 @@ describe("nradio: session and readings", () => {
     assert.equal(parseNradioNeighbours({ result: {} }), null);
     const lte = parseNradioTelemetry({ cpe_4: { mode: "LTE", band: "1", earfcn: "300", pci: "211", rsrp: "-85 dBm", up: "yes" } }, { model: null, version: null, token: null });
     assert.deepEqual([lte.mode, lte.lte?.pci, lte.nr, lte.wan.connected], ["LTE", 211, null, null]);
-    assert.equal(parseNradioTelemetry({}, { model: null, version: null, token: null }).traffic, null);
+    assert.throws(() => parseNradioTelemetry({}, { model: null, version: null, token: null }), CpeAnswerFormatError);
     // Some firmware writes the PLMN where the operator's name goes
     const numeric = parseNradioTelemetry({ cpe_4: { mode: "LTE", isp: "46000" } }, { model: null, version: null, token: null });
     assert.deepEqual([numeric.operatorName, numeric.plmn], ["CMCC", "46000"]);

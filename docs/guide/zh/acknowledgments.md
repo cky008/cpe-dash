@@ -152,7 +152,11 @@ order: 23
 
 ## 鲲鹏无限
 
-感谢 [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer)：烽燧为鲲鹏无限的已连接设备做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer)：烽燧为鲲鹏无限的已连接设备、信号、锁频、锁小区和网络制式做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [afiradavizaa-hub/nradio-c2000-pro-manager](https://github.com/afiradavizaa-hub/nradio-c2000-pro-manager)：烽燧核对 C2000 Pro 的锁频、锁小区和网络制式怎样写入时，参考了它记录的接口。烽燧不包含它的代码，也不依赖它。
+
+感谢 [lichuanqi/ha-kunpeng-cpe](https://github.com/lichuanqi/ha-kunpeng-cpe)：烽燧核对 C2000 Pro 怎样报告信号时，参考了它记录的应答格式。烽燧不包含它的代码，也不依赖它。
 
 ## D-Link
 

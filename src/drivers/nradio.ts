@@ -7,13 +7,30 @@ import { type SystemStatus, percentValue } from "../router-status.ts";
 import { buildXmlRequest, getXmlTag, parseXmlError } from "../protocols/hilink/xml.ts";
 import { bandsToHex, checkCellLock, checkLockBands } from "./bands.ts";
 import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../band-mask.ts";
-import { bandOfChannel, neighbourOf, ratOfChannel, servingModeOf } from "./cells.ts";
+import { bandOfChannel, channelInBand, neighbourOf, ratOfChannel, servingModeOf } from "./cells.ts";
 import type { DriverCredentials, DriverProtocol } from "./client.ts";
 import { DriverSessionClosedError, loginUnplaced, wrongPassword } from "./login.ts";
-import { awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
+import {
+  type NradioLockPage,
+  type NradioModePage,
+  type PageCell,
+  bandListFor,
+  bandLockFields,
+  bandsOnPage,
+  cellLockFields,
+  modeFields,
+  multipartOf,
+  pageModeValue,
+  parseNradioCells,
+  parseNradioLockPage,
+  parseNradioModePage,
+  textAfter,
+} from "./nradio-pages.ts";
+import { awaitConnection, noteSent, sameBands, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { cellHasData } from "./snapshot.ts";
-import { type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../protocols/readings.ts";
-import type { LanHttp } from "../protocols/transport.ts";
+import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
+import { type LanHttp, type LanResponse, jsonAnswer } from "../protocols/transport.ts";
+import { type FormReadBack, type FormSettle, type FormsResult, type WrittenForm, askWriteGate, formsInOrder, sendInForms, tookForm } from "./write-forms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverFrequencyLockTarget, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
 import {
   arfcnOf,
@@ -45,11 +62,14 @@ import {
  * NRadio routers (C2000 Max / Ultra / Pro, C8-668GL, C5800, C8-660, C3000…) on NROS, NRadio's
  * OpenWrt: the LuCI login (`root` and the password the router's page asks for) sets a `sysauth`
  * cookie, the overview page carries the model, the version and the request token later writes add
- * as `?token=`. Readings come from LuCI (`status/runtime/wan,cpe_4`, the nearby-cell scan); band and
- * cell locks go through the HiLink-style XML the cellular module's bridge offers (`/api/net/net-mode`,
- * `/api/net/lock-freq`): the LTE mask, the NR mask under the tag the module itself reports it with
- * (`NR5GBand` or `NRBand`; a module that reports neither locks LTE bands only), and the network mode;
- * whatever a write does not change is sent back as the router reports it.
+ * as `?token=`. Readings come from LuCI (`status/runtime/wan,cpe_4`, the nearby cells). Band locks,
+ * cell locks and the network mode have two places, each with its own requests and read-back: the
+ * settings pages of the router's own web interface (`cellular/cpelock`, `cellular/cpecfg`, and the
+ * status page's `earfcn_lock`), which are on public record, and the HiLink-style XML of a cellular
+ * module's bridge (`/api/net/net-mode`, `/api/net/lock-freq`), which no public record shows and so
+ * goes last. On the bridge: the LTE mask, the NR mask under the tag the module itself reports it with
+ * (`NR5GBand` or `NRBand`; a module that reports neither locks LTE bands only), and the network mode.
+ * Whatever a write does not change is sent back as the router reports it.
  */
 
 const FAMILY = "nradio" as const;
@@ -57,6 +77,16 @@ const LOGIN = "/cgi-bin/luci";
 const OVERVIEW = "/cgi-bin/luci/nradio/system/overview";
 const RUNTIME = "/cgi-bin/luci/nradio/status/runtime/wan,cpe_4";
 const SCAN = "/cgi-bin/luci/nradioadv/cellular/cpestatus/scaninfo";
+/** The router's cellular status by interface and SIM card: the cell locks it keeps, the cells around. */
+const CELL_INFO = "/cgi-bin/luci/nradio/cellular/cpestatus/info";
+/** The status page's own cell lock. Its answer is `code: 0` whether or not it did anything. */
+const CELL_LOCK = "/cgi-bin/luci/nradio/cellular/cpestatus/earfcn_lock";
+/** The settings page for band and cell locks. */
+const LOCK_PAGE = "/cgi-bin/luci/nradio/cellular/cpelock";
+/** The settings page for the network mode. */
+const MODE_PAGE = "/cgi-bin/luci/nradio/cellular/cpecfg";
+/** A page whose script carries the request token, where the overview does not. */
+const SIM_PAGE = "/cgi-bin/luci/nradio/system/sim";
 const LOGOUT = "/cgi-bin/luci/nradio/logout";
 const REBOOT = "/cgi-bin/luci/admin/system/reboot/call";
 const NET_MODE = "/api/net/net-mode";
@@ -126,16 +156,7 @@ function maskOfBands(bands: ReadonlyArray<number> | "all"): string {
   return bands === "all" ? NRADIO_ALL_MASK : bandsToHex(bands, { upper: true });
 }
 
-/** The text after `label` up to the next `<` (or `'` for the token), bounded: no regex on router HTML. */
-export function textAfter(html: string, label: string, end: string, max = 64): string | null {
-  const at = html.indexOf(label);
-  if (at < 0) return null;
-  const start = at + label.length;
-  const stop = html.indexOf(end, start);
-  if (stop < 0 || stop - start > max) return null;
-  const text = html.slice(start, stop).replace(/&nbsp;|\s+/g, " ").trim();
-  return text === "" ? null : text;
-}
+export { textAfter };
 
 export interface NradioOverview {
   model: string | null;
@@ -145,28 +166,92 @@ export interface NradioOverview {
 
 export function parseNradioOverview(html: string): NradioOverview {
   // The page's script sets the token as ['token']='…'; newer builds carry it as "token":"…"
-  const token = textAfter(html, "'token']='", "'") ?? textAfter(html, '"token":"', '"');
-  return { model: labelOf(textAfter(html, "设备型号:", "<")), version: labelOf(textAfter(html, "系统版本:", "<")), token: token !== null && TOKEN.test(token) ? token : null };
+  return { model: labelOf(textAfter(html, "设备型号:", "<")), version: labelOf(textAfter(html, "系统版本:", "<")), token: scriptToken(html) };
 }
 
-/** `cpe_4` of the runtime status (the `wan` block next to it has counters of its own, never read). */
-export function parseNradioTelemetry(answer: unknown, overview: NradioOverview): DriverTelemetry {
+function scriptToken(html: string): string | null {
+  const token = textAfter(html, "'token']='", "'") ?? textAfter(html, '"token":"', '"');
+  return token !== null && TOKEN.test(token) ? token : null;
+}
+
+/** The module's part of a runtime answer, and its connection in the form that answer gives it. */
+interface NradioRuntime {
+  cpe: Record<string, unknown>;
+  wan: DriverTelemetry["wan"];
+}
+
+/**
+ * The runtime status in the two shapes on record: `result.cpe[]` (one entry per cellular module, its
+ * connection under the same name in `result.wans[]`, where `status` `0` is connected), and `cpe_4` at
+ * the top (the `wan` block next to it has counters of its own, never read). An answer with neither is
+ * one FengSui cannot read, not a router without a signal.
+ */
+function runtimeOf(answer: unknown): NradioRuntime {
+  const result = fieldOf(answer, "result");
+  const list = fieldOf(result, "cpe");
+  if (Array.isArray(list)) {
+    const modules = list.filter(isPlainObject);
+    const cpe = modules.find((entry) => textOf(entry["disabled"]) !== "1") ?? modules[0] ?? {};
+    const wans = fieldOf(result, "wans");
+    const wan = Array.isArray(wans) ? wans.filter(isPlainObject).find((entry) => textOf(entry["name"]) !== null && textOf(entry["name"]) === textOf(cpe["name"])) : undefined;
+    const status = intOf(wan?.["status"]);
+    const address = (family: string): unknown => {
+      const addresses = fieldOf(cpe[family], "ipaddrs");
+      return Array.isArray(addresses) ? addresses[0] : undefined;
+    };
+    return { cpe, wan: { connected: status === null ? null : status === 0, ipv4: ipv4Of(address("V4")), ipv6: ipv6Of(address("V6")), uptimeSec: nonNegativeOf(wan?.["uptime"]) } };
+  }
   const cpe = fieldOf(answer, "cpe_4");
-  const c = (key: string): unknown => (isPlainObject(cpe) ? fieldOf(cpe, key) : undefined);
+  if (!isPlainObject(cpe)) throw new CpeAnswerFormatError("GET runtime: neither result.cpe nor cpe_4");
+  const up = cpe["up"];
+  return { cpe, wan: { connected: typeof up === "boolean" ? up : null, ipv4: ipv4Of(cpe["ipaddr"]), ipv6: ipv6Of(cpe["ipv6addr"]), uptimeSec: nonNegativeOf(cpe["uptime"]) } };
+}
+
+/**
+ * The two legs of a non-standalone connection. The page takes `band` for the 5G band and `band1` for
+ * the 4G one, and the other way round where the mode reads `NR NSA(LTE)`. The channel and the PCI are
+ * those of either leg, depending on the module: they go to the leg whose band holds the channel, and to
+ * neither where no band does. The cell identity and the tracking area are the 4G anchor's (a 5G leg
+ * has none of its own here).
+ */
+function nsaLegs(c: (key: string) => unknown, signal: Pick<DriverCell, "rsrpDbm" | "rsrqDb" | "sinrDb">): { lte: DriverCell; nr: DriverCell } {
+  const [first, second] = [bandOf(c("band")), bandOf(c("band1"))];
+  const channel = intOf(c("earfcn"));
+  const lteFirst = /NSA\s?\(\s?LTE/i.test(textOf(c("mode")) ?? "");
+  const holds = (lte: number | null, nr: number | null): DriverRat | null => (channelInBand("NR", nr, channel) ? "NR" : channelInBand("LTE", lte, channel) ? "LTE" : null);
+  // The label's order, unless only the other one fits the channel
+  const orders = lteFirst ? [true, false] : [false, true];
+  const isLteFirst = orders.find((swap) => holds(swap ? first : second, swap ? second : first) !== null) ?? lteFirst;
+  const [lteBand, nrBand] = isLteFirst ? [first, second] : [second, first];
+  const tuned = holds(lteBand, nrBand);
+  const leg = (rat: DriverRat, band: number | null): DriverCell => ({
+    ...emptyCell(),
+    band,
+    ...(tuned === rat ? { arfcn: channel, pci: pciOf(c("pci"), rat, "auto") } : {}),
+    // The signal is listed with `band`
+    ...((rat === "LTE") === isLteFirst ? signal : {}),
+    ...(rat === "LTE" ? { tac: identityOf(c("tac"), "auto"), cellId: identityOf(c("cell"), "auto") } : {}),
+  });
+  return { lte: leg("LTE", lteBand), nr: leg("NR", nrBand) };
+}
+
+/** The runtime status, in either shape (`runtimeOf`). */
+export function parseNradioTelemetry(answer: unknown, overview: NradioOverview): DriverTelemetry {
+  const { cpe, wan } = runtimeOf(answer);
+  const c = (key: string): unknown => fieldOf(cpe, key);
   const mode = servingModeOf(c("mode"));
+  const signal = { rsrpDbm: rsrpOf(c("rsrp")), rsrqDb: rsrqOf(c("rsrq")), sinrDb: sinrOf(c("sinr")) };
   const rat = mode === "SA" ? "NR" : "LTE";
-  const cell: DriverCell = {
+  const single = (): DriverCell => ({
     ...emptyCell(),
     band: bandOf(c("band")),
     arfcn: arfcnOf(c("earfcn"), rat),
     pci: pciOf(c("pci"), rat, "auto"),
     tac: identityOf(c("tac"), "auto"),
     cellId: identityOf(c("cell"), "auto"),
-    rsrpDbm: rsrpOf(c("rsrp")),
-    rsrqDb: rsrqOf(c("rsrq")),
-    sinrDb: sinrOf(c("sinr")),
-  };
-  const up = fieldOf(cpe, "up");
+    ...signal,
+  });
+  const legs: { lte: DriverCell | null; nr: DriverCell | null } = mode === "NSA" ? nsaLegs(c, signal) : rat === "NR" ? { lte: null, nr: single() } : { lte: single(), nr: null };
   return {
     model: overview.model,
     softwareVersion: overview.version,
@@ -175,42 +260,44 @@ export function parseNradioTelemetry(answer: unknown, overview: NradioOverview):
     operatorName: operatorOfPlmn(plmnCodeOf(c("isp"))) ?? labelOf(c("isp")),
     plmn: plmnCodeOf(c("isp")),
     mode,
-    lte: rat === "LTE" && cellHasData(cell) ? cell : null,
-    nr: rat === "NR" && cellHasData(cell) ? cell : null,
+    lte: legs.lte && cellHasData(legs.lte) ? legs.lte : null,
+    nr: legs.nr && cellHasData(legs.nr) ? legs.nr : null,
     carriers: [],
-    wan: { connected: typeof up === "boolean" ? up : null, ipv4: ipv4Of(c("ipaddr")), ipv6: ipv6Of(c("ipv6addr")), uptimeSec: nonNegativeOf(c("uptime")) },
-    traffic: isPlainObject(cpe)
-      ? {
-          downloadBytesPerSec: null,
-          uploadBytesPerSec: null,
-          totalDownloadBytes: counterOf(c("download")),
-          totalUploadBytes: counterOf(c("upload")),
-          sessionDownloadBytes: null,
-          sessionUploadBytes: null,
-          sessionSeconds: nonNegativeOf(c("uptime")),
-          monthDownloadBytes: null,
-          monthUploadBytes: null,
-          monthTotalBytes: null,
-          monthSeconds: null,
-        }
-      : null,
+    wan,
+    traffic: {
+      downloadBytesPerSec: null,
+      uploadBytesPerSec: null,
+      totalDownloadBytes: counterOf(c("download")),
+      totalUploadBytes: counterOf(c("upload")),
+      sessionDownloadBytes: null,
+      sessionUploadBytes: null,
+      sessionSeconds: wan.uptimeSec,
+      monthDownloadBytes: null,
+      monthUploadBytes: null,
+      monthTotalBytes: null,
+      monthSeconds: null,
+    },
     temperatureC: null,
     signalBars: null,
   };
 }
 
-/** `result.neighbour[0]` (or a flat `result.neighbour`): `BAND`, `EARFCN`, `PCI`, `RSRP`, `RSRQ`. */
+/**
+ * `result.neighbour`, one list per module or a flat one: `BAND`, `EARFCN`, `PCI`, `RSRP`, `RSRQ`, and
+ * on some answers `MODE` (`LTE`, `NR…`).
+ */
 export function parseNradioNeighbours(answer: unknown): DriverNeighbour[] | null {
   const list = fieldOf(fieldOf(answer, "result"), "neighbour");
   if (!Array.isArray(list)) return null;
-  const items: unknown[] = Array.isArray(list[0]) ? (list[0] as unknown[]) : list;
+  const items: unknown[] = list.flat();
   const out: DriverNeighbour[] = [];
   for (const item of items.slice(0, 64)) {
     if (!isPlainObject(item)) continue;
     const arfcn = arfcnOf(item["EARFCN"], "NR");
     const band = bandOf(item["BAND"]);
-    // The band tells the RAT when the channel number alone could be either
-    const rat = band !== null && arfcn !== null && bandOfChannel("LTE", arfcn) === band ? "LTE" : ratOfChannel(arfcn);
+    const mode = servingModeOf(item["MODE"]);
+    // Without a mode, the band tells the RAT when the channel number alone could be either
+    const rat = mode === "LTE" ? "LTE" : mode === "SA" || mode === "NSA" ? "NR" : band !== null && arfcn !== null && bandOfChannel("LTE", arfcn) === band ? "LTE" : ratOfChannel(arfcn);
     const cell = rat ? neighbourOf(rat, { band: item["BAND"], arfcn: item["EARFCN"], pci: item["PCI"], rsrp: item["RSRP"], rsrq: item["RSRQ"] }) : null;
     if (cell) out.push(cell);
   }
@@ -238,10 +325,129 @@ function nradioLinkOf(client: Record<string, unknown>): DriverHost["link"] {
   return frequency.includes("2.4") ? "wifi_2_4" : frequency.includes("5.") ? "wifi_5" : "wifi";
 }
 
+/** The locks one of the two places holds, and that place as text, to tell whether a write changed it. */
+interface PlaceState {
+  locks: DriverLockState;
+  key: string;
+}
+
+/** The lock page and the cell locks the router keeps beside it (`null`: it did not say). */
+interface LockPageState extends PlaceState {
+  page: NradioLockPage;
+  cells: Record<DriverRat, CellLockState> | null;
+}
+
+const ALL_OPEN = (locks: DriverLockState): boolean => locks.lteBands === "all" && (locks.nrBands === "all" || locks.nrBands === null);
+
+function cellKey(cell: CellLockState | null): string {
+  return cell === null ? "?" : cell.locked ? `${cell.arfcn}/${cell.pci}` : "";
+}
+
+/** The page's locks alone: the mode has a page of its own. */
+function lockPageState(page: NradioLockPage, cells: LockPageState["cells"]): LockPageState {
+  const [lte, nr] = [bandsOnPage(page, "LTE"), bandsOnPage(page, "NR")];
+  const locks: DriverLockState = {
+    lteBands: lte.locked,
+    nrBands: nr.locked,
+    lteCell: cells?.LTE ?? null,
+    nrCell: cells?.NR ?? null,
+    networkMode: null,
+    supportedLte: lte.offered,
+    supportedNr: nr.offered,
+  };
+  return { page, cells, locks, key: `${page.freq}|${cellKey(locks.lteCell)}|${cellKey(locks.nrCell)}` };
+}
+
+function bridgeState(netMode: string): PlaceState {
+  const part = (tag: string): string => getXmlTag(netMode, tag)?.trim().toUpperCase() ?? "";
+  return { locks: parseNradioLockState(netMode), key: `${part("NetworkMode")}|${part("LTEBand")}|${nradioNrMask(netMode)?.hex.trim().toUpperCase() ?? ""}` };
+}
+
+/** The lock state of a router with settings pages: what the pages show, and a lock only the bridge holds. */
+function joinedLocks(page: DriverLockState, mode: NetworkMode | null, bridge: DriverLockState | null): DriverLockState {
+  const bands = (own: DriverLockState["lteBands"], other: DriverLockState["lteBands"] | undefined): DriverLockState["lteBands"] => (own === null || own === "all" ? (other ?? own) : own);
+  const named = mode !== null && mode in NETWORK_MODES ? (mode as DriverNetworkMode) : null;
+  return {
+    ...page,
+    lteBands: bands(page.lteBands, bridge?.lteBands),
+    nrBands: bands(page.nrBands, bridge?.nrBands),
+    networkMode: mode === null || mode === "auto" ? (bridge?.networkMode ?? named) : named,
+  };
+}
+
+/** What the lock page and, on a router that has one, the bridge hold of the bands (`null`: not read this time). */
+interface BandsState {
+  page: LockPageState;
+  bridge: PlaceState | null;
+}
+
+/**
+ * Whether the bands read as asked, by the reading FengSui shows: the page's lock, else the bridge's.
+ * `null` where that is the bridge's to say and it was not read (`hasBridge`).
+ */
+function bandsShown(state: BandsState, wanted: { lte: ReadonlyArray<number> | "all"; nr: ReadonlyArray<number> | "all" | null }, hasBridge: boolean): boolean | null {
+  const locks = joinedLocks(state.page.locks, null, state.bridge?.locks ?? null);
+  const side = (own: DriverLockState["lteBands"], shown: DriverLockState["lteBands"], asked: ReadonlyArray<number> | "all", offered: number[] | null): boolean | null =>
+    hasBridge && state.bridge === null && !Array.isArray(own) ? null : sameBands(asked, shown, offered) === true;
+  const sides = [
+    side(state.page.locks.lteBands, locks.lteBands, wanted.lte, locks.supportedLte),
+    ...(wanted.nr === null ? [] : [side(state.page.locks.nrBands, locks.nrBands, wanted.nr, locks.supportedNr)]),
+  ];
+  return sides.includes(false) ? false : sides.includes(null) ? null : true;
+}
+
+/** The mode page and, on a router that has one, the bridge's `NetworkMode` (`null`: not read this time). */
+interface ModeState {
+  page: NradioModePage;
+  code: string | null;
+}
+
+const modeCode = (netMode: string | null): string | null => (netMode === null ? null : (getXmlTag(netMode, "NetworkMode")?.trim() ?? null));
+
+/** The mode a router with a mode page is in, as FengSui shows it: the page's, and the bridge's where the page holds none. */
+function modeShown({ page, code }: ModeState): NetworkMode | null {
+  return page.mode === "auto" ? (nradioModeOf(code) ?? page.mode) : page.mode;
+}
+
+/** A locked cell the lock page could be sent again (`null`: none, or one without a channel). */
+function lockedCell(cell: CellLockState | null | undefined): PageCell | null {
+  return cell?.locked && cell.arfcn !== null ? { band: cell.band, arfcn: cell.arfcn, pci: cell.pci } : null;
+}
+
+/** The lock page's fields that put its earlier locks back; `null` where the page could not hold them. */
+function earlierLockFields({ page, cells, locks }: LockPageState): Array<[string, string]> | null {
+  if (page.freq !== "") return bandLockFields(page, page.freq);
+  if (cells === null) return page.offered.length > 0 ? bandLockFields(page, "") : null;
+  const [lte, nr] = [lockedCell(locks.lteCell), lockedCell(locks.nrCell)];
+  if (lte || nr) return cellLockFields(page, { ...(lte ? { LTE: lte } : {}), ...(nr ? { NR: nr } : {}) });
+  return page.offered.length > 0 ? bandLockFields(page, "") : null;
+}
+
+/** `net-mode` as the bridge reported it, to send back (`null`: a part it needs is missing). */
+function sentBack(netMode: string): Record<string, unknown> | null {
+  const [mode, band, lte, nr] = [getXmlTag(netMode, "NetworkMode"), getXmlTag(netMode, "NetworkBand"), getXmlTag(netMode, "LTEBand"), nradioNrMask(netMode)];
+  return mode && band && lte ? { NetworkMode: mode, NetworkBand: band, LTEBand: lte, ...(nr === null ? {} : { [nr.tag]: nr.hex }) } : null;
+}
+
+/**
+ * How long a write gets to show. The pages save before they answer, then the router takes the
+ * cellular link down and up again; the C2000 Pro client on record asks again every 1.5 to 2 seconds.
+ */
+const SETTLE_READS = 3;
+const SETTLE_PAUSE_MS = 2_000;
+
 class NradioSession implements DriverSessionHandle {
   readonly family = FAMILY;
   readonly #http: LanHttp;
   readonly #overview: NradioOverview;
+  /** Places that answered they are not there: asked once a session. */
+  readonly #absent = new Set<string>();
+  /** Pages whose last request got no answer: what they hold is not known. */
+  readonly #unread = new Set<string>();
+  /** How long the last read of a settings page took. */
+  #readMs = 0;
+  /** The request token of the last settings page read. */
+  #pageToken: string | null = null;
   #open = true;
 
   constructor(http: LanHttp, overview: NradioOverview) {
@@ -282,9 +488,93 @@ class NradioSession implements DriverSessionHandle {
 
   async neighbours(): Promise<DriverNeighbour[]> {
     this.#guard();
-    const list = parseNradioNeighbours(await this.#http.getJson(SCAN, { referer: REFERER }));
-    if (list === null) throw new CpeAnswerFormatError("GET scaninfo: no neighbour list");
+    let failure: CpeAnswerFormatError;
+    try {
+      const list = parseNradioNeighbours(await this.#http.getJson(SCAN, { referer: REFERER }));
+      if (list !== null) return list;
+      failure = new CpeAnswerFormatError("GET scaninfo: no neighbour list");
+    } catch (err) {
+      if (!(err instanceof CpeAnswerFormatError)) throw err;
+      failure = err;
+    }
+    const list = await this.#statusNeighbours();
+    if (list === null) throw failure;
     return list;
+  }
+
+  /**
+   * The cells around as the router's cellular status lists them: what the module measures right now.
+   * The router's own scan (`cpescan/scaninfo`) finds more but may take a minute, and this read also
+   * runs in the background, so it is never started here.
+   */
+  async #statusNeighbours(): Promise<DriverNeighbour[] | null> {
+    const { cpe } = runtimeOf(await this.#http.getJson(RUNTIME, { referer: REFERER }));
+    const [iface, sim] = [textOf(cpe["name"]), textOf(cpe["simno"]) ?? "1"];
+    return iface === null ? null : parseNradioNeighbours(await this.#cellInfo(iface, sim));
+  }
+
+  /** The status of one module and SIM card (`null`: no answer FengSui can read). */
+  async #cellInfo(iface: string, sim: string): Promise<unknown> {
+    return this.#optional(async () => this.#http.postForm(CELL_INFO, [["model", iface], ["sim_id", sim], ["earfcn", "1"], ["sim", "1"]], { referer: REFERER }));
+  }
+
+  /** `null` for a read that failed; a session that is over ends the work. */
+  async #optional<T>(read: () => Promise<T>): Promise<T | null> {
+    try {
+      return await read();
+    } catch (err) {
+      if (this.#http.cut.aborted) throw err;
+      return null;
+    }
+  }
+
+  /** A page of the router's web interface, `null` where the router has none (then not asked again). */
+  async #webPage(path: string): Promise<string | null> {
+    this.#guard();
+    if (this.#absent.has(path)) return null;
+    const began = Date.now();
+    const res = await this.#optional(() => this.#http.request({ method: "GET", path, referer: OVERVIEW, redirect: "manual" }));
+    this.#readMs = Date.now() - began;
+    if (res === null) this.#unread.add(path);
+    else this.#unread.delete(path);
+    if (res !== null && res.status !== 200) this.#absent.add(path);
+    return res?.status === 200 ? res.text : null;
+  }
+
+  async #lockPage(): Promise<LockPageState | null> {
+    const html = await this.#webPage(LOCK_PAGE);
+    const page = html === null ? null : parseNradioLockPage(html);
+    if (!page) return null;
+    this.#pageToken = page.token;
+    return lockPageState(page, parseNradioCells(await this.#cellInfo(page.iface, page.sim)));
+  }
+
+  async #modePage(): Promise<NradioModePage | null> {
+    const html = await this.#webPage(MODE_PAGE);
+    const page = html === null ? null : parseNradioModePage(html);
+    if (page) this.#pageToken = page.token;
+    return page;
+  }
+
+  /** The bridge's `net-mode`, `null` where the router has no bridge or it did not answer. */
+  async #bridge(): Promise<string | null> {
+    if (this.#absent.has(NET_MODE)) return null;
+    const res = await this.#optional(() => this.#http.request({ method: "GET", path: NET_MODE, referer: REFERER }));
+    if (res !== null && res.status !== 200) this.#absent.add(NET_MODE);
+    return res?.status === 200 && !parseXmlError(res.text) && getXmlTag(res.text, "NetworkMode") !== null ? res.text : null;
+  }
+
+  /**
+   * The request token of this session: the overview's, or that of a settings page where the
+   * overview carries none (the router hands out one per login, the same on every page).
+   */
+  async #token(): Promise<string> {
+    const known = this.#overview.token ?? this.#pageToken;
+    if (known !== null) return known;
+    await this.#modePage();
+    if (this.#pageToken === null) this.#pageToken = scriptToken((await this.#webPage(SIM_PAGE)) ?? "");
+    if (this.#pageToken === null) throw new CpeAnswerFormatError("The router's overview and settings pages named no request token: nothing was written");
+    return this.#pageToken;
   }
 
   async #netMode(): Promise<string> {
@@ -297,7 +587,14 @@ class NradioSession implements DriverSessionHandle {
 
   async lockState(): Promise<DriverLockState> {
     this.#guard();
-    return parseNradioLockState(await this.#netMode());
+    return this.#locksFrom(await this.#lockPage());
+  }
+
+  async #locksFrom(page: LockPageState | null): Promise<DriverLockState> {
+    if (!page) return parseNradioLockState(await this.#netMode());
+    const mode = await this.#modePage();
+    const bridge = await this.#bridge();
+    return joinedLocks(page.locks, mode?.mode ?? null, bridge === null ? null : parseNradioLockState(bridge));
   }
 
   /**
@@ -315,10 +612,11 @@ class NradioSession implements DriverSessionHandle {
       .map((client) => ({ mac: textOf(client["mac"]) ?? "", name: labelOf(client["hostname"]), ipv4: null, ipv6: [], link: nradioLinkOf(client), connectedSec: null, leaseSec: null, rssiDbm: numberOf(client["rssi"]) }));
   }
 
-  /** The module's mobile data switch (`<dataswitch>` `1` on, `0` off; `null`: it named neither). */
+  /** The module's mobile data switch (`<dataswitch>` `1` on, `0` off; `null`: it named neither, or the router has no bridge: undoing a lock there must not fail on it). */
   async #dataSwitch(): Promise<boolean | null> {
     this.#guard();
     const res = await this.#http.request({ method: "GET", path: DATA_SWITCH, referer: REFERER });
+    if (res.status === 404) return null;
     if (res.status !== 200) throw new CpeAnswerFormatError(`GET ${DATA_SWITCH}: HTTP ${res.status}`);
     const error = parseXmlError(res.text);
     if (error) throw new CpeApiError(error.code, `GET ${DATA_SWITCH}`);
@@ -357,8 +655,7 @@ class NradioSession implements DriverSessionHandle {
   /** A write through the module's bridge, with the session's request token; the router must answer `OK`. */
   async #postXml(check: WriteCheck, path: string, data: Record<string, unknown>): Promise<void> {
     this.#guard();
-    const token = this.#overview.token;
-    if (token === null) throw new CpeAnswerFormatError("The router's overview page named no request token: nothing was written");
+    const token = await this.#token();
     noteSent(check, FAMILY, path);
     const res = await this.#http.request({ method: "POST", path, query: [["token", token]], body: buildXmlRequest(data), contentType: "application/xml; charset=UTF-8", referer: REFERER });
     if (res.status !== 200) throw new CpeApiError(`http${res.status}`, `${path} refused`);
@@ -388,11 +685,189 @@ class NradioSession implements DriverSessionHandle {
     });
   }
 
+  /**
+   * Time for a write to show, spent only while it does not. A router that takes as long to answer as
+   * the pause has had that time by its second read; a third would cost the session the write-back.
+   */
+  get #settle(): FormSettle {
+    return { reads: this.#readMs >= SETTLE_PAUSE_MS ? SETTLE_READS - 1 : SETTLE_READS, pause: () => this.#http.sleep(SETTLE_PAUSE_MS) };
+  }
+
+  /** Before a request that starts a run or stands alone: the write's gate once more, where the write has sent something already. */
+  #askAgain(check: WriteCheck): void {
+    if (check.endpoints.length > 0) askWriteGate(check);
+  }
+
+  /**
+   * Submit a settings page. Its answer is the page again whatever became of the fields, so only the
+   * read-back says whether it took; a page that is not there or refused the token is a refusal.
+   */
+  async #submitPage(check: WriteCheck, path: string, fields: ReadonlyArray<readonly [string, string]>): Promise<void> {
+    noteSent(check, FAMILY, path);
+    this.#accepted(await this.#http.request({ method: "POST", path, ...multipartOf(fields), referer: path, redirect: "manual" }), path);
+  }
+
+  #accepted(res: LanResponse, path: string): void {
+    if (res.status >= 400) throw new CpeApiError(`http${res.status}`, `${path} refused`);
+  }
+
+  /** The status page's cell lock, or its release (`cell` `null`). It takes any band lock off. */
+  async #sendCellLock(check: WriteCheck, page: NradioLockPage, rat: DriverRat, cell: PageCell | null): Promise<void> {
+    noteSent(check, FAMILY, CELL_LOCK);
+    const body = new URLSearchParams([
+      ["model", page.iface],
+      ["sim_id", page.sim],
+      ["action", cell ? "1" : "0"],
+      ["model_type", rat === "LTE" ? "4" : "5"],
+      ["earfcn", cell ? String(cell.arfcn) : ""],
+      ["pci", cell?.pci == null ? "" : String(cell.pci)],
+      ["band", cell?.band == null ? "" : String(cell.band)],
+    ]).toString();
+    const res = await this.#http.request({ method: "POST", path: CELL_LOCK, body, contentType: "application/x-www-form-urlencoded; charset=UTF-8", referer: REFERER, redirect: "manual" });
+    this.#accepted(res, CELL_LOCK);
+    const code = intOf(fieldOf(fieldOf(jsonAnswer(res, `POST ${CELL_LOCK}`), "result"), "code"));
+    if (code !== null && code !== 0) throw new CpeApiError(String(code), `${CELL_LOCK} refused`);
+  }
+
+  /** The lock page as the place of a write: written back in one submit, whatever it held before. */
+  #lockPlace(check: WriteCheck, before: LockPageState): FormReadBack<LockPageState> {
+    return {
+      read: () => this.#lockPage(),
+      unchanged: (state) => state.key === before.key,
+      // The status that names the cells did not answer this time: neither locked nor unlocked
+      unclear: (state) => state.cells === null && before.cells !== null,
+      restore: this.#earlierLocks(check, before),
+    };
+  }
+
+  /** The submit that puts the lock page back as it was (`null`: the page could not hold it). */
+  #earlierLocks(check: WriteCheck, before: LockPageState): (() => Promise<void>) | null {
+    const fields = earlierLockFields(before);
+    return fields === null ? null : () => this.#submitPage(check, LOCK_PAGE, fields);
+  }
+
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     const nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
-    await this.#writeNetMode(check, { lte, nr, mode: target.networkMode }, target.restore);
-    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
+    const wanted: DriverBandLockTarget = { lte, nr, networkMode: target.networkMode };
+    const before = await this.#lockPage();
+    if (!before || before.page.offered.length === 0) {
+      await this.#writeNetMode(check, { lte, nr, mode: target.networkMode }, target.restore);
+      return settleBandLock(check, wanted, await this.lockState().catch(() => null));
+    }
+    target.restore?.recheck(await this.#locksFrom(before));
+    const sent = await this.#sendBands(check, before, lte, nr, target.networkMode);
+    // The bridge's request carries the mode, which shows only where the mode page holds none of its own;
+    // the lock page has no mode, so the mode page is written after it
+    if (sent.took === true && target.networkMode !== null && (sent.form === "page" || !(await this.#showsMode(target.networkMode)))) await this.#sendMode(target.networkMode, check);
+    settleBandLock(check, wanted, sent.took === null ? null : await this.lockState().catch(() => null));
+  }
+
+  /**
+   * The band lock in the forms on record: the lock page, then the bridge's masks. Both places are read
+   * after each, and the bands are judged as FengSui shows them: what the page holds, else the bridge.
+   */
+  async #sendBands(check: WriteCheck, before: LockPageState, lte: ReadonlyArray<number> | "all", nr: ReadonlyArray<number> | "all" | null, mode: DriverNetworkMode | null): Promise<FormsResult<BandsState, "page" | "api">> {
+    const list = bandListFor(before.page, lte, nr);
+    // A place that could not be read beforehand could not be read back either: its form is left out
+    const bridge = await this.#bridge();
+    const earlier = bridge === null ? null : bridgeState(bridge);
+    const shown = (state: BandsState): boolean | null => bandsShown(state, { lte, nr }, earlier !== null);
+    const already = shown({ page: before, bridge: earlier }) === true;
+    const cellsUnread = ({ page }: BandsState): boolean => page.cells === null && before.cells !== null;
+    const read = async (): Promise<BandsState | null> => {
+      const page = await this.#lockPage();
+      const text = page === null || bridge === null ? null : await this.#bridge();
+      return page && { page, bridge: text === null ? null : bridgeState(text) };
+    };
+    // A lock the page holds is what counts, whatever the bridge is told: the page goes first then
+    const held = before.page.freq !== "" || before.cells?.LTE.locked === true || before.cells?.NR.locked === true;
+    const forms: Array<WrittenForm<BandsState, "page" | "api">> = [];
+    // Bands that read as asked all along, with the cells unread, do not show that the page took anything
+    if (list !== null) forms.push({ name: "page", endpoint: LOCK_PAGE, send: () => this.#submitPage(check, LOCK_PAGE, bandLockFields(before.page, list)), took: (state) => shown(state) === true && !(already && cellsUnread(state)) });
+    if (bridge !== null && earlier && (nr === null || earlier.locks.nrBands !== null)) {
+      const back = sentBack(bridge);
+      forms.push({
+        name: "api",
+        endpoint: NET_MODE,
+        send: () => this.#writeNetMode(check, { lte, nr, mode }),
+        took: (state) => state.bridge !== null && shown(state) === true && (mode === null || state.bridge.locks.networkMode === mode),
+        own: {
+          read,
+          unchanged: (state) => state.bridge?.key === earlier.key,
+          unclear: (state) => state.bridge === null,
+          restore: back === null ? null : () => this.#postXml(check, NET_MODE, back),
+        },
+      });
+    }
+    if (forms.length === 0) throw new CpeControlValidationError("The router's band lock page cannot hold these bands: it does not offer one of them, or takes one band at a time. Nothing was written");
+    return sendInForms<BandsState, "page" | "api">({
+      endpoint: LOCK_PAGE,
+      check,
+      forms: held ? forms : formsInOrder(check, "band-lock", forms),
+      onForm: tookForm(check, "band-lock"),
+      settle: this.#settle,
+      read,
+      unchanged: (state) => state.page.key === before.key,
+      unclear: (state) => shown(state) === null || (cellsUnread(state) && state.page.page.freq === before.page.freq),
+      restore: this.#earlierLocks(check, before),
+    });
+  }
+
+  /** The mode page with the bridge's code beside it (`null`: the page could not be read). */
+  async #modeState(): Promise<ModeState | null> {
+    const page = await this.#modePage();
+    return page && { page, code: modeCode(await this.#bridge()) };
+  }
+
+  /** Whether the mode page leaves the mode to the bridge, or names this one itself. */
+  async #showsMode(mode: NetworkMode): Promise<boolean> {
+    const page = await this.#modePage();
+    return page === null || page.mode === "auto" || page.mode === mode;
+  }
+
+  /**
+   * The network mode in the forms on record: the mode page, then the bridge's codes. For a router whose
+   * mode page can be read (`null`: it cannot, and nothing was sent). Both places are read after each
+   * form, and the mode is judged as FengSui shows it.
+   */
+  async #sendMode(mode: NetworkMode, check: WriteCheck): Promise<FormsResult<ModeState, "page" | "api"> | null> {
+    const page = await this.#modePage();
+    if (!page) return null;
+    const value = pageModeValue(page, mode);
+    const code = SELECTABLE_MODES[mode];
+    const bridge = await this.#bridge();
+    const back = bridge === null ? null : sentBack(bridge);
+    const earlier = modeCode(bridge);
+    // The page holds no mode, and the bridge that would say was not read this time
+    const unclear = (state: ModeState): boolean => state.page.mode === "auto" && state.code === null && bridge !== null;
+    const took = (state: ModeState): boolean => !unclear(state) && modeShown(state) === mode;
+    const read = (): Promise<ModeState | null> => this.#modeState();
+    const forms: Array<WrittenForm<ModeState, "page" | "api">> = [];
+    if (value !== null) forms.push({ name: "page", endpoint: MODE_PAGE, send: () => this.#submitPage(check, MODE_PAGE, modeFields(page, value)), took });
+    if (back !== null && code !== undefined) {
+      forms.push({
+        name: "api",
+        endpoint: NET_MODE,
+        send: () => this.#postXml(check, NET_MODE, { ...back, NetworkMode: code }),
+        took: (state) => state.code !== null && took(state),
+        own: { read, unchanged: (state) => state.code === earlier, unclear: (state) => state.code === null, restore: () => this.#postXml(check, NET_MODE, back) },
+      });
+    }
+    if (forms.length === 0) throw new CpeControlValidationError(`This router offers no "${mode}" network mode`);
+    this.#askAgain(check);
+    return sendInForms<ModeState, "page" | "api">({
+      endpoint: MODE_PAGE,
+      check,
+      // Another mode held by the page is the one in force, whatever the bridge is told: the page goes first then
+      forms: page.mode === "auto" || page.mode === mode ? formsInOrder(check, "network-mode", forms) : forms,
+      onForm: tookForm(check, "network-mode"),
+      settle: this.#settle,
+      read,
+      unchanged: (state) => state.page.value === page.value,
+      unclear,
+      restore: () => this.#submitPage(check, MODE_PAGE, modeFields(page, page.value)),
+    });
   }
 
   /**
@@ -403,6 +878,15 @@ class NradioSession implements DriverSessionHandle {
   readonly cellular: DriverCellular = {
     read: async () => {
       this.#guard();
+      const page = await this.#modePage();
+      if (page) {
+        const bridge = await this.#bridge();
+        return {
+          networkMode: modeShown({ page, code: modeCode(bridge) }),
+          // A mode either place can write; the bridge's own list is not asked for
+          networkModes: [...new Set([...page.modes, ...(bridge === null ? [] : nradioModesOffered(null))])],
+        };
+      }
       const list = await this.#http.request({ method: "GET", path: NET_MODE_LIST, referer: REFERER }).catch(() => null);
       return {
         networkMode: nradioModeOf(getXmlTag(await this.#netMode(), "NetworkMode")),
@@ -412,6 +896,8 @@ class NradioSession implements DriverSessionHandle {
     setNetworkMode: async (mode, check) => {
       const code = SELECTABLE_MODES[mode];
       if (code === undefined) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
+      const sent = await this.#sendMode(mode, check);
+      if (sent) return settleCheck(check, sent.took);
       const current = await this.#netMode();
       const networkBand = getXmlTag(current, "NetworkBand");
       const lteBand = getXmlTag(current, "LTEBand");
@@ -419,7 +905,10 @@ class NradioSession implements DriverSessionHandle {
       const nr = nradioNrMask(current);
       await this.#postXml(check, NET_MODE, { NetworkMode: code, NetworkBand: networkBand, LTEBand: lteBand, ...(nr === null ? {} : { [nr.tag]: nr.hex }) });
       const after = await this.#netMode().catch(() => null);
-      settleCheck(check, after === null ? null : getXmlTag(after, "NetworkMode")?.trim() === code);
+      // A mode page that did not answer before may hold a mode of its own, which would be the one shown
+      const page = this.#unread.has(MODE_PAGE) ? await this.#modePage() : null;
+      if (after === null || this.#unread.has(MODE_PAGE)) return settleCheck(check, null);
+      settleCheck(check, page === null ? modeCode(after) === code : modeShown({ page, code: modeCode(after) }) === mode);
     },
   };
 
@@ -432,11 +921,63 @@ class NradioSession implements DriverSessionHandle {
     const scs = t.scsKhz === null ? null : [15, 30, 60, 120, 240].indexOf(t.scsKhz);
     await this.#postXml(check, LOCK_FREQ, { mode: t.rat === "LTE" ? 0 : 1, enable: 1, ...(scs !== null && scs >= 0 ? { scstype: scs } : {}), freq: t.arfcn, band: t.band, cellid: 0 });
     // Only the independent bands and mode can be read. The channel remains unknown.
-    settleCellLock(check, target, await this.lockState().catch(() => null), "unreported");
+    settleCellLock(check, target, await this.#locksWithoutCells(), "unreported");
   }
 
+  /** After a lock on the bridge: the settings pages do not see it, so what they say of cells is no answer. */
+  async #locksWithoutCells(): Promise<DriverLockState | null> {
+    const locks = await this.lockState().catch(() => null);
+    return locks && { ...locks, lteCell: null, nrCell: null };
+  }
+
+  /**
+   * A cell: the status page's `earfcn_lock`, then the lock page's own fields, both read back from the
+   * cell locks the router keeps. The bridge's `lock-freq` goes last and only where the pages did not
+   * take it, since the bridge has no read-back for it. The router's own forms take a band lock off with
+   * the cell lock; one that did not take is followed by the earlier bands being written back.
+   */
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
     const t = checkCellLock(target);
+    const before = await this.#lockPage();
+    if (!before?.cells) {
+      await this.#bridgeCellLock(t, check);
+      return settleCellLock(check, target, await this.#locksWithoutCells(), "unreported");
+    }
+    const { page, cells } = before;
+    const bridge = await this.#bridge();
+    const cell: PageCell = { band: t.band, arfcn: t.arfcn, pci: t.pci };
+    const other = t.rat === "LTE" ? "NR" : "LTE";
+    const kept = lockedCell(cells[other]);
+    // The page drops a lock it is not sent; where it holds one kind only, the new cell replaces it
+    const fields = (kept && cellLockFields(page, { [t.rat]: cell, [other]: kept })) ?? cellLockFields(page, { [t.rat]: cell });
+    const took = ({ locks }: LockPageState): boolean => {
+      const read = t.rat === "LTE" ? locks.lteCell : locks.nrCell;
+      return read?.locked === true && read.arfcn === t.arfcn && read.pci === t.pci && (read.band === null || read.band === t.band);
+    };
+    const forms: Array<WrittenForm<LockPageState, "route" | "page">> = [{ name: "route", endpoint: CELL_LOCK, send: () => this.#sendCellLock(check, page, t.rat, cell), took }];
+    if (fields !== null) forms.push({ name: "page", endpoint: LOCK_PAGE, send: () => this.#submitPage(check, LOCK_PAGE, fields), took });
+    const place = this.#lockPlace(check, before);
+    let sent: FormsResult<LockPageState, "route" | "page">;
+    try {
+      sent = await sendInForms<LockPageState, "route" | "page">({ endpoint: CELL_LOCK, check, forms: formsInOrder(check, "cell-lock", forms), onForm: tookForm(check, "cell-lock"), settle: this.#settle, ...place });
+    } catch (err) {
+      // Refused, with the setting as it was: the bridge is still to try, where the router has one
+      if (bridge === null || this.#http.cut.aborted || !(err instanceof CpeApiError) || check.forms?.at(-1)?.result === "unknown") throw err;
+      return this.#lastCellLock(t, check);
+    }
+    if (sent.took === false && bridge !== null && place.unchanged(sent.state)) return this.#lastCellLock(t, check);
+    settleCellLock(check, target, sent.took === null ? null : await this.lockState().catch(() => null));
+  }
+
+  /** The bridge's cell lock after the pages' forms: whether it took cannot be read back. */
+  async #lastCellLock(t: DriverCellLockTarget, check: WriteCheck): Promise<void> {
+    askWriteGate(check);
+    const place: FormReadBack<true> = { read: async () => ((await this.#bridge()) === null ? null : true), unchanged: () => true, unclear: () => true, restore: null };
+    await sendInForms<true, "api">({ endpoint: LOCK_FREQ, check, forms: [{ name: "api", send: () => this.#bridgeCellLock(t, check), took: () => false }], ...place });
+    settleCellLock(check, t, await this.#locksWithoutCells(), "unreported");
+  }
+
+  async #bridgeCellLock(t: DriverCellLockTarget, check: WriteCheck): Promise<void> {
     const scs = t.scsKhz === null ? null : [15, 30, 60, 120, 240].indexOf(t.scsKhz);
     await this.#postXml(check, LOCK_FREQ, {
       mode: t.rat === "LTE" ? 0 : 1,
@@ -446,29 +987,80 @@ class NradioSession implements DriverSessionHandle {
       band: t.band,
       cellid: t.pci,
     });
-    settleCellLock(check, target, await this.lockState().catch(() => null), "unreported");
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
-    const before = await this.lockState();
+    const page = await this.#lockPage();
+    const before = await this.#locksFrom(page);
     restore?.recheck(before, "single-radio");
     const cells = restore?.cells;
-    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
+    let resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     // The NR bands are unlocked where the module reports them
     const nrReported = before.nrBands !== null;
-    if (!cells && (before.lteBands !== "all" || (nrReported && before.nrBands !== "all") || resetMode)) {
-      await this.#writeNetMode(check, { lte: "all", nr: nrReported ? "all" : null, mode: resetMode ? "auto" : null }, restore);
+    if (page) await this.#unlockPage(check, page, cells);
+    // The mode page is a write of its own: it asks again whether the mode may be changed
+    resetMode &&= canResetMode();
+    if (page && resetMode && (await this.#modePage())?.mode !== "auto") await this.#sendMode("auto", check);
+    // Read once the mode is done: its forms may have written the bridge as well
+    const bridge = page ? await this.#bridge() : null;
+    resetMode &&= canResetMode();
+    // A router with settings pages and no bridge has nothing more to unlock
+    if (!page || bridge !== null) {
+      const locks = bridge === null ? before : parseNradioLockState(bridge);
+      const nrMask = locks.nrBands !== null;
+      const mode = resetMode && locks.networkMode !== null && locks.networkMode !== "auto";
+      if (!cells && (!ALL_OPEN(locks) || mode)) {
+        this.#askAgain(check);
+        await this.#writeNetMode(check, { lte: "all", nr: nrMask ? "all" : null, mode: mode ? "auto" : null }, page ? undefined : restore);
+      }
+      for (const side of [0, 1]) {
+        if (cells && !cells.includes(side === 0 ? "LTE" : "NR")) continue;
+        this.#askAgain(check);
+        await this.#postXml(check, LOCK_FREQ, { mode: side, enable: 0, freq: 0, band: 0, cellid: 0 });
+      }
     }
-    for (const mode of [0, 1]) {
-      if (!cells || cells.includes(mode === 0 ? "LTE" : "NR")) await this.#postXml(check, LOCK_FREQ, { mode, enable: 0, freq: 0, band: 0, cellid: 0 });
-    }
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: nrReported, mode: resetMode, cells });
+    const after = await this.lockState().catch(() => null);
+    // The cells were read before and are not now: whether their locks are off is not known
+    const unread = page?.cells != null && after?.lteCell === null;
+    settleUnlock(check, unread ? null : after, { nr: nrReported, mode: resetMode, cells });
+  }
+
+  /**
+   * Take the locks off the settings pages hold: all of them, or those of `rats` only. Nothing is sent
+   * where they hold none, since each of these writes takes the cellular link down for a moment.
+   */
+  async #unlockPage(check: WriteCheck, before: LockPageState, rats?: ReadonlyArray<DriverRat>): Promise<void> {
+    const { page, cells } = before;
+    const held = (["LTE", "NR"] as const).filter((rat) => cells?.[rat].locked === true);
+    const release = rats ? held.filter((rat) => rats.includes(rat)) : held;
+    if (release.length === 0 && (rats || page.freq === "")) return;
+    const stay = held.filter((rat) => !release.includes(rat));
+    const [only] = stay;
+    const kept = only && lockedCell(cells?.[only]);
+    const fields = only ? kept && cellLockFields(page, { [only]: kept }) : page.offered.length > 0 ? bandLockFields(page, "") : null;
+    const took = ({ locks }: LockPageState): boolean => {
+      const open = (rat: DriverRat): boolean => (rat === "LTE" ? locks.lteCell : locks.nrCell)?.locked === false;
+      return release.every(open) && (rats !== undefined || ALL_OPEN(locks));
+    };
+    const forms: Array<WrittenForm<LockPageState, "route" | "page">> = [];
+    // `earfcn_lock` releases one kind of cell at a time, and the band lock with it
+    const route: WrittenForm<LockPageState, "route" | "page"> = {
+      name: "route",
+      endpoint: CELL_LOCK,
+      send: async () => {
+        for (const rat of release.length > 0 ? release : (["NR"] as const)) await this.#sendCellLock(check, page, rat, null);
+      },
+      took,
+    };
+    if (fields) forms.push({ name: "page", endpoint: LOCK_PAGE, send: () => this.#submitPage(check, LOCK_PAGE, fields), took });
+    if (cells) forms.push(route);
+    if (forms.length === 0) return;
+    await sendInForms<LockPageState, "route" | "page">({ endpoint: LOCK_PAGE, check, forms: formsInOrder(check, "unlock", forms), onForm: tookForm(check, "unlock"), settle: this.#settle, ...this.#lockPlace(check, before) });
   }
 
   async reboot(check: WriteCheck): Promise<void> {
     this.#guard();
-    const token = this.#overview.token;
-    if (token === null) throw new CpeAnswerFormatError("The router's overview page named no request token: nothing was written");
+    const token = await this.#token();
     noteSent(check, FAMILY, REBOOT);
     const res = await this.#http.request({ method: "POST", path: REBOOT, query: [["token", token]], body: buildXmlRequest({ Control: 1 }), contentType: "application/xml; charset=UTF-8", referer: REFERER, redirect: "manual" });
     if (res.status >= 400) throw new CpeApiError(`http${res.status}`, "reboot refused");

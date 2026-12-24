@@ -424,24 +424,25 @@ Usually at `192.168.66.1`; sign in with the user name `root` and the admin passw
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| C8-668GL | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-668GL) |
-| C8-660 | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-660) |
-| C8-620 | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-620) |
-| C8-520 | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-520) |
-| C8-500 | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-500) |
-| C5800-500 | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5800-500) |
-| C2000 Ultra | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Ultra) |
-| C2000 Max | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
-| C2000 Pro | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
-| C2000 | Indoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000) |
-| C3000 | Industrial gateway | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C3000) |
-| C5000 | Industrial gateway | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5000) |
-| C5200 | Industrial gateway | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5200) |
-| C9100 | Outdoor CPE | ? | ? | ? |  | △ | ? | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C9100) |
+| C8-668GL | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-668GL) |
+| C8-660 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-660) |
+| C8-620 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-620) |
+| C8-520 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-520) |
+| C8-500 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-500) |
+| C5800-500 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5800-500) |
+| C2000 Ultra | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Ultra) |
+| C2000 Max | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
+| C2000 Pro | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
+| C2000 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000) |
+| C3000 | Industrial gateway | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C3000) |
+| C5000 | Industrial gateway | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5000) |
+| C5200 | Industrial gateway | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5200) |
+| C9100 | Outdoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C9100) |
 
 Notes for this table:
 
-- △ Band lock: locking 5G bands needs the cellular module to report its 5G band setting; a model that does not locks 4G bands only (every model in this table).
+- △ Band lock: locking 5G bands needs the router's lock page to list 5G bands, or its cellular module to report the 5G band setting; a model with neither locks 4G bands only (every model in this table).
+- △ Band lock, Cell lock, Network mode & operator: the band lock, the cell lock and the network mode are experimental and may not work on a given model: how they are written comes from public records of the C2000 MAX and C2000 Pro, not yet verified on a real router. FengSui starts with what the router's own settings pages send, and tries another way when the setting reads back unchanged (every model in this table).
 - △ Router switches: the antenna only; FengSui does not do the security switches and Wi-Fi 7 here yet (every model in this table).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
 

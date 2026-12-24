@@ -298,7 +298,8 @@ describe("the supported devices guide page", () => {
     assert.equal(marksOf(en, "zte", "G5TS (MC8520)")?.[5], "△");
     assert.equal(marksOf(en, "zte", "U60 Pro (MU5250)")?.[5], "?", "a fact of one model only");
     assert.match(en, /- △ Cell lock: a 4G cell lock may be refused: a project found its interface takes none; 5G cells lock \(G5TS \(MC8520\)\)\./);
-    assert.equal(marksOf(en, "nradio", "C8-668GL")?.[4], "△");
+    assert.deepEqual([marksOf(en, "nradio", "C8-668GL")?.[4], marksOf(en, "nradio", "C8-668GL")?.[5]], ["△", "△"]);
+    assert.match(en, /- △ Band lock, Cell lock, Network mode & operator: the band lock, the cell lock and the network mode are experimental and may not work on a given model/);
     assert.deepEqual([marksOf(en, "openwrt", "Quectel RM520N-GL")?.[4], marksOf(en, "openwrt", "Fibocom FM350-GL")?.[4], marksOf(en, "openwrt", "Quectel RM520N-GL")?.[6]], ["?", "△", "△"]);
     assert.match(en, /- △ Reboot & redial: "Reboot" restarts the cellular module, not the whole router \(every model in this table\)\./);
     // A note that changes no mark: Tozed's encrypted builds
