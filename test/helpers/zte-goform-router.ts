@@ -65,6 +65,8 @@ export interface ZteRouterOptions {
   unreadCount?: string;
   /** Writes the router answers with `failure` (after checking the session and the signature); a refused `DEVELOPER_OPTION_LOGIN` answers `3`, as a refused login does. */
   refuse?: ReadonlyArray<string>;
+  /** The ordinary login takes whatever password it is sent. */
+  anyLogin?: boolean;
   /** Writes the router answers `success` and does nothing about. */
   ignore?: ReadonlyArray<string>;
   /** Writes that leave the router with these values instead of what they asked for. */
@@ -328,7 +330,7 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
       if (goformId === "LOGIN") {
         if (opts.loginResult) return { json: { result: opts.loginResult } };
         const wanted = reqproc ? zteReqprocPassword(ZTE_RANDOM_LOGIN, password) : expectedPassword;
-        if (fields.get("password") !== wanted) return { json: { result: "3" } };
+        if (fields.get("password") !== wanted && !opts.anyLogin) return { json: { result: "3" } };
         if (reqproc && (fields.get("username") !== Buffer.from("admin").toString("base64") || fields.get("CSRFToken") !== "")) return { json: { result: "3" } };
         state.loggedIn = true;
         locksShut = wantsDeveloper;

@@ -551,7 +551,7 @@ describe("zte-goform: locks", () => {
     // The developer-option login is part of the write's record, ahead of the forms it opens the way for
     const { forms, ...written } = check;
     assert.deepEqual(written, { endpoints: ["zte-goform:DEVELOPER_OPTION_LOGIN", "zte-goform:BAND_SELECT", "zte-goform:WAN_PERFORM_NR5G_SANSA_BAND_LOCK", "zte-goform:WAN_PERFORM_NR5G_BAND_LOCK", "zte-goform:WAN_PERFORM_NR5G_BAND_LOCK_MERGE", "zte-goform:SET_BEARER_PREFERENCE"], readback: "match", reason: null });
-    assert.deepEqual(forms?.map((attempt) => [attempt.form, attempt.result]), [["split", "refused"], ["list", "refused"], ["merge", "applied"]]);
+    assert.deepEqual(forms?.map((attempt) => [attempt.form, attempt.result]), [["developer-login", "applied"], ["split", "refused"], ["list", "refused"], ["merge", "applied"]]);
   });
 
   it("locks a cell and unlocks everything, writing only what is locked", async () => {

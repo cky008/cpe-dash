@@ -713,8 +713,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     family: "zte-goform",
     models: ZTE_DEVELOPER_OPTION_MODELS,
     features: ["bandLock", "cellLock"],
-    zh: "锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明",
-    en: "before the lock FengSui opens the router's developer options with the same admin password, and names it in the write's record",
+    zh: "锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明；被拒之后不会反复再发",
+    en: "before the lock FengSui opens the router's developer options with the same admin password, and names it in the write's record; after a refusal it does not keep sending it",
   },
   {
     family: "nradio",

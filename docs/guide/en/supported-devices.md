@@ -312,7 +312,7 @@ Notes for this table:
 - △ Band lock: whether it works depends on the firmware: on public record B07 locks 4G bands and the 5G bands of SA, but not those of NSA, and users of B12 and B17 report that band locks fail (G5TC (MC7523)).
 - △ Network mode & operator: users report that it cannot search for operators in a 5G mode: switch the network mode to 4G only first, then search (G5TC (MC7523)).
 - A cell lock takes effect once the router restarts, and so does its removal. FengSui reads the saved setting and never restarts the router for you. Automatic rollback of a cell lock also needs a restart (MC8510, G5C, G5B, MC888 Ultra, MC888 Pro, MC888, MC888S, MC8020, MC801A, MC801A1, MC801, MC889 Pro, MC889A Pro, MC889, MC7010, MC7010D, MC8830, MU5001, MU5001A, MU5001U, MU5002, MU510, U50, U50S, U30 Air, U10S Pro, F50 Pro, F50, MF971R, MF935, MF920U, MF79U, MF297D, MF289F, MF286, MF286A, MF286C, MF286D, MF286R, MF283+, MF283U and MF253S).
-- △ Band lock, Cell lock: before the lock FengSui opens the router's developer options with the same admin password, and names it in the write's record (MC888 Ultra, MC888 Pro, MC888, MC888S, MC8020, MC889 Pro, MC889A Pro, MC889 and MC8830).
+- △ Band lock, Cell lock: before the lock FengSui opens the router's developer options with the same admin password, and names it in the write's record; after a refusal it does not keep sending it (MC888 Ultra, MC888 Pro, MC888, MC888S, MC8020, MC889 Pro, MC889A Pro, MC889 and MC8830).
 - Exception: on these a cell lock can take effect at once; if it does not, switch the network mode once or restart the router (U30 Air, F50 Pro and F50).
 
 <a id="brand-pinsu"></a>

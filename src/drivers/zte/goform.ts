@@ -3,7 +3,7 @@ import { CpeControlValidationError } from "../../control-error.ts";
 import { type LoginScheme, loginSchemeStrength } from "../../device-profile.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { SectionUnavailableError } from "../../cpe-domain.ts";
-import { type WriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
+import { type WriteCheck, type WriteFormResult, noteFormAttempt, settleAccepted, settleCheck } from "../../device-access.ts";
 import { type BatteryStatus, type SimCardStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
@@ -282,6 +282,9 @@ const PAGE_DIGEST_RETRY_MS = 60_000;
 const PAGE_DIGEST_TIMEOUT_MS = 3000;
 
 const digestKey = (http: LanHttp, version: ZteVersion): string => [http.origin, version.modelName, version.hardwareVersion, version.waInnerVersion, version.crVersion].join("\n");
+
+/** The developer login a router refused, for this password (its hash) and firmware: whatever its signature, or (`signed`) signed that way. */
+let developerRefusal: { key: string; signed: ZteDigest | "csrf" | null } | null = null;
 
 async function ztePageDigest(http: LanHttp, version: ZteVersion): Promise<ZteDigest | null> {
   const key = digestKey(http, version);
@@ -1414,17 +1417,37 @@ class ZteGoformSession implements DriverSessionHandle {
    * per session, taken or refused, before its first lock write, and named in that write's record. A
    * refusal is no failed login: the breaker never hears of it, and the lock write still goes out, since
    * the router's own answer to it is what the write reports.
+   *
+   * A refusal may cost one of the few tries before the router locks its login, so it is remembered: `3`,
+   * or fewer tries left than before, is a wrong password; any other may be the signature, and the login
+   * goes out once more only when a session signs the other way. The last two tries are never spent here.
+   * The record names the outcome as a form; one named in `endpoints` alone got no answer.
    */
   async #ensureDeveloperMode(check: WriteCheck): Promise<void> {
     if (this.#developerUnlocked || !wantsDeveloperMode(this.#version) || !this.#password) return;
     this.#developerUnlocked = true;
+    this.#recallDigest(check);
+    const key = `${digestKey(this.#http, this.#version)}\n${sha256Hex(this.#password)}`;
+    const earlier = developerRefusal?.key === key ? developerRefusal : null;
+    const note = (outcome: string, result: WriteFormResult): void => noteFormAttempt(check, recorded("DEVELOPER_OPTION_LOGIN"), `developer-login${outcome}`, result, null);
+    if (earlier && (earlier.signed === null || earlier.signed === this.#hash)) return note("-not-repeated", "no_effect");
+    const triesLeft = (): Promise<number | null> => getCmd(this.#http, LOCK_STATUS_KEYS, true, this.#at).then((status) => intOf(status["psw_fail_num_str"]), () => null);
     try {
+      // Before the nonce, so it does not come between it and the password
+      const left = await triesLeft();
+      if (left !== null && left <= 2) return note("-few-tries", "no_effect");
       const devLd = textOf((await getCmd(this.#http, ["LD"], false, this.#at))["LD"]);
       const devMethod = zteLoginMethodOf(devLd, this.#configJs);
       // Never by a weaker method than this session's own login: the password goes out again here
       if (devMethod === null || loginSchemeStrength(zteLoginScheme(devMethod)) < loginSchemeStrength(this.loginScheme)) return;
       // Signed like every write but LOGIN (notes library A; the community's ZTE script signs it as well)
-      await this.#send(check, "DEVELOPER_OPTION_LOGIN", [["password", zteLoginPassword(devMethod, this.#password)]]);
+      const answer = await this.#send(check, "DEVELOPER_OPTION_LOGIN", [["password", zteLoginPassword(devMethod, this.#password)]]);
+      if (accepted(answer)) return note("", "applied");
+      // Only the answers on record go into the name; other text stays out of the record
+      const code = textOf(answer) ?? "";
+      note(/^(?:\d|failure)$/.test(code) ? `-${code}` : "", "refused");
+      const wrong = code === "3" || earlier !== null || (left !== null && ((await triesLeft()) ?? left) < left);
+      developerRefusal = { key, signed: wrong ? null : this.#hash };
     } catch {
       // The lock write that follows reports what the router makes of it
     }
@@ -2670,7 +2693,7 @@ export const zteGoformProtocol: DriverProtocol = {
   family: FAMILY,
 
   forgetConnection(): void {
-    pageDigest = null;
+    pageDigest = developerRefusal = null;
   },
 
   async detect(http: LanHttp): Promise<boolean> {

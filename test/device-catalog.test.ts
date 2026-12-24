@@ -291,7 +291,7 @@ describe("the supported devices guide page", () => {
     assert.deepEqual(goform.filter((name) => wantsDeveloperMode({ hardwareVersion: "", modelName: name })).sort(), [...ZTE_DEVELOPER_OPTION_MODELS].sort());
     assert.equal(marksOf(zh, "zte", "MC889")?.[4], "△");
     assert.deepEqual([marksOf(zh, "zte", "MC8020")?.[4], marksOf(zh, "zte", "MC8020")?.[5], marksOf(zh, "zte", "MC801A")?.[4]], ["△", "△", "?"]);
-    assert.match(zh, /- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC889 Pro、MC889A Pro、MC889 和 MC8830）。/);
+    assert.match(zh, /- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明；被拒之后不会反复再发（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC889 Pro、MC889A Pro、MC889 和 MC8830）。/);
     // The F50 family opens none, and its cell lock is on record as working without a restart
     for (const name of ZTE_F50_MODELS) assert.equal(zteBranch({ hardwareVersion: "", modelName: name }), 5, name);
     assert.deepEqual([marksOf(zh, "zte", "F50")?.[4], marksOf(zh, "zte", "F50")?.[5]], ["?", "?"]);

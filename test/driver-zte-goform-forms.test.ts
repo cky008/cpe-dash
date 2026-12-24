@@ -41,7 +41,8 @@ const writes = (r: Router): URLSearchParams[] =>
     .map((req) => new URLSearchParams(req.body))
     .filter((fields) => !["LOGIN", "LOGOUT", "DEVELOPER_OPTION_LOGIN"].includes(fields.get("goformId") ?? ""));
 const ids = (r: Router): string[] => writes(r).map((fields) => fields.get("goformId") ?? "");
-const forms = (check: Pick<WriteCheck, "forms"> | undefined): Array<[string, string]> => (check?.forms ?? []).map((attempt) => [attempt.form, attempt.result]);
+/** The written forms a record names, without what became of the developer login before them (it has tests of its own). */
+const forms = (check: Pick<WriteCheck, "forms"> | undefined): Array<[string, string]> => (check?.forms ?? []).filter((attempt) => !attempt.endpoint.endsWith("DEVELOPER_OPTION_LOGIN")).map((attempt) => [attempt.form, attempt.result]);
 const signedBy = (fields: URLSearchParams): string => ((fields.get("AD") ?? "").length === 32 ? "md5" : "sha256");
 const refusal = (...names: string[]) => (err: unknown): boolean => {
   assert.ok(err instanceof CpeApiError, String(err));
@@ -1066,5 +1067,166 @@ describe("zte-goform forms: a write of several parts asks the gate before each",
     bindWriteGate(check, () => { if (!wrong) throw new Error("switched off"); });
     await assert.rejects(client.withSession((s) => cellularOf(s).setApn(APN, check, noWait)), /switched off/);
     assert.deepEqual([forms(check), r.state.values["Current_index"], ids(r).at(-1)], [[["plain", "differs"], ["restore", "applied"]], "0", "CONNECT_NETWORK"]);
+  });
+});
+
+describe("zte-goform: what a refused developer login leaves", () => {
+  const LOGIN = "DEVELOPER_OPTION_LOGIN";
+  const MC889: ZteRouterOptions = { hw: "MC889HW-1.0.0", model: "MC889" };
+  // Its locks do not wait for the developer options, so that a lock shows as going out whatever the login came to
+  const MC888: ZteRouterOptions = { serviceJs: 'a=hex_md5(rd0+rd1);c({nv:"RD"});d=hex_md5(a+b)', signs: "md5" };
+  /** `MC888`, whose page does not say how it signs: the first guess is SHA-256, the router takes MD5. */
+  const guessing: ZteRouterOptions = { signs: "md5" };
+  const lock = (check: WriteCheck = newCheck()) => (s: DriverSession) => s.setBandLock({ lte: [1], nr: null, networkMode: null }, check);
+  /** The requests of a router in the order sent: `cmd` keys, or the action. */
+  const wire = (r: Router): string[] => r.mock.requests.map((req) => (req.method === "POST" ? (new URLSearchParams(req.body).get("goformId") ?? "") : (req.query.get("cmd") ?? req.path)));
+  const logins = (r: Router): number => wire(r).filter((name) => name === LOGIN).length;
+  const locks = (r: Router): number => ids(r).filter((name) => name === "BAND_SELECT").length;
+  /** The router answers the developer login with `result` (`null`: the connection breaks) and has `left` tries afterwards. */
+  const answering = (r: Router, result: string | null, left?: string): DriverCpeClient =>
+    following(r, (fields) => {
+      if (fields.get("goformId") !== LOGIN) return;
+      if (left !== undefined) r.state.values["psw_fail_num_str"] = left;
+      if (result === null) throw new TypeError("connection reset");
+      return result;
+    });
+  /** Runs a lock and says what its record holds of the developer login. */
+  const noted = async (client: DriverCpeClient): Promise<Array<[string, string]>> => {
+    const check = newCheck();
+    await client.withSession(lock(check));
+    assert.equal(check.readback, "match");
+    assert.ok(!JSON.stringify(check).includes(ZTE_PASSWORD) && !/[0-9a-f]{32}/i.test(JSON.stringify(check)));
+    assert.equal(check.endpoints.includes(`zte-goform:${LOGIN}`), (check.forms ?? []).every(({ form }) => !form.endsWith("-not-repeated") && !form.endsWith("-few-tries")));
+    return (check.forms ?? []).filter(({ endpoint }) => endpoint.endsWith(LOGIN)).map(({ form, result }) => [form, result]);
+  };
+  const NOT_REPEATED = [["developer-login-not-repeated", "no_effect"]];
+
+  it("notes one the router took, and sends it again in the next session", async () => {
+    const r = router(MC889);
+    assert.deepEqual([await noted(r.client), await noted(r.client), logins(r)], [[["developer-login", "applied"]], [["developer-login", "applied"]], 2]);
+  });
+
+  it("remembers a wrong password (`3`) and goes on locking without it", async () => {
+    const r = router({ ...MC888, refuse: [LOGIN] });
+    assert.deepEqual([await noted(r.client), await noted(r.client)], [[["developer-login-3", "refused"]], NOT_REPEATED]);
+    await r.client.withSession((s) => s.setCellLock(LTE_CELL, newCheck()));
+    assert.deepEqual([logins(r), ids(r)], [1, ["BAND_SELECT", "BAND_SELECT", "LTE_LOCK_CELL_SET"]]);
+    assert.equal(wire(r).filter((name) => name === "LD").length, 4, "three logins and the one developer login: no nonce is fetched for one that is not sent");
+    assert.equal(r.client.getCircuitBreakerState().tripped, false);
+    // Also where the next session signs the other way: the signature was not what the router refused
+    const other = router(guessing);
+    const client = answering(other, "3", "5");
+    assert.deepEqual([await noted(client), await noted(client), logins(other)], [[["developer-login-3", "refused"]], NOT_REPEATED, 1]);
+  });
+
+  it("goes by the digest a session signs with, and stops once both were refused", async () => {
+    // Nothing this router accepts tells its digest: each session starts with the one the model is remembered by
+    const r = router({ ...guessing, refuse: ["BAND_SELECT", "LOGOUT"] });
+    const client = answering(r, "failure", "5");
+    const sent: number[] = [];
+    for (const known of ["md5", "md5", "sha256", "md5"]) {
+      const check = newCheck();
+      bindFormMemory(check, { known: () => known, took: () => undefined });
+      await assert.rejects(client.withSession(lock(check)), CpeApiError);
+      sent.push(logins(r));
+    }
+    assert.deepEqual(sent, [1, 1, 2, 2]);
+  });
+
+  it("sends none with a lock's rollback after a refusal", async () => {
+    const r = router({ ...MC888, refuse: [LOGIN] });
+    const fx = daemonOn("zte-goform", r.mock.fetchImpl, r.url, ZTE_PASSWORD);
+    try {
+      const held = await fx.core.controls.lockBands({ lteBands: [1] });
+      assert.deepEqual([logins(r), r.state.values["lte_band_lock"]], [1, "0x1"]);
+      r.state.values["ppp_status"] = "ppp_disconnected";
+      await fx.core.controls.rollBackLocks(held.updatedAtIso, undefined, "band", () => true, true);
+      assert.deepEqual([logins(r), locks(r)], [1, 2]);
+      assert.notEqual(r.state.values["lte_band_lock"], "0x1");
+      assert.ok(fx.core.scheduler.genericWrites.some((write) => write.forms?.some(({ form }) => form === "developer-login-not-repeated")));
+      assert.ok(!fx.trail().includes(ZTE_PASSWORD) && !fx.trail().includes(sha256Hex(ZTE_PASSWORD)));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("takes a refusal that cost a try for a wrong password, whichever way it was signed", async () => {
+    const r = router(guessing);
+    const client = answering(r, "failure", "4");
+    assert.deepEqual([await noted(client), await noted(client), logins(r)], [[["developer-login-failure", "refused"]], NOT_REPEATED, 1]);
+  });
+
+  for (const [left, name] of [["5", "that cost none"], ["", "after which the count cannot be read"]] as const) {
+    it(`sends one ${name} once more, signed the other way`, async () => {
+      const r = router(guessing);
+      const client = answering(r, "failure", left);
+      assert.deepEqual(await noted(client), [["developer-login-failure", "refused"]]);
+      // The lock settled MD5, so the next session signs with it
+      r.state.values["psw_fail_num_str"] = "5";
+      assert.deepEqual(await noted(client), [["developer-login-failure", "refused"]]);
+      const signed = r.mock.requests.map((req) => new URLSearchParams(req.body)).filter((fields) => fields.get("goformId") === LOGIN).map(signedBy);
+      assert.deepEqual(signed, ["sha256", "md5"]);
+      assert.deepEqual([await noted(client), logins(r)], [NOT_REPEATED, 2], "both ways refused");
+      // Signed the same way each time, once is all
+      const same = router(MC888);
+      const again = answering(same, "failure", left);
+      assert.deepEqual([await noted(again), await noted(again), logins(same)], [[["developer-login-failure", "refused"]], NOT_REPEATED, 1]);
+    });
+  }
+
+  it("keeps nothing of one that was not answered, and sends it once in that session", async () => {
+    const r = router(MC888);
+    const client = answering(r, null);
+    await client.withSession(async (s) => {
+      await lock()(s);
+      await lock()(s);
+    });
+    assert.equal(logins(r), 1);
+    assert.deepEqual([await noted(client), logins(r), locks(r)], [[], 2, 3]);
+  });
+
+  it("leaves the last two tries to the owner", async () => {
+    for (const [left, sent] of [["2", 0], ["1", 0], ["3", 1], ["", 1]] as const) {
+      const r = router({ ...MC888, values: { psw_fail_num_str: left } });
+      assert.deepEqual([await noted(r.client), logins(r), locks(r)], [sent ? [["developer-login", "applied"]] : [["developer-login-few-tries", "no_effect"]], sent, 1], left);
+    }
+  });
+
+  it("tries once more after a new password, a connection saved again or other firmware", async () => {
+    const changes: Array<(r: Router) => void> = [
+      (r) => {
+        // Reloaded, the client keeps its connection; this router's own login takes any password
+        r.client.reloadCredentials("another-password");
+      },
+      (r) => r.client.reconfigure({ cpeUrl: r.url, cpeUsername: "", cpePassword: ZTE_PASSWORD }),
+      (r) => void (r.state.values["wa_inner_version"] = "BD_ZTE_MC888V1.0.0B06"),
+    ];
+    for (const [n, change] of changes.entries()) {
+      const r = router({ ...MC888, refuse: [LOGIN], anyLogin: true });
+      const run = () => r.client.withSession(lock()).catch(() => undefined);
+      await run();
+      await run();
+      assert.equal(logins(r), 1);
+      change(r);
+      await run();
+      await run();
+      assert.equal(logins(r), 2, String(n));
+    }
+  });
+
+  it("counts the tries left before it asks for the nonce, and sends the login on that nonce", async () => {
+    const r = router(MC888);
+    await r.client.withSession(lock());
+    const sent = wire(r);
+    const at = sent.indexOf(LOGIN);
+    // `RD` signs the request, as before
+    assert.deepEqual(sent.slice(at - 3, at + 1), ["psw_fail_num_str,login_lock_time", "LD", "RD", LOGIN]);
+  });
+
+  it("asks a model outside the list for nothing more than before", async () => {
+    const r = router({ ...MC801A, serviceJs: MC888.serviceJs ?? "", signs: "md5" });
+    await r.client.withSession(lock());
+    // The lock's reads by their first key
+    assert.deepEqual(wire(r).map((name) => name.split(",")[0]), ["psw_fail_num_str", "model_name", "/js/service.js", "LD", "LOGIN", "RD", "BAND_SELECT", "lte_band_lock", "nr5g_nsa_band_lock", "RD", "LOGOUT"]);
   });
 });

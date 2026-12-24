@@ -2194,3 +2194,18 @@ MC8020 的 PCI 和小区号仍按十六进制读。按十六进制超出范围�
 - **没有实现：删除短信**（以上来源里没有 Pro 的写法）。**没有实现：外置天线**（`AntennaOutterSwitch_Type` 的取值两处对不上：0dayfa 是 `1` = N77、`2` = N78；viacairn 是 `0` = 自动、`1` = N41、`2` = N78 / N77）。
 - 移动数据固定写蜂窝那个 WAN 设备下的第一个连接。要是某台路由器的上网连接不在第一个，而这个节点又答 `0` / `1`，开关会落在别的连接上：请测试的人留意。
 - 没有把握的：`REBOOT_WEB` 在别的固件上不起作用时，烽燧不会换另一种写法；路由器的短信列表里号码不带国家代码时，每次发送都会显示「未确认」，其实发出去了；没有资料显示「只用 3G」在 LG6851F 上真的能用，只在它的取值表里有这个编号。
+
+## 57. 中兴 goform：开发者选项登录被拒后记住，不再反复发密码（2026-12-24）
+
+依据公开资料，未在真机上验证。只取事实，没有复制代码。
+
+| 事实 | 出处 | 独立来源 |
+| --- | --- | --- |
+| 应答 `3` 是密码错误；被拒后不再用存下的密码 | [tpoechtrager/ZTE-Web-Script](https://github.com/tpoechtrager/ZTE-Web-Script/tree/3206010bb289) `3206010bb289`（未声明许可证），旧版脚本：普通登录和开发者选项登录都把 `3` 当密码错误，并删掉存下的密码哈希。[papatsonis/zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng/tree/a4b80258cb13) `a4b80258cb13`（AGPL-3.0）：`3` 记为被拒；开发者选项登录只要没成功（出错也算），这个页面里就不再用存下的密码 | 2 份，都是代码。后一个项目沿用了前一位作者的部分成果，不算完全独立 |
+| 连续输错 5 次会锁登录 | [ossianericson/netsentinel](https://github.com/ossianericson/netsentinel/tree/8d694e8de8c6) `8d694e8de8c6`（MIT，MC889）：说只能断电重启恢复。[PlayFaster/ha-zte-router-5g-monitor](https://github.com/PlayFaster/ha-zte-router-5g-monitor/tree/35535d06c1ea) `35535d06c1ea`（Apache-2.0，MC7010 实测）：锁 300 秒 | 次数有 2 份；怎样恢复，两份说法不同，型号也不同 |
+| `psw_fail_num_str` 是剩余次数，输错一次减 1，登录成功后回到 5，不用登录就能读 | 同上，MC7010 实测 | 1 份 |
+| 开发者选项登录要厂商密码 | 同上 netsentinel，说明文档里的一行 | 1 份，没有应答可对照。[tpoechtrager/ZTE-CLI-Tool](https://github.com/tpoechtrager/ZTE-CLI-Tool/tree/87d2e4694f4a) `87d2e4694f4a`（GPL-2.0）在 MC889 上发的是管理密码 |
+
+**没有查到的**：开发者选项登录被拒算不算进 `psw_fail_num_str`；签名错时这个登录回什么。所以除了 `3`，其他拒绝要再看一次剩余次数。「剩两次就不发」「签名换一种再试一次」是烽燧自己的规则，不是资料里的。
+
+另外查到的一点：MC7010 的实测记录里，登录成功后剩余次数回到 5。烽燧每次会话都先正常登录一次，所以在这样的路由器上，开发者选项登录被拒不会累加到锁定，「剩两次就不发」也很少用得上；记住被拒仍然省下每次会话白发的一次密码。同一份记录还提到两个登录同时进行时也会得到 `3`，烽燧会把它当成被拒记住。

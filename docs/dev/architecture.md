@@ -1219,3 +1219,13 @@ Pro 系列（`/fh_api/`）原来只有读数和短信的读取。它的页面自
 - Pro 系列现在有第一代的每一项写入。「这次运行还没认出路由器时，写入在自己的会话里被拒」那条测试原来借用 Pro 没有的写入，改用 TP-Link 的 Deco（`test/driver-tplink-deco.test.ts`）。
 
 实现依据见 `sources.md` 第 56 节。
+
+## 57. 中兴 goform：记住被拒的开发者选项登录（2026-12-24）
+
+中兴 goform 的开发者选项登录被拒后会记住（`developerRefusal`，和 `pageDigest` 放在一起，`forgetConnection()` 一并清掉）。只在内存里，不落盘。键是路由器地址、型号、固件，加上密码的 SHA-256：重新载入凭据不会调用 `forgetConnection()`，所以密码要算进键里。
+
+应答 `3`，或者剩余次数比发之前少，算密码错误，不再发。其他拒绝可能是签名的问题，只记「这种签名被拒」；以后的会话换了另一种签名，才再发一次，再被拒就不发了。没有应答的不记。发之前先读剩余次数，剩两次或更少就不发；这次读取放在取 `LD` 之前。
+
+这一步的结果记在写入记录的 `forms` 里，端点是 `zte-goform:DEVELOPER_OPTION_LOGIN`：`developer-login`（接受）、`developer-login-3` 或 `developer-login-failure`（被拒和应答）、`developer-login-not-repeated`（以前被拒过，没有发）、`developer-login-few-tries`（剩余次数太少，没有发）。只在 `endpoints` 里出现、`forms` 里没有的，是没有收到应答。锁定、解锁和回退照常发，熔断不受影响。依据公开资料，未在真机上验证。
+
+只改了中兴 goform 自己的驱动，共用的登录代码没有动。zWRT 的 MC7500 有同样的规矩，在它自己的驱动里（第 55 节）。实现依据见 `sources.md` 第 57 节。
