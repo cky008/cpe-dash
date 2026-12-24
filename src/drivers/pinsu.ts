@@ -142,6 +142,9 @@ const STATUS_KEYS: ReadonlyArray<string> = [
   "mnet_sim_slot",
 ];
 
+/** The product's own name and its firmware: asked last, so a router that refuses them loses nothing else. */
+const NAME_KEYS: ReadonlyArray<string> = ["device_product_name", "device_software_version"];
+
 const CONNECTION_KEYS = ["rt_internet_mode", "rt_wwan_conn_info", "dialup_dial_status"] as const;
 
 const LOCK_KEYS = ["mnet_band_lock_list", "mnet_band_lock_type", "mnet_band_lock_info", "mnet_cell_lock_info", "mnet_acqorder"] as const;
@@ -226,6 +229,12 @@ function sinrOfEither(direct: unknown, index: unknown, convert: (value: unknown)
   return n !== null && n >= -23 && n <= 40 && textOf(direct) !== "255" ? n : convert(index);
 }
 
+/** A name or version as the router words it; `null` for one without a letter or a digit in it. */
+function reportedName(value: unknown): string | null {
+  const text = labelOf(value);
+  return text !== null && /[\p{L}\p{N}]/u.test(text) ? text : null;
+}
+
 export function parsePinsuTelemetry(raw: Record<string, unknown>): DriverTelemetry {
   const sysmode = textOf(raw["mnet_sysmode"])?.toLowerCase() ?? null;
   const sa = sysmode === "nr5g";
@@ -259,8 +268,10 @@ export function parsePinsuTelemetry(raw: Record<string, unknown>): DriverTelemet
   }
   const mode = sa ? "SA" : sysmode === "nsa" ? "NSA" : sysmode === "lte" ? (endc ? "NSA" : "LTE") : sysmode === "wcdma" ? "WCDMA" : sysmode === null ? null : "NONE";
   return {
+    // FengSui goes by the brand's one name (`unnamedModel`); what the router calls itself is only shown
     model: null,
-    softwareVersion: null,
+    productName: reportedName(raw["device_product_name"]),
+    softwareVersion: reportedName(raw["device_software_version"]),
     hardwareVersion: null,
     // The operator's name, or on some firmware its PLMN (notes: "46000" / "CMCC" / "CHINA MOBILE")
     operatorName: operatorOfPlmn(plmnCodeOf(raw["mnet_operator_name"])) ?? labelOf(raw["mnet_operator_name"]),
@@ -405,6 +416,8 @@ class PinsuSession implements DriverSessionHandle {
   readonly family = FAMILY;
   readonly #http: LanHttp;
   #open = true;
+  /** This session sent the switch-off of mobile data: the switch is there. */
+  #switchedOff = false;
 
   constructor(http: LanHttp) {
     this.#http = http;
@@ -420,23 +433,23 @@ class PinsuSession implements DriverSessionHandle {
 
   async identify(): Promise<DriverIdentity> {
     this.#guard();
-    // The firmware names no model or version where FengSui reads
+    // The poll reads the product name and the firmware; no request of its own for them here
     return { model: null, softwareVersion: null, hardwareVersion: null };
   }
 
   async telemetry(): Promise<DriverTelemetry> {
     this.#guard();
-    return parsePinsuTelemetry(await this.#values(PINSU_TELEMETRY_KEYS, STATUS_KEYS));
+    return parsePinsuTelemetry(await this.#values(PINSU_TELEMETRY_KEYS, STATUS_KEYS, NAME_KEYS));
   }
 
-  /** `keys`, and `more` where the firmware takes them: a longer list it refuses costs only what was added. */
-  async #values(keys: ReadonlyArray<string>, more: ReadonlyArray<string>): Promise<Record<string, unknown>> {
+  /** `keys`, and each group of `more` where the firmware takes it: a list it refuses is asked again without its last group. */
+  async #values(keys: ReadonlyArray<string>, ...more: ReadonlyArray<string>[]): Promise<Record<string, unknown>> {
     this.#guard();
     try {
-      return await mgdb(this.#http, [...keys, ...more]);
+      return await mgdb(this.#http, [...keys, ...more.flat()]);
     } catch (err) {
-      if (!(err instanceof CpeApiError || err instanceof CpeAnswerFormatError)) throw err;
-      return await mgdb(this.#http, keys);
+      if (more.length === 0 || !(err instanceof CpeApiError || err instanceof CpeAnswerFormatError)) throw err;
+      return await this.#values(keys, ...more.slice(0, -1));
     }
   }
 
@@ -454,10 +467,12 @@ class PinsuSession implements DriverSessionHandle {
     // Asked before a rollback as well: a firmware without it must not end that
     enabled: () => this.#dataSwitch().catch(() => null),
     set: async (enabled, check, wait) => {
-      if ((await this.#dataSwitch()) === null) throw notShown("a mobile data switch");
+      // What this session switched off goes on again unasked: a read failing in between must not leave the router offline
+      if (!(enabled && this.#switchedOff) && (await this.#dataSwitch()) === null) throw notShown("a mobile data switch");
       const connection = async (): Promise<boolean | null> => pinsuConnected(await mgdb(this.#http, CONNECTION_KEYS));
       // Only a router that says it is connected can be waited for
       const up = !enabled && (await connection().catch(() => null)) === true;
+      if (!enabled) this.#switchedOff = true;
       await this.#write(check, "dialup_set_dataswitch", { dialup_dataswitch: enabled ? "on" : "off" });
       if (up) await awaitConnection(connection, false, wait);
       settleDataSwitch(check, enabled, await this.#dataSwitch().catch(() => null));

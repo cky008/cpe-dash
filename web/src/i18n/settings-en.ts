@@ -578,7 +578,7 @@ export const en: Readonly<Record<SettingsTextKey, string>> = {
   support_title: "On Supported devices",
   support_row: "The row of “{model}”. The marks here follow each release; the table on the documentation site is always current.",
   support_unlisted: "This model is not in the table yet; below is how FengSui does on the brand. A report gets it a row of its own.",
-  support_unnamed: "Routers of this brand name no model, so FengSui calls each of them “{name}”: below is the table's “{name}” row. A report helps, and is registered on that row.",
+  support_unnamed: "FengSui calls every router of this brand “{name}”: below is the table's “{name}” row. A report helps, and is registered on that row.",
   support_verified: "verified on a real router",
   support_waiting: "implemented, waiting for a report",
   support_partial: "partly, or with a condition",

@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { after, describe, it, mock } from "node:test";
 import { CpeControlValidationError } from "../src/control-error.ts";
+import { deviceReportOf, stopFengSuiCore } from "../src/core.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
 import { parsePinsuLockState, parsePinsuTelemetry, pinsuConnected } from "../src/drivers/pinsu.ts";
 import { settleCellLock } from "../src/drivers/readback.ts";
 import { driverTelemetrySnapshot } from "../src/drivers/snapshot.ts";
 import { LanHttp } from "../src/protocols/transport.ts";
+import { SchedulerStoppedError } from "../src/scheduler.ts";
 import { CpeApiError } from "../src/session-errors.ts";
 import { cellularOf, daemonOn, fullSession, newCheck, noWait } from "./helpers/driver-daemon.ts";
 import { PINSU_PASSWORD, PINSU_URL, pinsuRouter } from "./helpers/pinsu-router.ts";
@@ -83,8 +85,67 @@ describe("pinsu: whether the router is connected", () => {
     for (const key of ["statistics_tx_bytes", "statistics_rx_bytes", "mnet_operator_name", "mnet_rssi", "mnet_rsrq", "mnet_sinr", "mnet_snr", "mnet_rscp", "mnet_ecio", "mnet_wnw_pspci", "mnet_wnw_psband", "mnet_endc_rsrp", "mnet_endc_snr", "mnet_endc_rsrq"]) router.values[key] = "";
     const t = await router.client.withSession((s) => s.telemetry());
     assert.deepEqual([t?.lte?.rsrpDbm, t?.wan.connected], [-82, null]);
-    assert.equal(router.reads.length, 2);
+    assert.equal(router.reads.length, 3, "the names go first, then the status, and the signal is asked for alone");
     assert.deepEqual(await router.client.withSession((s) => cellularOf(s).read()), { networkMode: "auto" }, "and the network mode likewise");
+  });
+});
+
+describe("pinsu: the product name and the firmware", () => {
+  const NAMES = { device_product_name: "NC03", device_software_version: "NC03_1.0.0" };
+  const shown = (raw: Record<string, unknown>) => {
+    const { deviceName, marketingName, softwareVersion } = driverTelemetrySnapshot(parsePinsuTelemetry(raw)).device;
+    return [deviceName, marketingName, softwareVersion];
+  };
+
+  it("come with the readings, in the one request of the poll", async () => {
+    const router = pinsuRouter({ wrapped: true });
+    Object.assign(router.values, NAMES);
+    const t = await router.client.withSession((s) => s.telemetry());
+    assert.deepEqual([t?.productName, t?.softwareVersion, t?.model], ["NC03", "NC03_1.0.0", null], "the model FengSui goes by stays its own");
+    assert.equal(router.reads.length, 1);
+    assert.deepEqual(shown(NAMES), ["", "NC03", "NC03_1.0.0"]);
+  });
+
+  it("are cleaned and bounded, and nothing where the router says nothing usable", () => {
+    assert.deepEqual(shown({ device_product_name: " NC\u000003\u0007 ", device_software_version: "9".repeat(5_000) }), ["", "NC03", "9".repeat(64)]);
+    for (const none of [undefined, null, "", "  ", "unknown", "--", "???", {}, ["NC03"], true]) assert.deepEqual(shown({ device_product_name: none, device_software_version: none }), ["", "", ""], JSON.stringify(none));
+  });
+
+  it("cost a router that refuses them nothing else it reports", async () => {
+    const router = pinsuRouter({ strictKeys: true });
+    for (const key of ["statistics_tx_bytes", "statistics_rx_bytes", "mnet_operator_name", "mnet_rssi", "mnet_rsrq", "mnet_sinr", "mnet_snr", "mnet_rscp", "mnet_ecio", "mnet_wnw_pspci", "mnet_wnw_psband", "mnet_endc_rsrp", "mnet_endc_snr", "mnet_endc_rsrq"]) router.values[key] = "";
+    Object.assign(router.values, { rt_internet_mode: "", rt_wwan_conn_info: "", dialup_dial_status: "connected", device_battery_level_percent: "80", device_battery_percent: "", device_battery_charge_status: "", mnet_sim_slot: "1" });
+    const t = await router.client.withSession((s) => s.telemetry());
+    assert.deepEqual([t?.lte?.rsrpDbm, t?.wan.connected, t?.status?.battery?.percent, t?.productName, t?.softwareVersion], [-82, true, 80, null, null]);
+    assert.equal(router.reads.length, 2);
+  });
+
+  it("show in the profile and the device report, while every record keeps the name Pinsu", async () => {
+    const router = pinsuRouter({ wrapped: true });
+    const fx = daemon(router);
+    const { scheduler, monitor } = fx.core;
+    try {
+      scheduler.device.setDisabledWrites([{ model: "Pinsu", feature: "networkMode" }]);
+      await monitor.identifyDevice();
+      await monitor.refreshTelemetry();
+      const before = monitor.getDeviceProbe()?.identity;
+      assert.deepEqual([before?.model, before?.marketingName, before?.softwareVersion], ["Pinsu", null, null], "a router that names nothing: as before");
+      // Even a router that calls itself a verified model on its verified firmware
+      Object.assign(router.values, { device_product_name: "H168-383", device_software_version: "4.4.0.1(H1006SP19C00)" });
+      await monitor.refreshTelemetry();
+      const identity = monitor.getDeviceProbe()?.identity;
+      assert.deepEqual([identity?.model, identity?.marketingName, identity?.softwareVersion], ["Pinsu", "H168-383", "4.4.0.1(H1006SP19C00)"]);
+      const report = deviceReportOf(fx.core);
+      assert.deepEqual([report.identity?.model, report.identity?.marketingName, report.identity?.softwareVersion, report.verification], ["Pinsu", "H168-383", "4.4.0.1(H1006SP19C00)", "unverified-model"]);
+      const access = scheduler.device.snapshot();
+      assert.deepEqual([access.model, access.verification, access.features.networkMode, access.features.bandLock], ["Pinsu", "unverified-model", "disabled", "enabled"]);
+      await assert.rejects(fx.core.controls.setNetworkMode("lte", { confirm: true }), { name: "DeviceWriteDisabledError" });
+      assert.deepEqual(sentTo(router, "mnet_set_prefer_net_mode"), []);
+      await fx.core.controls.lockBands({ lteBands: [1] });
+      assert.equal(scheduler.genericWrites.at(-1)?.model, "Pinsu");
+    } finally {
+      await fx.cleanup();
+    }
   });
 });
 
@@ -238,6 +299,114 @@ describe("pinsu: settings only some firmware has", () => {
       await fx.core.controls.setSimSlot({ kind: "embedded", index: 1 }, { confirm: true });
       assert.deepEqual([router.values["dialup_roamswitch"], router.values["mnet_sim_slot"]], ["on", "2"]);
       assert.deepEqual(fx.linkChanges.map((n) => n.change), [{ kind: "sim_slot", previous: { kind: "physical", index: 1 } }]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+});
+
+describe("pinsu: a redial", () => {
+  const OFF = { dialup_dataswitch: "off" };
+  const ON = { dialup_dataswitch: "on" };
+  const connected = () => {
+    const router = pinsuRouter({ wrapped: true });
+    Object.assign(router.values, { dialup_dataswitch: "on", dialup_dial_status: "connected" });
+    return router;
+  };
+  const switched = (router: ReturnType<typeof pinsuRouter>) => sentTo(router, "dialup_set_dataswitch");
+  const between = (router: ReturnType<typeof pinsuRouter>) => switched(router).length === 1;
+
+  it("switches mobile data off, then on, each once", async () => {
+    const router = connected();
+    const fx = daemon(router);
+    try {
+      assert.equal((await fx.core.controls.reconnectCellular()).reconnecting, true);
+      assert.deepEqual([switched(router), router.values["dialup_dial_status"]], [[OFF, ON], "connected"]);
+      const record = fx.core.scheduler.genericWrites.at(-1);
+      assert.deepEqual([record?.model, record?.feature, record?.readback], ["Pinsu", "reconnect", "pending"]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("switches it on again where the router refused to switch it off", async () => {
+    const router = connected();
+    const answer = router.mock.handler;
+    router.mock.handler = (req) => {
+      const out = answer(req);
+      if (!req.body.includes('"dialup_dataswitch":"off"')) return out;
+      Object.assign(router.values, { dialup_dataswitch: "on", dialup_dial_status: "connected" });
+      return { json: { retcode: "5" } };
+    };
+    const fx = daemon(router);
+    try {
+      await assert.rejects(fx.core.controls.reconnectCellular(), CpeApiError);
+      assert.deepEqual(switched(router), [OFF, ON]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("switches it on again where nothing can be read in between", async () => {
+    const router = connected();
+    const answer = router.mock.handler;
+    router.mock.handler = (req) => (between(router) && req.path === "/action/get_mgdb_params" ? { json: { retcode: "7" } } : answer(req));
+    const fx = daemon(router);
+    try {
+      await fx.core.controls.reconnectCellular();
+      assert.deepEqual([switched(router), router.values["dialup_dataswitch"]], [[OFF, ON], "on"]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("switches it on again before signing out when the session is cut between the two", async () => {
+    const router = connected();
+    const answer = router.mock.handler;
+    // Once off, the router stops answering reads
+    router.mock.handler = (req) => (between(router) && req.path === "/action/get_mgdb_params" ? new Promise(() => undefined) : answer(req));
+    const fx = daemonOn("pinsu", router.mock.fetchImpl, PINSU_URL, PINSU_PASSWORD, "admin", { stopGraceMs: 30 });
+    try {
+      const redialing = assert.rejects(fx.core.controls.reconnectCellular(), SchedulerStoppedError);
+      for (let i = 0; i < 400 && !between(router); i += 1) await new Promise((resolve) => setTimeout(resolve, 5));
+      assert.deepEqual(switched(router), [OFF]);
+      await stopFengSuiCore(fx.core);
+      await redialing;
+      assert.deepEqual(router.actions.map((a) => a.path.replace("/action/", "")), ["dialup_set_dataswitch", "dialup_set_dataswitch", "logout"]);
+      assert.equal(router.values["dialup_dataswitch"], "on", "the router is not left offline");
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("is refused before any session once its owner switched it off, and sends nothing without the switch", async () => {
+    const router = pinsuRouter({ wrapped: true });
+    const fx = daemon(router);
+    try {
+      await assert.rejects(fx.core.controls.reconnectCellular(), /does not show a mobile data switch/);
+      assert.deepEqual(switched(router), []);
+      Object.assign(router.values, { dialup_dataswitch: "on" });
+      fx.core.scheduler.device.setDisabledWrites([{ model: "Pinsu", feature: "reconnect" }]);
+      const requests = router.mock.requests.length;
+      await assert.rejects(fx.core.controls.reconnectCellular(), { name: "DeviceWriteDisabledError" });
+      assert.equal(router.mock.requests.length, requests);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("is what self-healing sends, only while the router says it is disconnected with its data switched on", async () => {
+    const router = connected();
+    const fx = daemon(router);
+    try {
+      assert.deepEqual(await fx.core.controls.reconnectWan(), { applied: false, skipped: "wan_up" });
+      Object.assign(router.values, { dialup_dataswitch: "off", dialup_dial_status: "disconnected" });
+      assert.deepEqual(await fx.core.controls.reconnectWan(), { applied: false, skipped: "mobile_data_off" });
+      assert.deepEqual(switched(router), []);
+      router.values["dialup_dataswitch"] = "on";
+      assert.deepEqual(await fx.core.controls.reconnectWan(), { applied: true });
+      assert.deepEqual([switched(router), router.values["dialup_dial_status"]], [[OFF, ON], "connected"]);
+      assert.equal(fx.applied.at(-1)?.action, "auto_reconnect_cellular");
     } finally {
       await fx.cleanup();
     }

@@ -200,7 +200,7 @@ describe("console: the router's row of Supported devices", () => {
     assert.deepEqual(supportIntro(deviceSupportRow("zte-zwrt", "MU9999")), { key: "support_unlisted", params: {} });
     const pinsu = supportIntro(deviceSupportRow("pinsu", "Pinsu"));
     assert.deepEqual(pinsu, { key: "support_unnamed", params: { name: "Pinsu" } });
-    assert.match(t(pinsu.key, pinsu.params), /name no model, so FengSui calls each of them “Pinsu”/);
+    assert.match(t(pinsu.key, pinsu.params), /FengSui calls every router of this brand “Pinsu”/);
     assert.deepEqual(["✓", "?", "△", "—", "", "✓/?"].map((mark) => supportMarkText(mark as "✓", t)), [
       "verified on a real router",
       "implemented, waiting for a report",

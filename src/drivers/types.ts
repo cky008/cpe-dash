@@ -28,6 +28,8 @@ export interface DriverIdentity {
 }
 
 export interface DriverTelemetry extends DriverIdentity {
+  /** The product name a router reports whose brand FengSui knows under one name (`unnamedModel`): shown, never what anything is keyed by. */
+  productName?: string | null;
   operatorName: string | null;
   /** MCC + MNC digits. */
   plmn: string | null;

@@ -313,33 +313,33 @@ order: 2
 
 | 型号 | 形态 | 信号与流量 | 附近的基站 | 已连接设备 | 短信 | 锁频段 | 锁小区 | 重启与重拨 | 移动数据 | 路由器开关 | 访问控制 | 电池 | SIM 卡 | 飞行模式 | 网络制式与选网 | 数据设置 | USSD | 局域网与安全 | 实测反馈 |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| R200C | 室内 CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200C) |
-| R200 | 室内 CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200) |
-| R200P | 室内 CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200P) |
-| R100 | 室内 CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R100) |
-| PS-R500 | 室内 CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R500) |
-| PS-R600 | 室内 CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R600) |
-| U200 | 随身路由器 | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U200) |
-| M1 | 随身路由器 | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M1) |
-| M200 | 随身路由器 | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200) |
-| M200 Pro | 随身路由器 | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200+Pro) |
-| PS-M50 | 随身路由器 | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-M50) |
-| F10 | 随身路由器 | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F10) |
-| Pinsu |  | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Pinsu) |
+| R200C | 室内 CPE | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200C) |
+| R200 | 室内 CPE | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200) |
+| R200P | 室内 CPE | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200P) |
+| R100 | 室内 CPE | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R100) |
+| PS-R500 | 室内 CPE | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R500) |
+| PS-R600 | 室内 CPE | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R600) |
+| U200 | 随身路由器 | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U200) |
+| M1 | 随身路由器 | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M1) |
+| M200 | 随身路由器 | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200) |
+| M200 Pro | 随身路由器 | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200+Pro) |
+| PS-M50 | 随身路由器 | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-M50) |
+| F10 | 随身路由器 | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F10) |
+| Pinsu |  | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | △ | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Pinsu) |
 
 这一节的说明：
 
 - △ 「已连接设备」、「电池」：路由器的固件报告时才显示（这一节的全部型号）。
-- △ 「重启与重拨」：只有重启，重拨烽燧在这里还没有做（这一节的全部型号）。
+- △ 「重启与重拨」：先关移动数据再打开，路由器的固件要有移动数据开关。依据公开资料，未在真机上验证（这一节的全部型号）。
 - △ 「移动数据」、「SIM 卡」、「数据设置」：烽燧先读路由器有没有这项设置，读不到的固件上不发任何指令（这一节的全部型号）。
 - — 「电池」：只有随身路由器有电池（R200C、R200、R200P、R100、PS-R500 和 PS-R600）。
 - △ 「SIM 卡」：路由器只报告卡槽 1 和 2，烽燧把 1 当作实体卡、2 当作内置卡，你的路由器可能不是这样（这一节的全部型号）。
 - △ 「SIM 卡」：只有切换卡槽，状态和 PIN烽燧在这里还没有做（这一节的全部型号）。
 - △ 「网络制式与选网」：只有网络制式，手动选网烽燧在这里还没有做（这一节的全部型号）。
 - △ 「数据设置」：只有数据漫游，接入点（APN）、流量上限和清零流量统计烽燧在这里还没有做（这一节的全部型号）。
-- 管理页的接口里没有型号，烽燧里它们都叫「Pinsu」：设备报告和「烽燧设置 → 设备」里的型号都是这个名字（这一节的全部型号）。
-- 联网状态看固件报不报告。不报告时，锁频段或锁小区后烽燧可从主机检查联网情况，辅助判断回退；关闭检查后请手动解锁，网络制式和 SIM 卡槽也要手动改回。自愈无法自动重拨（这一节的全部型号）。
-- 不报告型号的品速路由器都在这一行：烽燧里它们的型号都是「Pinsu」，实测报告也登记在这一行（Pinsu）。
+- 烽燧里它们的型号都叫「Pinsu」，写入开关和实测登记都按这个名字。路由器的固件报告产品名和固件版本时，首页、设备报告和「烽燧设置 → 设备」会一起显示。依据公开资料，未在真机上验证（这一节的全部型号）。
+- 联网状态看固件报不报告。不报告时，锁频段或锁小区后烽燧可从主机检查联网情况，辅助判断回退；关闭检查后请手动解锁，网络制式和 SIM 卡槽也要手动改回，自愈也不会自动重拨（这一节的全部型号）。
+- 每台品速路由器都按这一行算：烽燧里它们的型号都是「Pinsu」，实测报告也登记在这一行（Pinsu）。
 
 <a id="brand-tozed"></a>
 
@@ -527,7 +527,7 @@ order: 2
 
 | 型号 | 形态 | 接口 | 信号与流量 | 附近的基站 | 已连接设备 | 短信 | 锁频段 | 锁小区 | 重启与重拨 | 移动数据 | 路由器开关 | 访问控制 | 电池 | SIM 卡 | 飞行模式 | 网络制式与选网 | 数据设置 | USSD | 局域网与安全 | 实测反馈 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| UNISOC V510 mgdb | 室内 CPE | 品速 | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+UNISOC+V510+mgdb) |
+| UNISOC V510 mgdb | 室内 CPE | 品速 | ? |  | △ |  | ? | ? | ?/△ | △ |  |  | — | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+UNISOC+V510+mgdb) |
 | SRT838 | 室内 CPE | 通则康威 | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT838) |
 | SRT853 | 室内 CPE | 通则康威 | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT853) |
 | CPE905 | 室内 CPE | 通则康威 | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+CPE905) |
@@ -539,16 +539,17 @@ order: 2
 这一节的说明：
 
 - △ 「已连接设备」：路由器的固件报告时才显示（UNISOC V510 mgdb）。
-- △ 「重启与重拨」：只有重启，重拨烽燧在这里还没有做（这一节的全部型号）。
+- △ 「重启与重拨」：先关移动数据再打开，路由器的固件要有移动数据开关。依据公开资料，未在真机上验证（UNISOC V510 mgdb）。
 - △ 「移动数据」、「SIM 卡」、「数据设置」：烽燧先读路由器有没有这项设置，读不到的固件上不发任何指令（UNISOC V510 mgdb）。
 - — 「电池」：只有随身路由器有电池（UNISOC V510 mgdb）。
 - △ 「SIM 卡」：路由器只报告卡槽 1 和 2，烽燧把 1 当作实体卡、2 当作内置卡，你的路由器可能不是这样（UNISOC V510 mgdb）。
 - △ 「SIM 卡」：只有切换卡槽，状态和 PIN烽燧在这里还没有做（UNISOC V510 mgdb）。
 - △ 「网络制式与选网」：只有网络制式，手动选网烽燧在这里还没有做（这一节的全部型号）。
 - △ 「数据设置」：只有数据漫游，接入点（APN）、流量上限和清零流量统计烽燧在这里还没有做（UNISOC V510 mgdb）。
-- 管理页的接口里没有型号，烽燧里它们都叫「Pinsu」：设备报告和「烽燧设置 → 设备」里的型号都是这个名字（UNISOC V510 mgdb）。
-- 联网状态看固件报不报告。不报告时，锁频段或锁小区后烽燧可从主机检查联网情况，辅助判断回退；关闭检查后请手动解锁，网络制式和 SIM 卡槽也要手动改回。自愈无法自动重拨（UNISOC V510 mgdb）。
+- 烽燧里它们的型号都叫「Pinsu」，写入开关和实测登记都按这个名字。路由器的固件报告产品名和固件版本时，首页、设备报告和「烽燧设置 → 设备」会一起显示。依据公开资料，未在真机上验证（UNISOC V510 mgdb）。
+- 联网状态看固件报不报告。不报告时，锁频段或锁小区后烽燧可从主机检查联网情况，辅助判断回退；关闭检查后请手动解锁，网络制式和 SIM 卡槽也要手动改回，自愈也不会自动重拨（UNISOC V510 mgdb）。
 - △ 「短信」：能发送短信、删除收到的短信；删除发出的短信和标为已读，路由器的接口资料里没有记录，烽燧在这里不能做（除 UNISOC V510 mgdb 外的全部型号）。
+- △ 「重启与重拨」：只有重启，重拨烽燧在这里还没有做（除 UNISOC V510 mgdb 外的全部型号）。
 - △ 「移动数据」：烽燧先读路由器有没有这个开关，读不到的固件上不发任何指令（除 UNISOC V510 mgdb 外的全部型号）。
 - 哪些短信没读过由烽燧自己记（路由器上的未读标记烽燧改不了）（除 UNISOC V510 mgdb 外的全部型号）。
 - 有些运营商定制固件给接口加了一层加密，烽燧连不上这样的固件（除 UNISOC V510 mgdb 外的全部型号）。

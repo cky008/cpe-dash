@@ -43,7 +43,7 @@ const SMS_FAMILIES: ReadonlyArray<string> = ["zte-goform", "zte-zwrt", "openwrt"
 const DRIVER_WRITES: Readonly<Record<DriverFamily, ReadonlyArray<string>>> = {
   "zte-goform": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit", "ussd"],
   "zte-zwrt": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit"],
-  pinsu: ["bandLock", "cellLock", "reboot", "mobileData", "networkMode", "simSlot", "roaming"],
+  pinsu: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "networkMode", "simSlot", "roaming"],
   tozed: ["bandLock", "cellLock", "reboot", "mobileData", "smsWrite", "networkMode", "ussd"],
   fiberhome: ["bandLock", "cellLock", "reboot", "smsWrite", "networkMode", "airplaneSwitch"],
   nradio: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "networkMode"],
@@ -214,8 +214,9 @@ describe("the supported devices guide page", () => {
     assert.equal(familyImplements("huawei", "smsRead"), true);
     // Done in part: reboot without redial is △, and the note says which part
     const zh = supportedDevicesSection("zh-CN");
-    assert.equal(marksOf(zh, "pinsu", "R200C")?.[6], "△");
-    assert.match(zh, /- △ 「重启与重拨」：只有重启，重拨烽燧在这里还没有做（这一节的全部型号）。/);
+    assert.equal(marksOf(zh, "fiberhome", "LG6121F")?.[6], "△");
+    assert.match(zh.split('<a id="brand-fiberhome"></a>')[1]?.split('<a id="brand-')[0] ?? "", /- △ 「重启与重拨」：只有重启，重拨烽燧在这里还没有做（除 LG6851F 外的全部型号）。/);
+    assert.equal(marksOf(zh, "pinsu", "R200C")?.[6], "?/△", "Pinsu redials where its firmware has the mobile data switch");
     // Never — for "not done yet": only where the hardware is missing (a battery) or a report says the router lacks it
     const battery = 2 + FEATURE_COLUMNS.findIndex((module) => module.features.includes("battery"));
     const reported = (model: string | undefined): number[] =>
@@ -245,11 +246,11 @@ describe("the supported devices guide page", () => {
     assert.deepEqual(["telemetry", "topology", "smsRead", "ussd", "reboot"].map((feature) => tplink("Deco X50-5G", feature)), ["△", "?", "", "", "△"]);
   });
 
-  it("gives the Pinsu routers, which name no model, a row of their own that a report turns into ✓", () => {
+  it("gives the Pinsu routers, which FengSui knows under one name, a row of their own that a report turns into ✓", () => {
     const row = rows(supportedDevicesSection("en"), "pinsu").find((cells) => cells[0] === "Pinsu");
     assert.ok(row, "a row named as FengSui names them");
     assert.equal(row[1], "", "any form: the router does not say");
-    assert.match(supportedDevicesSection("zh-CN"), /- 不报告型号的品速路由器都在这一行[^\n]*（Pinsu）。/);
+    assert.match(supportedDevicesSection("zh-CN"), /- 每台品速路由器都按这一行算[^\n]*（Pinsu）。/);
     const report: VerifiedFeature = { family: "pinsu", model: "Pinsu", softwareVersion: "1.0", feature: "bandLock", access: "write", issue: 50 };
     assert.equal(supportMark("pinsu", "Pinsu", "bandLock", [report]), "✓");
     assert.equal(supportMark("pinsu", "R200C", "bandLock", [report]), "?", "the named models stay as they were");

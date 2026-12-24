@@ -233,7 +233,7 @@ export function driverTelemetrySnapshot(t: DriverTelemetry, nowMs: number = Date
     unavailable: unavailableParts(t),
     device: {
       deviceName: t.model ?? "",
-      marketingName: "",
+      marketingName: t.productName ?? "",
       hardwareVersion: t.hardwareVersion ?? "",
       softwareVersion: t.softwareVersion ?? "",
       webUiVersion: "",

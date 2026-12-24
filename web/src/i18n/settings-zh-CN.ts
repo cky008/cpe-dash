@@ -577,7 +577,7 @@ export const zh = {
   support_title: "在「支持的设备」里",
   support_row: "表里的「{model}」这一行。这些符号随下一个版本更新；文档站上的表总是最新的。",
   support_unlisted: "表里还没有这个型号，下面是这个品牌的默认情况。提交一份报告，就能给它补上一行。",
-  support_unnamed: "这个品牌的路由器不报告型号，烽燧里它们都叫「{name}」：下面是表里「{name}」这一行。也欢迎提交报告，它会登记在这一行。",
+  support_unnamed: "烽燧里这个品牌的路由器都叫「{name}」：下面是表里「{name}」这一行。也欢迎提交报告，它会登记在这一行。",
   support_verified: "已在真机上验证",
   support_waiting: "已实现，等真机回报",
   support_partial: "部分支持或有条件",

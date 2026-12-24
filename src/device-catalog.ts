@@ -259,7 +259,7 @@ export const DEVICE_CATALOG: ReadonlyArray<CatalogModel> = [
     ["M200 Pro", "mobile"],
     ["PS-M50", "mobile"],
     ["F10", "mobile"],
-    // Their interface names no model: every Pinsu router goes by this row, and a report of one is registered here
+    // Not every firmware names the product: every Pinsu router goes by this row, and a report of one is registered here
     ["Pinsu", null],
   ]),
   ...models("tozed", ["tozed"], [
@@ -871,27 +871,33 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "pinsu",
     features: [],
-    zh: "管理页的接口里没有型号，烽燧里它们都叫「Pinsu」：设备报告和「烽燧设置 → 设备」里的型号都是这个名字",
-    en: "Their page's interface names no model, so FengSui calls each of them \"Pinsu\": that is the model in the device report and under FengSui settings → Device",
+    zh: "烽燧里它们的型号都叫「Pinsu」，写入开关和实测登记都按这个名字。路由器的固件报告产品名和固件版本时，首页、设备报告和「烽燧设置 → 设备」会一起显示。依据公开资料，未在真机上验证",
+    en: "FengSui's model for each of them is \"Pinsu\", and the write switches and reports go by that name. Where the router's firmware reports a product name and a firmware version, the home page, the device report and FengSui settings → Device show them with it. From public records; not yet verified on a real router",
   },
   {
     family: "pinsu",
     models: ["Pinsu"],
     features: [],
-    zh: "不报告型号的品速路由器都在这一行：烽燧里它们的型号都是「Pinsu」，实测报告也登记在这一行",
-    en: "Every Pinsu router goes by this row, since none names its model: FengSui's model for each of them is \"Pinsu\", and a report of one is registered here",
+    zh: "每台品速路由器都按这一行算：烽燧里它们的型号都是「Pinsu」，实测报告也登记在这一行",
+    en: "Every Pinsu router goes by this row, whatever name it reports: FengSui's model for each of them is \"Pinsu\", and a report of one is registered here",
   },
   {
     family: "pinsu",
     features: [],
-    zh: "联网状态看固件报不报告。不报告时，锁频段或锁小区后烽燧可从主机检查联网情况，辅助判断回退；关闭检查后请手动解锁，网络制式和 SIM 卡槽也要手动改回。自愈无法自动重拨",
-    en: "Whether the router says it is connected depends on its firmware. Where it does not, FengSui can check connectivity from its host during a band or cell lock watch; with checks off, unlock manually, and the network mode and the SIM slot must be put back by hand. Automatic redial is unavailable",
+    zh: "联网状态看固件报不报告。不报告时，锁频段或锁小区后烽燧可从主机检查联网情况，辅助判断回退；关闭检查后请手动解锁，网络制式和 SIM 卡槽也要手动改回，自愈也不会自动重拨",
+    en: "Whether the router says it is connected depends on its firmware. Where it does not, FengSui can check connectivity from its host during a band or cell lock watch; with checks off, unlock manually, the network mode and the SIM slot must be put back by hand, and self-healing does not redial",
   },
   {
     family: "pinsu",
     features: ["topology", "battery"],
     zh: "路由器的固件报告时才显示",
     en: "shown only where the router's firmware reports it",
+  },
+  {
+    family: "pinsu",
+    features: ["reconnect"],
+    zh: "先关移动数据再打开，路由器的固件要有移动数据开关。依据公开资料，未在真机上验证",
+    en: "switches mobile data off and on again, so the router's firmware needs the mobile data switch. From public records; not yet verified on a real router",
   },
   {
     family: "pinsu",

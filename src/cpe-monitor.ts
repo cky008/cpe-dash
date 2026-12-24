@@ -447,9 +447,16 @@ export class CpeMonitor extends EventEmitter {
     return this.#cellular !== null && this.#cellular.family === this.scheduler.getFamily() ? this.#cellular.snapshot : null;
   }
 
-  /** The last identification and capability probe, `null` before the first one. */
+  /**
+   * The last identification and capability probe, `null` before the first one. A router whose polls
+   * name no model (`unnamedModel`) may name its product and firmware there: both are shown with it.
+   */
   getDeviceProbe(): DeviceProbeResult | null {
-    return this.stateStore.getState().deviceProbe;
+    const { deviceProbe, latestTelemetry } = this.stateStore.getState();
+    const polled = latestTelemetry?.device;
+    if (!deviceProbe || !polled || polled.deviceName || !(polled.marketingName || polled.softwareVersion)) return deviceProbe;
+    const { identity } = deviceProbe;
+    return { ...deviceProbe, identity: { ...identity, marketingName: identity.marketingName ?? (polled.marketingName || null), softwareVersion: identity.softwareVersion ?? (polled.softwareVersion || null) } };
   }
 
   /**
@@ -498,7 +505,7 @@ export class CpeMonitor extends EventEmitter {
    * at every start, and what is stored cannot tell it from one that was busy once.
    */
   async recordDeviceProbe(found: DeviceProbeResult): Promise<void> {
-    const probe = keepAnswers(found, this.getDeviceProbe());
+    const probe = keepAnswers(found, this.stateStore.getState().deviceProbe);
     this.scheduler.noteIdentification(probe);
     this.#identifyPending = false;
     this.#identifyFailures = 0;

@@ -103,8 +103,8 @@ export interface RouterFamilyFacts {
   /** Which panels to offer after identification. Partial reads can be useful on their own. */
   lan?: Readonly<Partial<Record<LanSection, ProbeSign>>>;
   /**
-   * The family's interface names no model where FengSui reads (Pinsu's `mgdb` keys hold none): every
-   * router of the family goes by this name instead, so that the write gate, the device report and
+   * The family's interface names no model on every firmware (only some Pinsu firmware gives a product
+   * name, which is shown beside this one): every router of the family goes by this name instead, so that the write gate, the device report and
    * FengSui settings → Device have a model to go by. Left out: the router names its model, and a write waits
    * until FengSui has read it.
    */
@@ -274,7 +274,7 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     defaultUsername: "admin",
     defaultAddress: "192.168.0.1",
     reads: ["telemetry", "topology", "battery"],
-    writes: ["bandLock", "cellLock", "reboot", "mobileData", "networkMode", "simSlot", "roaming"],
+    writes: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "networkMode", "simSlot", "roaming"],
     unnamedModel: "Pinsu",
     fiveGMode: true,
     networkModes: ["auto", "lte", "nr_sa"],
