@@ -118,6 +118,7 @@ const WRITES: ReadonlyArray<[ControlAction, (fx: Fixture) => Promise<unknown>]> 
   ["sms_mark_read", (fx) => fx.sms.markRead({ uids: fx.sms.mirror.list().filter((m) => m.isUnread).map((m) => m.uid) })],
   ["sms_delete", (fx) => fx.sms.deleteMessages({ uids: fx.sms.mirror.list().slice(0, 1).map((m) => m.uid) })],
   ["set_network_mode", (fx) => fx.core.controls.setNetworkMode("lte", { confirm: true })],
+  ["scan_neighbors", (fx) => fx.core.controls.scanNearbyCells({ confirm: true })],
   ["scan_operators", (fx) => fx.core.controls.scanOperators({ confirm: true })],
   ["select_operator", (fx) => fx.core.controls.selectOperator({ mode: "manual", plmn: "27201", rat: null }, { confirm: true })],
   ["set_sim_slot", (fx) => fx.core.controls.setSimSlot({ kind: "embedded", index: 1 }, { confirm: true })],

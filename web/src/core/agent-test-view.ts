@@ -201,6 +201,7 @@ const WRITE_LINES: Readonly<Record<AgentTestFeature, SettingsTextKey>> = {
   cellLock: "agent_prompt_write_cellLock",
   reboot: "agent_prompt_write_reboot",
   reconnect: "agent_prompt_write_reconnect",
+  neighborScan: "agent_prompt_write_neighborScan",
   mobileData: "agent_prompt_write_mobileData",
   securitySwitches: "agent_prompt_write_securitySwitches",
   wifi: "agent_prompt_write_wifi",

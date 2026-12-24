@@ -109,7 +109,7 @@ order: 23
 
 感谢 [nowhere1975/f50-dashboard](https://github.com/nowhere1975/f50-dashboard)：烽燧为中兴 goform 接口的登录开关为 1 时密码的写法做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
-烽燧核对 zWRT 锁频和邻区读取时参考了 [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng) 的接口记录。
+烽燧核对 zWRT 锁频、邻区读取和让路由器自己扫描附近的基站时参考了 [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng) 的接口记录。
 
 [CPEPanel](https://github.com/academic-cat95/CPEPanel) 记录了中兴 G5 系列在网络信息里列出 5G 邻区的物理小区标识（PCI）和频点的顺序。
 
@@ -123,7 +123,7 @@ order: 23
 
 感谢 [jesther-ai/open-u60-pro](https://github.com/jesther-ai/open-u60-pro)：烽燧为中兴 zWRT 接口的短信、移动数据、SIM 卡、漫游、手动选网与接入点（APN）做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
-感谢 [KevinTan2025/ZTE-G5TS](https://github.com/KevinTan2025/ZTE-G5TS)：烽燧为中兴 zWRT 接口的移动数据开关、网络制式的名字、回到自动选网与 G5TS 的 4G 锁小区做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 [KevinTan2025/ZTE-G5TS](https://github.com/KevinTan2025/ZTE-G5TS)：烽燧为中兴 zWRT 接口的移动数据开关、网络制式的名字、回到自动选网、G5TS 的 4G 锁小区，以及决定不向 G5TS 发路由器自己的基站扫描时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [maigougou/cellular-modem-monitor](https://github.com/maigougou/cellular-modem-monitor)：烽燧为中兴 zWRT 接口的5G 频段锁、网络制式的名字、回到自动选网与 MC7530CA 写入时带的请求头做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
@@ -207,7 +207,7 @@ order: 23
 
 ## 鲲鹏无限
 
-感谢 [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer)：烽燧为鲲鹏无限的已连接设备、信号、锁频、锁小区、网络制式、短信、SIM 卡切换和接入点做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer)：烽燧为鲲鹏无限的已连接设备、信号、锁频、锁小区、网络制式、短信、SIM 卡切换、接入点和让路由器自己扫描附近的基站做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [afiradavizaa-hub/nradio-c2000-pro-manager](https://github.com/afiradavizaa-hub/nradio-c2000-pro-manager)：烽燧核对 C2000 Pro 的锁频、锁小区、网络制式、短信和 SIM 卡切换怎样读写时，参考了它记录的接口。烽燧不包含它的代码，也不依赖它。
 

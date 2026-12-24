@@ -97,6 +97,8 @@
     "data_limit_on": "已提交路由器流量上限的改动",
     "data_limit_off": "已提交关闭路由器的流量上限",
     "traffic_reset": "已提交清零路由器的流量统计",
+    "neighbors_scanned": "路由器扫描了附近的基站，找到 {count} 个",
+    "neighbors_scan_empty": "让路由器扫描了附近的基站：没有找到，或者还没扫完",
     "ussd_sent": "已发送一条 USSD 指令",
     "ussd_cancelled": "已结束 USSD 会话",
     "link_restored": "WAN 未恢复，已提交把{setting}改回之前的值",

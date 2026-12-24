@@ -16,7 +16,7 @@ import {
   supportMark,
   supportedDevicesSection,
 } from "../src/device-catalog.ts";
-import { DEVICE_FEATURES, STATUS_READ_FEATURES, type StatusReadFeature, isCellularWriteFeature, FEATURE_COLUMNS } from "../src/features.ts";
+import { DEVICE_FEATURES, FEATURES, STATUS_READ_FEATURES, type StatusReadFeature, isCellularWriteFeature, FEATURE_COLUMNS } from "../src/features.ts";
 import { wantsDeveloperMode, zteBranch } from "../src/drivers/zte/goform.ts";
 import { lteOnLockFreq } from "../src/drivers/huawei/shared-writes.ts";
 import { DEVICE_REPORT_TEMPLATE, ISSUE_NEW_URL } from "../src/feedback.ts";
@@ -42,11 +42,11 @@ const SMS_FAMILIES: ReadonlyArray<string> = ["zte-goform", "zte-zwrt", "openwrt"
 /** What each brand's driver writes today (its own form of the interface). */
 const DRIVER_WRITES: Readonly<Record<DriverFamily, ReadonlyArray<string>>> = {
   "zte-goform": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit", "ussd"],
-  "zte-zwrt": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit"],
+  "zte-zwrt": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit", "neighborScan"],
   pinsu: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "networkMode", "simSlot", "roaming"],
   tozed: ["bandLock", "cellLock", "reboot", "mobileData", "smsWrite", "networkMode", "ussd"],
   fiberhome: ["bandLock", "cellLock", "reboot", "smsWrite", "networkMode", "airplaneSwitch"],
-  nradio: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "smsWrite", "networkMode", "simSlot", "apn"],
+  nradio: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "smsWrite", "networkMode", "simSlot", "apn", "neighborScan"],
   dlink: ["reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "apn", "ussd"],
   tplink: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "smsWrite", "simPin", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd"],
   openwrt: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "airplaneSwitch", "simPin", "apn"],
@@ -171,7 +171,8 @@ describe("the supported devices guide page", () => {
     // has no battery); of the writes, the ones checked on it in person are filed (issue #3: the mode and
     // the operator ✓, roaming and the counters but no APN or limit △, USSD switched off —), the rest is
     // not done on it; internet blocking and the LAN writes were filed after them (issue #999), so only the
-    // UPnP port list and the router log are △ in that column; everything else is verified
+    // UPnP port list and the router log are △ in that column; everything else is verified (the router-side
+    // scan few interfaces have takes nothing from the nearby cells, which are read there)
     const later = FEATURE_COLUMNS.map((module) => module.features.includes("firewallMacFilter") || module.features.includes("dhcpReservation") || module.features.every((feature) => STATUS_READ_FEATURES.includes(feature as StatusReadFeature) || isCellularWriteFeature(feature)));
     assert.deepEqual(later.filter(Boolean).length, 8);
     const filed: Readonly<Record<string, string>> = { accessControl: "✓", battery: "—", simCard: "△", networkMode: "✓", roaming: "△", ussd: "—", deviceNickname: "✓/✓/✓/✓/✓/△/✓/△" };
@@ -322,7 +323,7 @@ describe("the supported devices guide page", () => {
     // A cell whose parts differ shows both marks, and the legend then says how to read them
     assert.equal(marksOf(zh, "openwrt", "Quectel RM520N-GL")?.[3], "?/△");
     assert.match(zh, /- △ 「短信」：发送短信要路由器装有 QModem；没有装的固件上，烽燧能读取和删除短信，不能发送（这一节的全部型号）。/);
-    assert.ok(legend.includes("一格里有几个符号时，依次对应这一列包含的功能：「短信」是读取 / 发送与管理"), legend);
+    assert.ok(legend.includes("一格里有几个符号时，依次对应这一列包含的功能：「附近的基站」是读取 / 让路由器扫描，「短信」是读取 / 发送与管理"), legend);
     assert.ok(legend.includes("「接口」一列有两套时，自动识别选第一套"), legend);
   });
 
@@ -451,7 +452,7 @@ describe("the supported devices guide page", () => {
     ];
     const zh = supportedDevicesSection("zh-CN", verified);
     assert.deepEqual(marksOf(zh, "huawei", "B535-232")?.slice(0, LEGACY), ["?", "△", "?", "?/✓", "✓", "△", "?", "?", "△", "△", "—"]);
-    assert.ok(zh.includes("- 一格里有几个符号时，依次对应这一列包含的功能：「短信」是读取 / 发送与管理，「重启与重拨」是重启 / 重拨，「路由器开关」是安全开关 / Wi-Fi 7 / 天线，「访问控制」是Wi-Fi 名单和上网时段 / 断外网，「SIM 卡」是状态 / 切换卡槽 / PIN，"), zh);
+    assert.ok(zh.includes("- 一格里有几个符号时，依次对应这一列包含的功能：「附近的基站」是读取 / 让路由器扫描，「短信」是读取 / 发送与管理，「重启与重拨」是重启 / 重拨，「路由器开关」是安全开关 / Wi-Fi 7 / 天线，「访问控制」是Wi-Fi 名单和上网时段 / 断外网，「SIM 卡」是状态 / 切换卡槽 / PIN，"), zh);
     assert.equal(marksOf(zh, "zte", "U60 Pro (MU5250)")?.[5], "✓");
     assert.equal(marksOf(zh, "zte", "G5TS (MC8520)")?.[5], "△", "only the model reported");
     assert.deepEqual(rows(supportedDevicesSection("en", verified), "huawei").find((cells) => cells[0] === "B999-001")?.slice(0, 2 + LEGACY), ["B999-001", "", "?", "△", "?", "?", "△", "△", "✓/?", "?", "△", "△", "?"]);
@@ -480,6 +481,37 @@ describe("the row of the router the console shows", () => {
     const lan = h168.notes.filter((n) => n.en.startsWith("LAN & security: "));
     assert.equal(lan.length, 2, "a condition for the UPnP port list and the router log, the two nobody filed for it");
     assert.deepEqual(h168.notes.filter((n) => !lan.includes(n)).map((n) => n.en), ["Battery: only a mobile router has a battery", "SIM card: its status only; FengSui does not do switching slots and the PIN here yet", "Data settings: data roaming and clearing the traffic counters only; FengSui does not do the access point (APN) and the data limit here yet"]);
+  });
+
+  it("marks the router-side scan where an interface has it, and takes nothing from the column elsewhere", () => {
+    const cell = (family: Parameters<typeof deviceSupportRow>[0], model: string, variant?: string | null) => {
+      const row = deviceSupportRow(family, model, variant === undefined ? {} : { variant });
+      const at = FEATURE_COLUMNS.findIndex((module) => module.id === "neighbors");
+      return { mark: row.modules[at]?.mark, notes: row.notes.map((n) => n.en).filter((n) => /scan/i.test(n)) };
+    };
+    // Few interfaces have it: it comes last in its column, so the symbols of a cell without it still read in order
+    assert.deepEqual(FEATURE_COLUMNS.find((module) => module.id === "neighbors")?.features, ["neighbors", "neighborScan"]);
+    assert.equal(FEATURES.neighborScan.rare, true);
+    // The verified model reads its nearby cells: verified, and not "in part" for a scan its interface does not have
+    assert.deepEqual(cell("huawei", "H168-383"), { mark: "✓", notes: [] });
+    assert.equal(supportMark("huawei", "H168-383", "neighborScan"), "");
+    // A brand without it keeps the mark of the reading
+    assert.equal(cell("tozed", "ZLT X999").mark, "?");
+    // zWRT has both, each waiting for a report
+    assert.deepEqual([supportMark("zte-zwrt", "U60 Pro", "neighbors"), supportMark("zte-zwrt", "U60 Pro", "neighborScan")], ["?", "?"]);
+    assert.equal(cell("zte-zwrt", "U60 Pro").mark, "?");
+    // The MC8512's list was reported empty (#45); the scan that may fill it waits for a report of its own
+    assert.equal(cell("zte-zwrt", "MC8512").mark, "—/?");
+    // The one model it must not be sent to: read ?, the scan —, with the reason under the table
+    const g5ts = cell("zte-zwrt", "G5TS");
+    assert.equal(g5ts.mark, "?/—");
+    assert.ok(g5ts.notes.some((n) => n.includes("FengSui does not send it")), g5ts.notes.join(" | "));
+    // NRadio: only the second generation's interface has it
+    assert.equal(supportMark("nradio", "C2000 Max", "neighborScan"), "△");
+    assert.equal(cell("nradio", "C2000 Max").mark, "?/△");
+    const first = DEVICE_CATALOG.find((e) => e.section === "nradio" && routerVariant("nradio", undefined, e.model) === "nros1")?.model ?? "";
+    assert.equal(supportMark("nradio", first, "neighborScan"), "");
+    assert.equal(cell("nradio", first, "nros1").mark, supportMark("nradio", first, "neighbors"));
   });
 
   it("gives a model the list lacks its brand's defaults and its brand's section", () => {

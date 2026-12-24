@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import type { SessionStatusResponse } from "../src/api-contract.ts";
 import type { WriteFeature } from "../src/features.ts";
 import { MCP_TOOLS, type McpOperation, REST_OPERATIONS, type RestOperation, operationFeatures, restBinding, toolDefinition } from "../src/operations/registry.ts";
+import { LanHttp } from "../src/protocols/transport.ts";
 import { BRAND_SCENARIOS, type DemoDaemonOptions, startDemoDaemon } from "../scripts/demo-router.ts";
 
 /**
@@ -170,6 +171,12 @@ async function walk(world: World): Promise<string[]> {
   }
   return problems.map((problem) => `${world}: ${problem}`);
 }
+
+// The router's own cell scan waits half a minute and more for its result: a wait of more than a second passes at once here
+const realSleep = LanHttp.prototype.sleep;
+mock.method(LanHttp.prototype, "sleep", function (this: LanHttp, ms: number): Promise<void> {
+  return realSleep.call(this, ms > 1_000 ? 5 : ms);
+});
 
 describe("every route and tool on a router of every brand", { concurrency: true }, () => {
   for (const world of WORLDS) {

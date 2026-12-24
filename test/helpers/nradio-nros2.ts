@@ -9,6 +9,7 @@ const CELLULAR = "/cgi-bin/luci/nradio/cellular";
 export const SMS = `${CELLULAR}/sms`;
 export const SIM_PAGE = "/cgi-bin/luci/nradio/system/sim";
 export const SWITCH_PAGE = `${CELLULAR}/switch/model/cpe`;
+export const SCAN_PAGE = `${CELLULAR}/cpescan/scaninfo`;
 export const APN_PAGE = `${CELLULAR}/apn`;
 const TOKEN = "a8f5f167f44f4964e6c998dee827110c";
 
@@ -68,12 +69,24 @@ export class Nros2 {
   apnForgets = false;
   apnStays = false;
   readonly apnWrites: Array<{ route: string; fields: Record<string, string> }> = [];
+  /** The router's own cell scan (`null`: no such page): what it answers to the scan and, in turn, to the question whether it is done (the last one stays). */
+  scan: { answer: LanReply; checks: ReadonlyArray<LanReply> } | null = { answer: { json: { result: { code: 0, neighbour: [] } } }, checks: [{ json: { result: { code: 0, neighbour: [] } } }] };
+  readonly scanWrites: Array<Record<string, string>> = [];
+  scanChecks = 0;
   /** Requests answered with this status instead. */
   readonly status = new Map<string, number>();
 
   answer(req: LanRequestRecord): LanReply | null {
     const status = this.status.get(req.path);
     if (status !== undefined) return { status, text: "" };
+    if (this.scan !== null && req.path === SCAN_PAGE) {
+      this.scanWrites.push(Object.fromEntries(new URLSearchParams(req.body)));
+      return this.scan.answer;
+    }
+    if (this.scan !== null && req.path === `${CELLULAR}/cpescan/scan_check`) {
+      if (new URLSearchParams(req.body).get("model") !== "cpe") return { status: 404, text: "" };
+      return this.scan.checks[Math.min(this.scanChecks++, this.scan.checks.length - 1)] ?? { status: 404, text: "" };
+    }
     if (req.path.startsWith(`${SMS}/`)) return this.#sms(req, new URLSearchParams(req.body));
     if (this.apns !== null && req.path.startsWith(`${APN_PAGE}/`)) return this.#apnRoute(req, this.apns);
     if (this.simForm === "mode" && req.path.startsWith(SIM_PAGE)) return this.#simPage(req);

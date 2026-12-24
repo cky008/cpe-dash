@@ -236,6 +236,8 @@ describe("experimental switch: what each write is on a router", () => {
       portForward: "unsupported",
       sipAlg: "unsupported",
       firewallMacFilter: "unsupported",
+      // No HiLink request on record has the router scan by itself
+      neighborScan: "not_implemented",
       smsWrite: "enabled",
       ...Object.fromEntries(CELLULAR_WRITE_FEATURES.map((feature) => [feature, "not_implemented"])),
       // The cellular settings with a generic HiLink write: open where the probe found their module; this

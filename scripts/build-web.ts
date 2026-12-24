@@ -77,11 +77,16 @@ const DEMO_CSP =
 // code, which the demo carries and the console does not: ZTE's goform records
 // bring the demo to 685.3 KiB, and the written forms tried in turn on ZTE and
 // Huawei routers bring it to 695.4 KiB at the end of that series, so the
-// demo's cap is 700 KiB. The console stays at 338.8 KiB under its 340.
+// demo's cap was 700 KiB. More of what other brands' records hold (answer
+// shapes in the device report, NRadio's and FiberHome's further writes, ZTE's
+// developer login, the router's own scan for nearby cells) brings the demo to
+// 700.5 KiB, most of it the registry's and the catalogue's text, which the
+// demo carries with the daemon's services: its cap is 704 KiB. The console is
+// at 339.1 KiB under its 340.
 // These are the sizes CI measures, with the zlib a Node from nodejs.org carries.
 // A Node linked against the system's zlib (Homebrew's is) reports about 2 KiB
 // and 4 KiB less. Keep counting all lazy code.
-const GZIP_BUDGET_BYTES = (DEMO ? 700 : 340) * 1024;
+const GZIP_BUDGET_BYTES = (DEMO ? 704 : 340) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

@@ -77,6 +77,7 @@ export const MCP_TOOLS = {
     "reconnect",
     "mobileData",
     "reboot",
+    "routerCellScan",
     "experimentalWrite",
     "probeEndpoints",
   ],

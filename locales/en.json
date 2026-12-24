@@ -97,6 +97,8 @@
     "data_limit_on": "Sent the change to the router's data limit",
     "data_limit_off": "Sent the request to turn the router's data limit off",
     "traffic_reset": "Sent the request to clear the router's traffic counters",
+    "neighbors_scanned": "The router scanned for nearby cells and found {count}",
+    "neighbors_scan_empty": "Had the router scan for nearby cells: it found none or was not done",
     "ussd_sent": "Sent a USSD code",
     "ussd_cancelled": "Ended the USSD session",
     "link_restored": "The WAN did not come back: sent the earlier value of {setting} back",

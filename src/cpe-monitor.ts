@@ -79,7 +79,7 @@ export interface SettingWriteNote {
 const LINK_ACTIONS: ReadonlySet<string> = new Set<ControlAction>([
   "set_mobile_data", "set_network_mode", "scan_operators", "select_operator", "set_sim_slot", "set_apn", "enter_sim_pin", "set_airplane_mode",
   "lock_band", "lock_cell", "unlock_rf_locks", "auto_unlock_rf_locks", "set_antenna_mode", "reboot_cpe", "reset_traffic",
-  "auto_restore_sim_slot", "auto_restore_network_mode", "auto_restore_operator", "auto_restore_apn",
+  "auto_restore_sim_slot", "auto_restore_network_mode", "auto_restore_operator", "auto_restore_apn", "scan_neighbors",
 ]);
 
 /** The value a settings read has for a followed setting. */
@@ -578,12 +578,15 @@ export class CpeMonitor extends EventEmitter {
         this.#inflightNeighbors = p;
       },
       () => this.#backend.readNeighbors({ ignoreCooldown: opts.ignoreCooldown }),
-      (snap) => {
-        this.stateStore.update({ latestNeighbors: snap });
-        this.timeseries.journal.neighbors(snap);
-        this.#safeEmit("neighbors", snap);
-      }
+      (snap) => this.keepNeighbors(snap)
     );
+  }
+
+  /** Keep a list of nearby cells as the latest one and tell the console: a sweep's, or the router's own scan's. */
+  keepNeighbors(snap: NeighborScanSnapshot): void {
+    this.stateStore.update({ latestNeighbors: snap });
+    this.timeseries.journal.neighbors(snap);
+    this.#safeEmit("neighbors", snap);
   }
 
   /** Coalesced sweep of the devices connected to the router (LAN and Wi-Fi). */

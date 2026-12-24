@@ -980,6 +980,13 @@ export class DriverRouterSession implements RouterSession {
     return { mobileDataEnabled: enabled };
   }
 
+  async scanNeighbors(write: WriteContext): Promise<NeighborScanSnapshot> {
+    if (!this.#session.scanNeighbors) throw noWrite("have it scan for nearby cells");
+    const found = driverNeighbourSnapshot(await this.#session.scanNeighbors(write.check, this.#wait), Date.now());
+    settleSearch(write.check, found.totalCount);
+    return found;
+  }
+
   async setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }> {
     if (!this.#session.setAntennaMode) throw noWrite("switch the antenna");
     return { mode, rawCode: await this.#session.setAntennaMode(mode, write.check) };

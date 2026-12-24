@@ -15,7 +15,7 @@ from urllib.parse import parse_qsl, urlsplit
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 READS = "telemetry neighbors topology smsRead routerLog upnpMappings battery simCard airplaneMode".split()
-WRITES = ("smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl firewallMacFilter deviceNickname dhcpReservation sipAlg portForward domainFilter ipFilter "
+WRITES = ("neighborScan smsWrite bandLock cellLock reboot reconnect mobileData securitySwitches wifi antenna accessControl firewallMacFilter deviceNickname dhcpReservation sipAlg portForward domainFilter ipFilter "
           "simSlot simPin airplaneSwitch networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
 # The section each read is timed under in access.readAtIso
 READ_SECTIONS = {"telemetry": "telemetry", "neighbors": "neighbors", "topology": "topology", "smsRead": "sms", "routerLog": "routerLog", "upnpMappings": "upnpMappings"}
@@ -613,6 +613,7 @@ ZH = {
     "apn": "接入点",
     "dataLimit": "流量上限",
     "trafficReset": "清零流量统计",
+    "neighborScan": "让路由器扫描邻区",
     "ussd": "USSD",
     "reconnect_cellular": "蜂窝重拨",
     "set_network_mode": "设置网络制式",

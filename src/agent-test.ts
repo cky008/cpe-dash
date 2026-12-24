@@ -82,6 +82,7 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
   { tool: "reconnect_cellular", features: ["reconnect"] },
   { tool: "set_mobile_data", features: ["mobileData"] },
   { tool: "reboot_cpe", features: ["reboot"] },
+  { tool: "scan_nearby_cells", features: ["neighborScan"] },
   { tool: "set_network_mode", features: ["networkMode"] },
   { tool: "scan_operators", features: ["operatorSelect"] },
   { tool: "select_operator", features: ["operatorSelect"] },
@@ -100,7 +101,8 @@ export const AGENT_TEST_WRITE_TOOLS: ReadonlyArray<{ tool: string; features: Rea
 /**
  * The covered writes an agent makes only once the owner said yes: the ones that take the internet down
  * for a while or for good (a redial, a reboot, mobile data, airplane mode, the SIM slot, the network
- * mode, the operator, the access point, the antenna switched to one that is not attached), one that
+ * mode, the operator, the access point, the router's own cell scan, the antenna switched to one that
+ * is not attached), one that
  * cannot be undone (clearing the traffic counters), and the ones that go out to the network (a USSD
  * code, a test SMS).
  */
@@ -114,6 +116,7 @@ export const AGENT_TEST_ASK_FIRST: ReadonlySet<AgentTestFeature> = new Set<Agent
   "firewallMacFilter",
   "reconnect",
   "reboot",
+  "neighborScan",
   "mobileData",
   "airplaneSwitch",
   "simSlot",

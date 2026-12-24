@@ -191,7 +191,7 @@ describe("device profile: the probe", () => {
     // What the verified model's verification covers, and the writes filed for it since; the status reads and cellular settings nobody filed count one by one
     const opened = new Set<string>(["roaming", "networkMode", "operatorSelect", "trafficReset"]);
     for (const feature of DEVICE_FEATURES) {
-      const later = feature === "routerLog" || feature === "upnpMappings" || isStatusReadFeature(feature) || (isCellularWriteFeature(feature) && !opened.has(feature));
+      const later = feature === "routerLog" || feature === "upnpMappings" || feature === "neighborScan" || isStatusReadFeature(feature) || (isCellularWriteFeature(feature) && !opened.has(feature));
       const expected = feature === "ussd" ? { state: "unsupported", source: "none" } : later ? { state: "unknown", source: "none" } : { state: "supported", source: "verified" };
       assert.deepEqual(profile.capabilities.features[feature], expected, feature);
     }

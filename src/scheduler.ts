@@ -107,7 +107,8 @@ export class BrowserSessionYieldedError extends Error {
  * Writes the router answers only once it has done them, which may take minutes: an operator scan or
  * selection (the H168-383's own page waits 240 s for each; the router took 76 s and 27 s on
  * 2026-11-13) and a network mode change (its page waits 90 s). Their session may be held this long
- * instead of the client's bound; every other write keeps it.
+ * instead of the client's bound; every other write keeps it. So may a router's own scan for nearby
+ * cells: an NRadio answers one after up to 60 s, and its page then asks on for the result.
  */
 export const CONTROL_HOLD_MS: Readonly<Partial<Record<ControlAction, number>>> = {
   scan_operators: 250_000,
@@ -115,6 +116,7 @@ export const CONTROL_HOLD_MS: Readonly<Partial<Record<ControlAction, number>>> =
   auto_restore_operator: 250_000,
   set_network_mode: 120_000,
   auto_restore_network_mode: 120_000,
+  scan_neighbors: 150_000,
 };
 
 /** A control was refused because another FengSui daemon drives this CPE (`409 PEER_DAEMON_ACTIVE`). */

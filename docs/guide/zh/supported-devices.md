@@ -26,7 +26,7 @@ order: 2
 - **△ 部分支持或有条件**：条件写在各品牌的表下面。
 - **— 不支持**：路由器或它的接口没有这项功能（比如室内 CPE 没有电池），或者有人实测过不能用。
 - 空白：烽燧还没有做。
-- 一格里有几个符号时，依次对应这一列包含的功能：「短信」是读取 / 发送与管理，「重启与重拨」是重启 / 重拨，「路由器开关」是安全开关 / Wi-Fi 7 / 天线，「访问控制」是Wi-Fi 名单和上网时段 / 断外网，「SIM 卡」是状态 / 切换卡槽 / PIN，「飞行模式」是状态 / 开关，「网络制式与选网」是网络制式 / 手动选网，「数据设置」是数据漫游 / 接入点（APN） / 流量上限 / 清零流量统计，「局域网与安全」是设备昵称 / 固定 IP / IP 地址过滤 / 域名过滤 / 端口转发 / UPnP 端口映射 / SIP ALG / 路由器日志。
+- 一格里有几个符号时，依次对应这一列包含的功能：「附近的基站」是读取 / 让路由器扫描，「短信」是读取 / 发送与管理，「重启与重拨」是重启 / 重拨，「路由器开关」是安全开关 / Wi-Fi 7 / 天线，「访问控制」是Wi-Fi 名单和上网时段 / 断外网，「SIM 卡」是状态 / 切换卡槽 / PIN，「飞行模式」是状态 / 开关，「网络制式与选网」是网络制式 / 手动选网，「数据设置」是数据漫游 / 接入点（APN） / 流量上限 / 清零流量统计，「局域网与安全」是设备昵称 / 固定 IP / IP 地址过滤 / 域名过滤 / 端口转发 / UPnP 端口映射 / SIP ALG / 路由器日志。
 - 「路由器开关」指安全开关、Wi-Fi 7 和天线，路由器本身有这些功能才谈得上（比如 Wi-Fi 7 要路由器支持 Wi-Fi 7）。
 - 「接口」一列有两套时，自动识别选第一套；你也可以在「烽燧设置 → 路由器」手动选另一套。
 
@@ -245,9 +245,9 @@ order: 2
 | U60 Pro (MU5250) | 随身路由器 | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U60+Pro+%28MU5250%29) |
 | G5 Ultra (MC8530) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Ultra+%28MC8530%29) |
 | G5 Ultra (MC8531) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Ultra+%28MC8531%29) |
-| G5 Pro (MC8512) | 室内 CPE | zWRT · goform | ✓ | — | — | ? | — | ? | ? | ? |  |  | — | ✓/?/? |  | ✓/? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Pro+%28MC8512%29) |
-| G5TS (MC8520) | 室内 CPE | zWRT · goform | ? | ? | ? | ? | ? | △ | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5TS+%28MC8520%29) |
-| G5F (MC7510) | 室外 CPE | zWRT · goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5F+%28MC7510%29) |
+| G5 Pro (MC8512) | 室内 CPE | zWRT · goform | ✓ | —/? | — | ? | — | ? | ? | ? |  |  | — | ✓/?/? |  | ✓/? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Pro+%28MC8512%29) |
+| G5TS (MC8520) | 室内 CPE | zWRT · goform | ? | ?/— | ? | ? | ? | △ | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5TS+%28MC8520%29) |
+| G5F (MC7510) | 室外 CPE | zWRT · goform | ? | ?/△ | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5F+%28MC7510%29) |
 | G5 Max (MC7520) | 室外 CPE | zWRT | ? | △ | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Max+%28MC7520%29) |
 | G5 Max (MC7530CA) | 室外 CPE | zWRT | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Max+%28MC7530CA%29) |
 | G5 Plus (MC7500) | 室外 CPE | zWRT | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+G5+Plus+%28MC7500%29) |
@@ -303,9 +303,12 @@ order: 2
 - △ 「数据设置」：只有数据漫游、接入点（APN）和流量上限，清零流量统计烽燧在这里还没有做（这一节的全部型号）。
 - 这类路由器只允许一个管理会话，新的登录会把网页上已登录的人登出：烽燧在运行时，每 5 秒的读取会让你在路由器自己的网页上被登出；要用路由器网页时，先在「烽燧设置 → 路由器」暂停连接（U60 Pro (MU5250)、G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F (MC7510)、G5 Max (MC7520)、G5 Max (MC7530CA)、G5 Plus (MC7500)、G5 Pro (MC8532B)、G5TC (MC7523)、MC888D 和 U50 Pro (MU5120)）。
 - 解除锁小区之后，要切换一次网络制式或重启路由器，才会回到原来的小区；烽燧不会替你做（U60 Pro (MU5250)、G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F (MC7510)、G5 Max (MC7520)、G5 Max (MC7530CA)、G5 Plus (MC7500)、G5 Pro (MC8532B)、G5TC (MC7523)、MC888D 和 U50 Pro (MU5120)）。
+- 让路由器扫描附近的基站时，移动数据会断开约 30 秒，扫完烽燧会把它恢复原样。做法来自一个公开项目，它说在 MC7530、G5TC、MC8512 和 MC8532B 上能用（依据公开资料，未在真机上验证；G5TS 除外）（U60 Pro (MU5250)、G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F (MC7510)、G5 Max (MC7520)、G5 Max (MC7530CA)、G5 Plus (MC7500)、G5 Pro (MC8532B)、G5TC (MC7523)、MC888D 和 U50 Pro (MU5120)）。
 - 短信读写的是路由器自己的存储，存在 SIM 卡上的短信不显示（这一节的全部型号）。
 - — 「电池」：只有随身路由器有电池（G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F (MC7510)、G5 Max (MC7520)、G5 Max (MC7530CA)、G5 Plus (MC7500)、G5 Pro (MC8532B)、G5TC (MC7523)、MC888D、MC8510、G5C、G5B、MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC801A、MC801A1、MC801、MC889 Pro、MC889A Pro、MC889、MC7010、MC7010D、MC8830、MF79U、MF297D、MF289F、MF286、MF286A、MF286C、MF286D、MF286R、MF283+、MF283U 和 MF253S）。
+- △ 「附近的基站」：公开的真机记录里，让它自己扫描附近的基站什么也扫不到，还会卡住搜索运营商，重启才恢复，所以烽燧不发（G5TS (MC8520)）。
 - △ 「锁小区」：4G 小区不一定锁得上，公开资料说法不一：一个项目说它的接口不接受，另一个项目在 B05 固件的真机上锁成功过；5G 小区可以锁（G5TS (MC8520)）。
+- △ 「附近的基站」：公开记录里，MC7510 和 B11 固件的 MC7520 都不让网页登录的会话扫描；这时烽燧会告诉你路由器拒绝了（G5F (MC7510) 和 G5 Max (MC7520)）。
 - 每改一次频段、小区或网络制式，路由器要重新连网约 20 秒；改得太密可能一直没有信号，断电重启才恢复，所以两次改动之间请多等一会儿（G5F (MC7510)）。
 - △ 「附近的基站」：公开记录里，沃达丰意大利版 B11 固件拒绝附近基站的全部接口，登录后也一样；这种固件上这一项是空的，其他固件没有记录（G5 Max (MC7520)）。
 - 改频段、小区或网络制式之前，路由器要多一次开发者登录：烽燧用同一个管理密码，每次会话最多登一次；5G 锁频在它上面只管 SA，公开记录里它拒绝锁 NSA 的那个接口（G5 Plus (MC7500)）。
@@ -443,8 +446,8 @@ order: 2
 | C8-500 | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-500) |
 | C5800-500 | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5800-500) |
 | C2000 Ultra | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Ultra) |
-| C2000 Max | 室内 CPE | ? | ? | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
-| C2000 Pro | 室内 CPE | ? | ? | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
+| C2000 Max | 室内 CPE | ? | ?/△ | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
+| C2000 Pro | 室内 CPE | ? | ?/△ | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
 | C2000 | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000) |
 | C3000 | 工业网关 | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C3000) |
 | C5000 | 工业网关 | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5000) |
@@ -457,6 +460,7 @@ order: 2
 - △ 「锁频段」、「锁小区」、「网络制式与选网」：锁频、锁小区和网络制式都是实验性的，在某个型号上可能不起作用：写法来自 C2000 MAX 和 C2000 Pro 的公开资料，还没有在真机上验证过。烽燧先用路由器自己设置页的写法，读回来没变再换另一种（这一节的全部型号）。
 - △ 「路由器开关」：只有天线，安全开关和 Wi-Fi 7烽燧在这里还没有做（这一节的全部型号）。
 - △ 「网络制式与选网」：只有网络制式，手动选网烽燧在这里还没有做（这一节的全部型号）。
+- △ 「附近的基站」：只有 NROS 2 固件有让路由器自己扫描的做法，来自 C2000 MAX 的公开资料，未在真机上验证；扫描最多要等两分钟，其间移动网络可能断开（C2000 Max 和 C2000 Pro）。
 - △ 「SIM 卡」：只有切换卡槽，状态和 PIN烽燧在这里还没有做（C2000 Max 和 C2000 Pro）。
 - △ 「数据设置」：只有接入点（APN），数据漫游、流量上限和清零流量统计烽燧在这里还没有做（C2000 Max 和 C2000 Pro）。
 

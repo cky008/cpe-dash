@@ -109,7 +109,7 @@ Thanks to [ghani-cloud/WingleManager](https://github.com/ghani-cloud/WingleManag
 
 Thanks to [nowhere1975/f50-dashboard](https://github.com/nowhere1975/f50-dashboard): FengSui consulted the interface notes it collects when adding the login password's form where the login switch is 1 for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
 
-FengSui used the zWRT band and neighbor interface records from [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng).
+FengSui used the zWRT band, neighbor and router-side cell scan interface records from [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng).
 
 [CPEPanel](https://github.com/academic-cat95/CPEPanel) documents the order of the PCI and channel in the ZTE G5 series’ list of nearby 5G cells.
 
@@ -123,7 +123,7 @@ Thanks to [Stantastic/ZTE-SMS-Gateway](https://github.com/Stantastic/ZTE-SMS-Gat
 
 Thanks to [jesther-ai/open-u60-pro](https://github.com/jesther-ai/open-u60-pro): FengSui consulted the interface notes it collects when adding SMS, mobile data, the SIM card, roaming, operator selection and the access point (APN) for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
 
-Thanks to [KevinTan2025/ZTE-G5TS](https://github.com/KevinTan2025/ZTE-G5TS): FengSui consulted the interface notes it collects when adding the mobile data switch, the network mode's names, the way back to an automatic operator and the G5TS's 4G cell lock for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
+Thanks to [KevinTan2025/ZTE-G5TS](https://github.com/KevinTan2025/ZTE-G5TS): FengSui consulted the interface notes it collects when adding the mobile data switch, the network mode's names, the way back to an automatic operator and the G5TS's 4G cell lock for ZTE's zWRT interface, and when deciding not to send the router's own cell scan to a G5TS. FengSui contains none of its code and does not depend on it.
 
 Thanks to [maigougou/cellular-modem-monitor](https://github.com/maigougou/cellular-modem-monitor): FengSui consulted the interface notes it collects when adding the 5G band lock, the network mode's names, the way back to an automatic operator and the MC7530CA's write headers for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
 
@@ -207,7 +207,7 @@ Thanks to Hdyos123's public LG6121F client on GitHub: FengSui consulted the inte
 
 ## NRadio
 
-Thanks to [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer): FengSui consulted the interface notes it collects when adding connected devices, the signal, the band and cell locks, the network mode, SMS, the SIM switch and access points for NRadio. FengSui contains none of its code and does not depend on it.
+Thanks to [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer): FengSui consulted the interface notes it collects when adding connected devices, the signal, the band and cell locks, the network mode, SMS, the SIM switch, access points and the router's own scan for nearby cells for NRadio. FengSui contains none of its code and does not depend on it.
 
 Thanks to [afiradavizaa-hub/nradio-c2000-pro-manager](https://github.com/afiradavizaa-hub/nradio-c2000-pro-manager): FengSui consulted the interface it records when checking how the C2000 Pro reads and writes its locks, network mode, SMS and SIM switch. FengSui contains none of its code and does not depend on it.
 

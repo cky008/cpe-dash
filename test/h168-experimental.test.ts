@@ -189,7 +189,7 @@ describe("H168-383: what was not verified on it is experimental, and on by defau
         WRITE_FEATURES.filter((feature) => device.writeState(feature) === "verified").toSorted(),
         ["accessControl", "antenna", "bandLock", "cellLock", "mobileData", "networkMode", "operatorSelect", "reboot", "reconnect", "roaming", "securitySwitches", "smsWrite", "trafficReset", "wifi"]
       );
-      assert.deepEqual(WRITE_FEATURES.filter((feature) => device.writeState(feature) === "not_implemented").toSorted(), ["airplaneSwitch", "apn", "dataLimit", "simPin", "simSlot"]);
+      assert.deepEqual(WRITE_FEATURES.filter((feature) => device.writeState(feature) === "not_implemented").toSorted(), ["airplaneSwitch", "apn", "dataLimit", "neighborScan", "simPin", "simSlot"]);
       assert.equal(device.unverifiedModel, false, "it is still the verified model");
     });
   });

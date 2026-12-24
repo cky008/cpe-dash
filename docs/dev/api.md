@@ -472,6 +472,17 @@ export type AlertCode =
   - `pci`：LTE 0..503、NR 0..1007，可直接带入 POST /api/control/cell-lock
 - **`NeighborsEndpointResponse`**：GET 与 POST 响应结构相同
 
+#### `POST /api/neighbors/router-scan`
+让路由器自己扫描一次附近的基站（写操作 `scan_neighbors`，功能 `neighborScan`，权限 `control`，请求体 `{"confirm":true}`）。上面两个接口读的是路由器现成的列表，不会断网。这个会：扫描时路由器最多断网一分钟，所以后台和 `POST /api/neighbors/scan` 从不发它。中兴 zWRT 和鲲鹏无限 NROS 2 有这项功能，依据公开资料，尚未在真机上验证。其他品牌返回 `409 DEVICE_UNVERIFIED_READ_ONLY`。
+
+- 应答 [`NeighborScanResponse`](../../src/api-contract.ts)：`{ ok, neighbors, note }`。`neighbors` 与 `GET /api/neighbors` 里的形状相同。扫到基站时 `note` 为 `null`，结果同时存成最新的列表，并发出 SSE `neighbors` 事件。
+- 列表为空时 `note` 说明路由器没有找到，或者还没扫完。烽燧不再发第二次，也不拿空列表换掉之前的。
+- 扫描只发一次。路由器拒绝时返回它的错误码（`502 CPE_UPSTREAM_ERROR`）。
+- 会话最长 150 秒（`CONTROL_HOLD_MS`，和搜索运营商一样按写操作放宽）。
+- 中兴的扫描会关掉移动数据。烽燧先读移动数据的开关，读不到就不扫；扫完发现数据没回来，就按原来的拨号方式和漫游设置打开，会话中途被截断也会在注销之前补发。原来关着的保持关着。
+- 鲲鹏无限的扫描请求最多 60 秒才应答。应答里没有列表、或者没等到应答时，烽燧每 2 秒问一次扫完没有，从发出算起最多问到 120 秒，不再发扫描。NROS 1 没有公开资料，按没有这项功能处理。
+- MC8520（G5 TS）上不发：公开的真机记录里它什么也扫不到，还会让搜索运营商一直失败到重启。
+
 #### `GET /api/topology` & `POST /api/topology/refresh`
 
 能唯一识别且可改名的设备有 `nickname: { revision, canRestore, mode?, reason?, routerName?, needsBinding?, unboundName? }`。省略 `mode` 表示优先写路由器，`local` 表示只改烽燧中的昵称。这时 `reason` 说明为什么写不进路由器：`not_implemented` 烽燧还没有实现，`unsupported` 路由器不支持，`insufficient` 这次读到的不够辨认。`conflict` 需要机主在两个名称之间作出选择。一般冲突时 `displayName` 是本地昵称，`routerName` 是路由器当前的名称。脱敏输出遮挡前者并移除后者。如果 `nickname.needsBinding` 为 `true`，设备刚补报路由器标识。此时 `displayName` 仍为当前设备名，旧昵称放在 `nickname.unboundName` 中，脱敏输出保留标志并移除旧昵称。核对路由器与设备后再让机主决定是否沿用。修改昵称时传入这条记录的 `revision`。设备标识、MAC、原名、旧昵称或路由器变化时需要重新选择。这个凭据不包含可读的名称或原始标识。有本地昵称时，设备行的 `routerDisplayName` 保留路由器给出的显示名，脱敏输出时同样隐藏。冲突时，如果路由器名称包含已脱敏的内容，`nickname` 会带 `routerNameMasked: true` 并省略 `routerName`，应先在路由器管理页核对。路由器已确认改名、但磁盘暂时无法清除本地副本时，回复中 `verified` 和 `cleanupPending` 均为 `true`。重新读取设备列表即可核对，不要再提交一次写入。
@@ -950,6 +961,7 @@ export type AlertCode =
 | `set_roaming` | `roaming` |
 | `set_apn`、`auto_restore_apn` | `apn` |
 | `set_data_limit` | `dataLimit` |
+| `scan_neighbors` | `neighborScan` |
 | `reset_traffic` | `trafficReset` |
 | `send_ussd` | `ussd` |
 
@@ -1142,7 +1154,7 @@ export type AlertCode =
 
 ---
 
-## 4. MCP Server 双模传输与工具契约（核心 17 项 + 访问控制 4 项 + 短信 10 项 + 蜂窝设置 12 项）
+## 4. MCP Server 双模传输与工具契约（核心 18 项 + 访问控制 4 项 + 短信 10 项 + 蜂窝设置 12 项）
 
 「烽燧」原生内置零外部依赖 JSON-RPC 2.0 MCP Server，同时支持两代协议（dual-era）：
 
@@ -1183,7 +1195,7 @@ export type AlertCode =
    - 若携带 `Origin` 头，必须与当前 `Host` 同源，否则返回 `403 FORBIDDEN_ORIGIN`；
    - JSON-RPC Notification（无 `id`）按规范返回 `202 Accepted` 空响应体；JSON-RPC Request 返回 `200 application/json` 单个响应对象（不使用 SSE 流式响应）。
 
-### 4.2 暴露的 17 项 MCP Tools 与 3 项 Resources
+### 4.2 暴露的 18 项 MCP Tools 与 3 项 Resources
 - **只读观测类（6 项，`readOnlyHint: true`）**：`get_cpe_telemetry`、`query_telemetry_history`、`list_neighbor_cells`、`get_cpe_session_status`（含 `selfHeal`，见 2.2 节；`build`，见 2.1 节）、`list_terminal_topology`、`get_router_settings`。
   - `get_cpe_telemetry` / `list_terminal_topology` / `get_router_settings`：传入 `refresh: true` 或缓存为空时触发一次瞬时采集。
   - `get_cpe_telemetry`、`list_terminal_topology` 与资源 `fengsui://telemetry/latest` 在调用它的令牌 `redact` 为 `true`（默认）时返回脱敏副本（规则见 1.2 节第 4 条），为 `false` 时返回原值。
@@ -1192,8 +1204,8 @@ export type AlertCode =
   - `get_cpe_telemetry`、`list_neighbor_cells`、`list_terminal_topology`、`get_router_settings` 的结果用 REST 的字段名 `schedulerStatus` 给出调度器状态（`SchedulerStatusSnapshot`）；旧名 `sessionStatus` 暂时同时给出、值相同，下一个主版本去掉。
   - `query_telemetry_history`：参数与校验规则同 `GET /api/timeseries`。
   - `get_year_report` 不传参数列出已存副本索引。传字符串 `year`（四位年份或 `"auto"`）读取自然年摘要，也可用 `id` 读取指定副本摘要。加 `date` 取得那一天的小时明细。摘要省略逐日列表，返回 `detail: "summary"`：没有 `dates`，`trend.days` 为空，不表示哪天都没有记录。设备名等外来文字附不可信数据说明。
-- **射频与系统控制类（8 项，均标注 `destructiveHint: true`，均强制 `confirm: true`）**：`lock_band`、`lock_cell`、`unlock_rf_locks`、`set_security_switches`、`set_wifi_and_antenna`、`reconnect_cellular`、`set_mobile_data`（`enabled`，与 `POST /api/control/mobile-data` 相同；关闭后烽燧不会自己打开）、`reboot_cpe`。每个 MCP 写工具（含 4.4 节的短信写工具与 4.5 节的访问控制工具）的 `inputSchema` 都把 `confirm` 列为必填（v1.7.7 起；此前只有重启、重拨、访问控制与短信发送 / 删除要求）。
-  - `MCP_ALLOW_MUTATIONS` 默认 `false`：这 7 项工具不会出现在 `tools/list` 中，直接调用返回 `MUTATIONS_DISABLED`；在 `.env` 设为 `true` 后才开放。
+- **射频与系统控制类（9 项，均标注 `destructiveHint: true`，均强制 `confirm: true`）**：`lock_band`、`lock_cell`、`unlock_rf_locks`、`set_security_switches`、`set_wifi_and_antenna`、`reconnect_cellular`、`set_mobile_data`（`enabled`，与 `POST /api/control/mobile-data` 相同；关闭后烽燧不会自己打开）、`reboot_cpe`、`scan_nearby_cells`（与 `POST /api/neighbors/router-scan` 相同，只在路由器有这项功能时列出）。每个 MCP 写工具（含 4.4 节的短信写工具与 4.5 节的访问控制工具）的 `inputSchema` 都把 `confirm` 列为必填（v1.7.7 起；此前只有重启、重拨、访问控制与短信发送 / 删除要求）。
+  - `MCP_ALLOW_MUTATIONS` 默认 `false`：这些工具不会出现在 `tools/list` 中，直接调用返回 `MUTATIONS_DISABLED`；在 `.env` 设为 `true` 后才开放。
   - 所有参数在第一次写入之前完成校验，非法参数返回 `VALIDATION_ERROR` 且不产生 CPE 会话。服务端在执行前强制校验每个工具声明的 `inputSchema`：未知参数（如拼错的键）、缺失的必填参数、类型或范围不符都会返回 `VALIDATION_ERROR`，消息指出具体参数；带 `confirm` 参数的工具先检查 `confirm === true`（否则 `CONFIRMATION_REQUIRED`），再做 Schema 校验。
   - `lock_band`：频段规则同 REST（2.4 节）。
   - `lock_cell`：`arfcn` / `pci` 为整数（`pci` LTE `0..503`、NR `0..1007`，MCP 不接受 `null`），频段与 ARFCN 规则同 REST；此外**只能锁定已观测到的小区**：(`rat`, `band`, `arfcn`[, `pci`]) 必须与当前服务小区、载波聚合分量、辅小区或最近一次邻区扫描中的条目一致，否则返回 `CELL_NOT_OBSERVED`（请先调用 `list_neighbor_cells({ scanNow: true })` 并从结果中复制参数）。REST 不受此限制。

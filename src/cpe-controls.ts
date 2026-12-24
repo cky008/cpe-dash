@@ -28,6 +28,7 @@ import {
   type GlobalTelemetrySnapshot,
   CpeControlValidationError,
   type LockVerification,
+  type NeighborScanSnapshot,
   type GuardedBands,
   type GuardedCells,
   type PersistedLockState,
@@ -598,6 +599,19 @@ export class CpeControlService {
   async scanOperators(opts: { confirm: boolean }): Promise<OperatorChoice[]> {
     requireCellularConfirmation(opts.confirm);
     return await this.#backend.scanOperators((found) => summaryOf("controls.operators_scanned", { count: found.length }));
+  }
+
+  /**
+   * Have the router itself scan for nearby cells: it goes offline for up to a minute meanwhile. The list
+   * goes where a sweep's does. An empty one does not: the router may only not have been done, and
+   * the cells of the sweep before it are still the best answer.
+   */
+  async scanNearbyCells(opts: { confirm: boolean }): Promise<{ neighbors: NeighborScanSnapshot; note: string | null }> {
+    if (opts.confirm !== true) throw new CpeControlValidationError("Letting the router scan for nearby cells takes it offline for up to a minute: send confirm: true");
+    const neighbors = await this.#backend.scanNeighbors((found) => (found.totalCount > 0 ? summaryOf("controls.neighbors_scanned", { count: found.totalCount }) : summaryOf("controls.neighbors_scan_empty")));
+    if (neighbors.totalCount === 0) return { neighbors, note: "The router found none or was not done. The scan was not sent again; the earlier list of nearby cells was kept" };
+    this.monitor.keepNeighbors(neighbors);
+    return { neighbors, note: null };
   }
 
   async selectOperator(selection: OperatorSelection, opts: { confirm: boolean }): Promise<{ operator: OperatorSelection; readback: ReadbackOutcome; cellular: CellularSettingsSnapshot | null }> {

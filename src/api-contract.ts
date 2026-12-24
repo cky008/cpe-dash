@@ -683,6 +683,14 @@ export interface NetworkModeControlResponse extends WithCellular {
   readback: ReadbackOutcome;
 }
 
+/** What the router's own scan for nearby cells found. */
+export interface NeighborScanResponse {
+  ok: true;
+  neighbors: NeighborScanSnapshot;
+  /** Why the list is empty (the router found none or was not done); `null` when it is not. */
+  note: string | null;
+}
+
 /** What a scan found. The names are the operators' own text. */
 export interface OperatorScanResponse {
   ok: true;

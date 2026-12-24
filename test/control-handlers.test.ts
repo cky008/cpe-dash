@@ -42,6 +42,7 @@ const CASES: ReadonlyArray<{ op: ControlOperation; input: unknown; method: strin
   { op: "antenna", input: INPUT, method: "setAntennaMode", args: [INPUT], result: { antenna: { from: "setAntennaMode" } } },
   { op: "mobileData", input: INPUT, method: "setMobileData", args: [INPUT], result: { from: "setMobileData" } },
   { op: "reconnect", input: undefined, method: "reconnectCellular", args: [], result: { from: "reconnectCellular" } },
+  { op: "routerCellScan", input: undefined, method: "scanNearbyCells", args: [{ confirm: true }], result: { from: "scanNearbyCells" } },
   { op: "reboot", input: undefined, method: "rebootRouter", args: [{ confirm: true }], result: { from: "rebootRouter" } },
   { op: "networkMode", input: { mode: "lte" }, method: "setNetworkMode", args: ["lte", { confirm: true }], result: { from: "setNetworkMode" } },
   { op: "operatorScan", input: undefined, method: "scanOperators", args: [{ confirm: true }], result: { operators: { from: "scanOperators" } } },

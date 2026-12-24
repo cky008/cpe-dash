@@ -44,6 +44,12 @@ interface FeatureRecordBase {
   column: FeatureColumnId;
   /** How the notes under the table name it, in a column of several features. */
   part?: { zh: string; en: string };
+  /**
+   * Few interfaces have it. Where a brand has nothing for it, the column's cell goes by its other
+   * features and says nothing of this one: a router is not marked "in part" for lacking it. Such a
+   * feature stands last in its column, so the symbols of a cell without it still read in order.
+   */
+  rare?: true;
 }
 
 export interface ReadFeatureRecord extends FeatureRecordBase {
@@ -78,7 +84,8 @@ export type FeatureRecord = ReadFeatureRecord | WriteFeatureRecord;
 /** Every feature, in the order of the table's columns. */
 export const FEATURES = {
   telemetry: { access: "read", column: "signal", read: "telemetry" },
-  neighbors: { access: "read", column: "neighbors", read: "neighbors" },
+  neighbors: { access: "read", column: "neighbors", part: { zh: "读取", en: "reading" }, read: "neighbors" },
+  neighborScan: { access: "write", column: "neighbors", part: { zh: "让路由器扫描", en: "router-side scan" }, actions: ["scan_neighbors"], agentTest: true, rare: true },
   topology: { access: "read", column: "devices", read: "topology" },
   smsRead: { access: "read", column: "sms", part: { zh: "读取", en: "reading" }, read: "sms" },
   smsWrite: { access: "write", column: "sms", part: { zh: "发送与管理", en: "sending and managing" }, actions: ["sms_send", "sms_mark_read", "sms_delete"], agentTest: true },

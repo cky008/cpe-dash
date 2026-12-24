@@ -207,12 +207,13 @@ describe("verified features of other models", () => {
 
   it("counts a model as verified once reports settle every feature FengSui does on it, with nothing more to check", () => {
     const base = { family: "zte-zwrt", model: "MU5250", softwareVersion: "BD_ZTE_MU5250V1.0.0B05", issue: 41 } as const;
-    // What FengSui implements on zWRT today, in the registry's order: the signal, connected devices, SMS, band and cell locks, reboot,
+    // What FengSui implements on zWRT today, in the registry's order: the signal, nearby cells (and the router's own scan), connected devices, SMS, band and cell locks, reboot,
     // redial, mobile data, battery, SIM card, and of the cellular settings the SIM slot, the PIN, the network mode, the
     // operator, data roaming, the access point and the data limit
     assert.deepEqual(familyFeatures("zte-zwrt"), [
       { feature: "telemetry", access: "read" },
       { feature: "neighbors", access: "read" },
+      { feature: "neighborScan", access: "write" },
       { feature: "topology", access: "read" },
       { feature: "smsRead", access: "read" },
       { feature: "smsWrite", access: "write" },
@@ -255,7 +256,7 @@ describe("verified features of other models", () => {
     assert.deepEqual([device.features.cellLock, device.features.accessControl], ["verified", "not_implemented"], "what it does not implement stays refused");
     const scheduler = { device } as unknown as SchedulerStatusSnapshot;
     assert.equal(reportVerified(scheduler), true);
-    assert.equal(writesText(device.writes, experimentalWrites(scheduler).length, (key, params) => SETTINGS_TEXT.en[key].replace("{count}", String(params?.["count"])), true), "Writes: 13 available (each confirmed on a real router)");
+    assert.equal(writesText(device.writes, experimentalWrites(scheduler).length, (key, params) => SETTINGS_TEXT.en[key].replace("{count}", String(params?.["count"])), true), "Writes: 14 available (each confirmed on a real router)");
     const profile = { identity: { model: "MU5250", softwareVersion: base.softwareVersion }, verification: device.verification } as unknown as DeviceProfile;
     assert.deepEqual(verificationNotice(profile, VERIFIED_FIRMWARE).key, "verification_report_verified");
     assert.equal(verificationNotice(profile, VERIFIED_FIRMWARE).tone, "success");

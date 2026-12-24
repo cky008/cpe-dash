@@ -1,6 +1,6 @@
 import { deviceIssueUrl } from "./feedback.ts";
 import { UNSUPPORTED_FEATURES, type UnsupportedFeature, VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, confirmedSwitches, isProtocolVerified, isReportVerifiedModel, isVerifiedModel, reportVerifiedModels } from "./firmware.ts";
-import { type DeviceFeature, FEATURE_COLUMNS, type FeatureColumn, SECURITY_SWITCHES, featureAccess } from "./features.ts";
+import { type DeviceFeature, FEATURES, FEATURE_COLUMNS, type FeatureColumn, type FeatureRecord, SECURITY_SWITCHES, featureAccess } from "./features.ts";
 import { DETECTION_ORDER, ROUTER_FAMILY_FACTS, ROUTER_FAMILY_LABELS, type RouterFamily, familyImplements, routerVariant } from "./router-family.ts";
 import type { SupportedLocale } from "./types.ts";
 
@@ -650,6 +650,27 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "zte-zwrt",
+    features: [],
+    zh: "让路由器扫描附近的基站时，移动数据会断开约 30 秒，扫完烽燧会把它恢复原样。做法来自一个公开项目，它说在 MC7530、G5TC、MC8512 和 MC8532B 上能用（依据公开资料，未在真机上验证；G5TS 除外）",
+    en: "While the router scans for nearby cells itself, mobile data is off for about 30 seconds; FengSui puts it back as it was afterwards. This comes from one public project, which says it works on the MC7530, G5TC, MC8512 and MC8532B (from public records; not yet verified on a real router; the G5TS is an exception)",
+  },
+  {
+    family: "zte-zwrt",
+    models: ["G5TS"],
+    features: ["neighborScan"],
+    effect: "absent",
+    zh: "公开的真机记录里，让它自己扫描附近的基站什么也扫不到，还会卡住搜索运营商，重启才恢复，所以烽燧不发",
+    en: "on public record from a real router, its own scan for nearby cells finds nothing and leaves the operator search stuck until a restart, so FengSui does not send it",
+  },
+  {
+    family: "zte-zwrt",
+    models: ["MC7510", "MC7520"],
+    features: ["neighborScan"],
+    zh: "公开记录里，MC7510 和 B11 固件的 MC7520 都不让网页登录的会话扫描；这时烽燧会告诉你路由器拒绝了",
+    en: "on public record, the MC7510 and an MC7520 with firmware B11 refuse the scan to a web login; FengSui then tells you the router refused",
+  },
+  {
+    family: "zte-zwrt",
     models: ["MC7520"],
     features: ["neighbors"],
     zh: "公开记录里，沃达丰意大利版 B11 固件拒绝附近基站的全部接口，登录后也一样；这种固件上这一项是空的，其他固件没有记录",
@@ -715,6 +736,13 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     features: ["bandLock", "cellLock"],
     zh: "锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明；被拒之后不会反复再发",
     en: "before the lock FengSui opens the router's developer options with the same admin password, and names it in the write's record; after a refusal it does not keep sending it",
+  },
+  {
+    family: "nradio",
+    variant: null,
+    features: ["neighborScan"],
+    zh: "只有 NROS 2 固件有让路由器自己扫描的做法，来自 C2000 MAX 的公开资料，未在真机上验证；扫描最多要等两分钟，其间移动网络可能断开",
+    en: "only NROS 2 firmware has a way on record to have the router scan by itself, from public records of the C2000 MAX, not yet verified on a real router; a scan may take up to two minutes, and mobile data may drop meanwhile",
   },
   {
     family: "nradio",
@@ -1148,7 +1176,15 @@ interface ModuleCell {
  * A module's cell: one mark when its features agree; △ when FengSui does some of them and nothing yet
  * for the others (a note names which); else each feature's mark in order (`✓/?`).
  */
-function moduleCell(module: FeatureColumn, marks: ReadonlyArray<FeatureMark>): ModuleCell {
+/** A feature few interfaces have (`rare` in the registry). */
+const isRare = (feature: DeviceFeature): boolean => (FEATURES[feature] as FeatureRecord).rare === true;
+
+function moduleCell(column: FeatureColumn, every: ReadonlyArray<FeatureMark>): ModuleCell {
+  // A feature few interfaces have counts where FengSui has something for it; elsewhere the cell goes by the others
+  const kept = column.features.flatMap((feature, i) => (every[i]?.mark === "" && isRare(feature) ? [] : [i]));
+  const pick = <T>(list: ReadonlyArray<T>): T[] => kept.flatMap((i) => (list[i] === undefined ? [] : [list[i]]));
+  const module: FeatureColumn = { ...column, features: pick(column.features), ...(column.parts ? { parts: { zh: pick(column.parts.zh), en: pick(column.parts.en) } } : {}) };
+  const marks = pick(every);
   const notes: Note[] = [];
   for (const { facts } of marks) for (const fact of facts) if (!notes.some((n) => n.zh === fact.zh)) notes.push({ zh: fact.zh, en: fact.en });
   const set = [...new Set(marks.map((m) => m.mark))];
@@ -1399,7 +1435,8 @@ export function supportedDevicesSection(
   // The columns with something the verified model's verification does not cover and nobody has checked on it since
   const checked = (feature: DeviceFeature): boolean =>
     isProtocolVerified(feature) || verified.some((entry) => VERIFIED_FIRMWARE.some((own) => own.model === entry.model) && entry.feature === feature);
-  const later = FEATURE_COLUMNS.filter((module) => module.features.some((feature) => !checked(feature)));
+  // A feature few interfaces have, and the verified model's does not, takes nothing from its column
+  const later = FEATURE_COLUMNS.filter((module) => module.features.some((feature) => !checked(feature) && !(isRare(feature) && !familyImplements("huawei", feature))));
   const laterZh = later.map((module) => `「${module.zh}」`).join("、");
   const laterEn = joinAll(later.map((module) => module.en), true);
   const legend = en

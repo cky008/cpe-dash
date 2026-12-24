@@ -35,7 +35,7 @@ import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, type LanResponse, jsonAnswer } from "../protocols/transport.ts";
 import { type FormReadBack, type FormSettle, type FormsResult, type WrittenForm, askWriteGate, formsInOrder, sendInForms, tookForm } from "./write-forms.ts";
-import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverFrequencyLockTarget, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverTelemetry } from "./types.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverFrequencyLockTarget, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverTelemetry, DriverWait } from "./types.ts";
 import {
   arfcnOf,
   bandOf,
@@ -81,6 +81,9 @@ const LOGIN = "/cgi-bin/luci";
 const OVERVIEW = "/cgi-bin/luci/nradio/system/overview";
 const RUNTIME = "/cgi-bin/luci/nradio/status/runtime/wan,cpe_4";
 const SCAN = "/cgi-bin/luci/nradioadv/cellular/cpestatus/scaninfo";
+/** The router's own scan for nearby cells (NROS 2): what starts one, and what says whether the last one is done. */
+const CELL_SCAN = "/cgi-bin/luci/nradio/cellular/cpescan/scaninfo";
+const CELL_SCAN_CHECK = "/cgi-bin/luci/nradio/cellular/cpescan/scan_check";
 /** The router's cellular status by interface and SIM card: the cell locks it keeps, the cells around. */
 const CELL_INFO = "/cgi-bin/luci/nradio/cellular/cpestatus/info";
 /** The status page's own cell lock. Its answer is `code: 0` whether or not it did anything. */
@@ -318,6 +321,13 @@ export function parseNradioNeighbours(answer: unknown): DriverNeighbour[] | null
   return out;
 }
 
+/** The list a scan answered with (`null`: none in it); a code other than 0 is the router refusing. */
+function scanList(answer: unknown, path: string): DriverNeighbour[] | null {
+  const code = intOf(fieldOf(fieldOf(answer, "result"), "code"));
+  if (code !== null && code !== 0) throw new CpeApiError(String(code), `${path} refused`);
+  return parseNradioNeighbours(answer);
+}
+
 export function parseNradioLockState(netMode: string): DriverLockState {
   const code = getXmlTag(netMode, "NetworkMode");
   const networkMode = (Object.entries(NETWORK_MODES) as Array<[DriverNetworkMode, string]>).find(([, v]) => v === code)?.[0] ?? null;
@@ -450,6 +460,15 @@ function sentBack(netMode: string): Record<string, unknown> | null {
 const SETTLE_READS = 3;
 const SETTLE_PAUSE_MS = 2_000;
 
+/**
+ * The scan holds its answer back for up to 60 s. Its page then asks every 2 s whether it is done, for up to
+ * 160 s more; FengSui stops at 120 s in all, which leaves the rest of the session's time to sign out.
+ */
+const SCAN_ANSWER_MS = 65_000;
+const SCAN_CHECK_ANSWER_MS = 5_000;
+const SCAN_CHECK_PAUSE_MS = 2_000;
+const SCAN_LIMIT_MS = 120_000;
+
 class NradioSession implements DriverSessionHandle {
   readonly family = FAMILY;
   readonly #http: LanHttp;
@@ -526,13 +545,53 @@ class NradioSession implements DriverSessionHandle {
 
   /**
    * The cells around as the router's cellular status lists them: what the module measures right now.
-   * The router's own scan (`cpescan/scaninfo`) finds more but may take a minute, and this read also
-   * runs in the background, so it is never started here.
+   * The router's own scan finds more but may take a minute, and this read also runs in the
+   * background, so it is never started here (`scanNeighbors` is the write that does).
    */
   async #statusNeighbours(): Promise<DriverNeighbour[] | null> {
     const { cpe } = runtimeOf(await this.#http.getJson(RUNTIME, reading(RUNTIME)));
     const [iface, sim] = [textOf(cpe["name"]), textOf(cpe["simno"]) ?? "1"];
     return iface === null ? null : parseNradioNeighbours(await this.#cellInfo(iface, sim));
+  }
+
+  /**
+   * Have the router scan (NROS 2, as the C2000 MAX's own scan page asks): one request, `force` so that it
+   * scans instead of handing out a list it kept. The answer carries the list, or an empty one when the scan
+   * outlasted it; from then on only the question whether it is done goes out.
+   */
+  async scanNeighbors(check: WriteCheck, wait: DriverWait): Promise<DriverNeighbour[]> {
+    this.#guard();
+    const iface = await this.#iface();
+    if (iface === null) throw new CpeControlValidationError("This router named no cellular module to scan with, or runs the first generation of NROS, whose scan is on no record: nothing was sent to it");
+    const since = Date.now();
+    let failure: unknown = null;
+    noteSent(check, FAMILY, CELL_SCAN);
+    try {
+      const answer = await this.#postScan(CELL_SCAN, [["model", iface], ["force", "1"]], SCAN_ANSWER_MS);
+      const found = scanList(answer, CELL_SCAN);
+      if (found !== null && found.length > 0) return found;
+    } catch (err) {
+      if (this.#http.cut.aborted || err instanceof CpeApiError) throw err;
+      failure = err;
+    }
+    for (let ask = 0; ask < SCAN_LIMIT_MS / SCAN_CHECK_PAUSE_MS && Date.now() - since < SCAN_LIMIT_MS; ask += 1) {
+      await wait.sleep(SCAN_CHECK_PAUSE_MS);
+      const answer = await this.#optional(() => this.#postScan(CELL_SCAN_CHECK, [["model", iface]], SCAN_CHECK_ANSWER_MS));
+      if (answer === null) continue;
+      // It answers: whatever happened to the first request, the scan is on
+      failure = null;
+      // Not zero: not done yet
+      if (intOf(fieldOf(fieldOf(answer, "result"), "code")) === 0) return parseNradioNeighbours(answer) ?? [];
+    }
+    if (failure !== null) throw failure;
+    return [];
+  }
+
+  async #postScan(path: string, fields: ReadonlyArray<readonly [string, string]>, timeoutMs: number): Promise<unknown> {
+    const res = await this.#http.request({ method: "POST", path, body: new URLSearchParams(fields.map(([k, v]) => [k, v])).toString(), contentType: "application/x-www-form-urlencoded; charset=UTF-8", referer: REFERER, redirect: "manual", timeoutMs });
+    // A gateway's 5xx is a page that ran out of time, not a refusal
+    if (res.status < 500) this.#accepted(res, path);
+    return jsonAnswer(res, `POST ${path}`);
   }
 
   /** The status of one module and SIM card (`null`: no answer FengSui can read). */

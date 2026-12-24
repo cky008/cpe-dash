@@ -351,6 +351,7 @@ describe("console: experimental writes on a model nobody verified", () => {
       sms_delete: { "zh-CN": /删除/, en: /deleting/i },
       set_network_mode: { "zh-CN": /网络制式/, en: /network mode/i },
       auto_restore_network_mode: { "zh-CN": /断网 3 分钟[\s\S]*改回原来的制式/, en: /WAN stays down 3 minutes[\s\S]*earlier mode back/i },
+      scan_neighbors: { "zh-CN": /扫描小区[\s\S]*断网/, en: /scan by the router[\s\S]*goes offline/i },
       scan_operators: { "zh-CN": /搜索附近的运营商网络/, en: /searching for networks/i },
       select_operator: { "zh-CN": /选定其中一个/, en: /choosing one/i },
       auto_restore_operator: { "zh-CN": /断网 3 分钟[\s\S]*改回原来的选择/, en: /WAN stays down 3 minutes[\s\S]*earlier selection back/i },

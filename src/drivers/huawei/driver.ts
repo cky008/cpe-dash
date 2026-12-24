@@ -1366,6 +1366,10 @@ export class HilinkRouterSession implements RouterSession {
 
   // The gate refuses these before any session (no HiLink implementation): should one get here, nothing is sent
 
+  scanNeighbors(): Promise<NeighborScanSnapshot> {
+    return Promise.reject(unbuilt("scan_neighbors"));
+  }
+
   setSimSlot(): Promise<LinkChangeOutcome<SimSlotRef>> {
     return Promise.reject(unbuilt("set_sim_slot"));
   }

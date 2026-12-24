@@ -140,6 +140,7 @@ const SWITCH_SCOPE_KEYS: Readonly<Partial<Record<DeviceFeature, SettingsTextKey>
   cellLock: "exp_scope_cellLock",
   reboot: "exp_scope_reboot",
   reconnect: "exp_scope_reconnect",
+  neighborScan: "exp_scope_neighborScan",
   securitySwitches: "exp_scope_securitySwitches",
   wifi: "exp_scope_wifi",
   antenna: "exp_scope_antenna",

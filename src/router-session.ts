@@ -98,6 +98,8 @@ export interface RouterSession {
   setSecuritySwitches(command: SecurityUpdateCommand, write: WriteContext, ctx: AccessRequestContext): Promise<void>;
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<Wifi7Outcome>;
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }>;
+  /** The router's own scan for nearby cells, sent once (it goes offline meanwhile). */
+  scanNeighbors(write: WriteContext): Promise<NeighborScanSnapshot>;
   setSecurityRules(change: SecurityChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult>;
   setDeviceNickname(change: NicknameChange, write: WriteContext): Promise<NicknameUpdate>;
   setDhcpReservation(change: ReservationChange, ctx: AccessRequestContext, write: WriteContext): Promise<LanResult>;

@@ -192,7 +192,7 @@ export class CoreMcpTools implements McpToolProvider {
         ...(antennaMode !== undefined ? await control.antenna(antennaMode, confirm) : {}),
       };
     },
-    ...toolControlHandlers(() => this.core.controls, ["bandLock", "unlock", "securitySwitches", "reconnect", "mobileData", "reboot"]),
+    ...toolControlHandlers(() => this.core.controls, ["bandLock", "unlock", "securitySwitches", "reconnect", "mobileData", "reboot", "routerCellScan"]),
     experimentalWrite: (_input, args) => {
       const experimental = this.#experimental;
       if (!experimental?.allowed()) {

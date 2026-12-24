@@ -175,6 +175,8 @@ export interface RouterBackend {
    * `revertLinkChange` puts back if the WAN stays down.
    */
   setNetworkMode(mode: NetworkMode, summary: ControlSummary, fiveGMode?: FiveGMode): Promise<ReadBack<NetworkModeOutcome>>;
+  /** Have the router itself scan for nearby cells, sent once: it goes offline for up to a minute meanwhile. Empty: it found none or was not done. */
+  scanNeighbors(summary: (found: NeighborScanSnapshot) => ControlSummary): Promise<NeighborScanSnapshot>;
   /** Search for the networks in range (one to three minutes; the connection may drop meanwhile). Their names are the operators' own text. */
   scanOperators(summary: (found: OperatorChoice[]) => ControlSummary): Promise<OperatorChoice[]>;
   /** Register with one operator's network, or hand the choice back to the router. */
@@ -503,6 +505,10 @@ export class SessionBackend implements RouterBackend {
       this.#driver.checkNetworkMode(mode, fiveGMode, device);
     }
     return this.#write("set_network_mode", async (session, write) => ({ ...await session.setNetworkMode(mode, write, fiveGMode), readback: write.check.readback }), summary);
+  }
+
+  scanNeighbors(summary: (found: NeighborScanSnapshot) => ControlSummary): Promise<NeighborScanSnapshot> {
+    return this.#write("scan_neighbors", (session, write) => session.scanNeighbors(write), summary);
   }
 
   scanOperators(summary: (found: OperatorChoice[]) => ControlSummary): Promise<OperatorChoice[]> {

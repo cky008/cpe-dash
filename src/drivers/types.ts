@@ -298,6 +298,12 @@ export interface DriverSession {
   telemetry(): Promise<DriverTelemetry>;
   /** Nearby cells; a family without a documented read throws `SectionUnavailableError`. */
   neighbours(): Promise<DriverNeighbour[]>;
+  /**
+   * Have the router itself scan for cells, sent once: it goes offline for up to a minute meanwhile, so
+   * only a confirmed write runs it, never a read. Resolves the list `neighbours` would, empty when the
+   * router found none or was not done.
+   */
+  scanNeighbors?(check: WriteCheck, wait: DriverWait): Promise<DriverNeighbour[]>;
   lockState(): Promise<DriverLockState>;
   /** A new cell selection replaces the slot shared by both radios. */
   readonly singleCellSlot?: boolean;

@@ -154,6 +154,15 @@ class Rpc extends UbusRpc {
   }
 }
 
+/** The G5 TS (its code is MC8520), by the model name or, where that is a trade name, the firmware's. */
+const NO_SCAN_MODEL = /\b(?:MC8520|G5 ?TS)/i;
+const NO_SCAN_FIRMWARE = /MC8520|G5 ?TS/i;
+/** A scan takes about 30 s on record: the lists are read then, and a few times more while they are empty. */
+const SCAN_FIRST_READ_MS = 30_000;
+const SCAN_READ_PAUSE_MS = 3_000;
+const SCAN_MORE_READS = 5;
+const SCAN_LIMIT_MS = 45_000;
+
 /** ubus answers for an object or a method this firmware does not have. */
 const NOT_THERE: ReadonlySet<string> = new Set(["ubus-3", "ubus-4", "rpc-32000", "rpc-32601"]);
 
@@ -855,6 +864,62 @@ class ZwrtSession implements DriverSessionHandle {
     }
     if (lte === null && nr === null) throw new SectionUnavailableError("The nearby-cell list", null);
     return [...(lte ?? []), ...(nr ?? [])];
+  }
+
+  /**
+   * The router's own scan (`nwinfo_scan_nbr`), sent once, then the two lists `neighbours` reads. On public
+   * record it switches mobile data off for about 30 s and leaves switching it on again to whoever asked for
+   * it. So the data call is read first, and the way back is owed before the scan goes out: the session's end
+   * sends it if the work is cut short. On a G5 TS the scan finds nothing and its operator search stays stuck
+   * until a restart, so it gets none, nor does a router whose model cannot be told.
+   */
+  async scanNeighbors(check: WriteCheck, wait: DriverWait): Promise<DriverNeighbour[]> {
+    this.#guard();
+    const info = await this.#commonInfo();
+    const [model, version] = [textOf(info["model_name"]), textOf(info["wa_inner_version"])];
+    if (model === null) throw new CpeControlValidationError("The router did not say which model it is, and on one model this scan blocks the operator search until a restart: nothing was sent to it");
+    if (NO_SCAN_MODEL.test(model) || NO_SCAN_FIRMWARE.test(version ?? "")) {
+      throw new CpeControlValidationError("On this model (G5 TS) the router's own scan finds nothing and blocks its operator search until a restart: nothing was sent to it");
+    }
+    const before = await this.#wwan().catch((err: unknown) => {
+      if (this.#rpc.http.cut.aborted) throw err;
+      return null;
+    });
+    const on = dataSwitchOf(before);
+    if (before === null || on === null) throw new CpeControlValidationError("The scan switches mobile data off, and whether it is on now could not be read, so it could not be put back: nothing was sent");
+    const wasUp = connectedOf(before["connect_status"]) === true;
+    const back = on ? this.#rpc.http.owe(() => this.#dataBack(check, before, wasUp)) : null;
+    try {
+      await this.#write(check, "nwinfo_scan_nbr", {});
+      const since = Date.now();
+      // Before this the lists may still hold what an earlier scan or the serving cell left
+      await wait.sleep(SCAN_FIRST_READ_MS);
+      for (let ask = 0; ; ask += 1) {
+        const found = await this.neighbours().catch((err: unknown): DriverNeighbour[] => {
+          if (err instanceof SectionUnavailableError) return [];
+          throw err;
+        });
+        if (found.length > 0 || ask >= SCAN_MORE_READS || Date.now() - since >= SCAN_LIMIT_MS) return found;
+        await wait.sleep(SCAN_READ_PAUSE_MS);
+      }
+    } finally {
+      // Let a connection that is coming back by itself do so first (a session cut short does not wait)
+      if (back !== null && wasUp && check.endpoints.length > 0) await awaitConnection(async () => connectedOf((await this.#wwan())["connect_status"]), true, wait).catch(() => null);
+      await back?.();
+    }
+  }
+
+  /** Mobile data as it was before a scan: written back only where the scan left it off, with the call's other settings as they were. */
+  async #dataBack(check: WriteCheck, before: Record<string, unknown>, wasUp: boolean): Promise<void> {
+    const now = await this.#wwan().catch(() => null);
+    if (dataSwitchOf(now) === true && (!wasUp || connectedOf(now?.["connect_status"]) !== false)) return;
+    const kept = Object.fromEntries((["connect_mode", "roam_enable"] as const).flatMap((key) => (intOf(before[key]) === null ? [] : [[key, intOf(before[key])]])));
+    try {
+      await this.#write(check, "set_wwaniface", { source_module: "web", cid: 1, ...kept, enable: 1 }, "zwrt_data");
+    } catch (err) {
+      if (!(err instanceof CpeApiError)) throw err;
+      throw new CpeApiError(err.code, "The scan switched mobile data off and the router refused to switch it back on: turn mobile data on by hand");
+    }
   }
 
   /**

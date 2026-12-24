@@ -40,7 +40,7 @@ const READS = ["telemetry", "neighbors", "topology", "smsRead", "routerLog", "up
 // The section each read is timed under in access.readAtIso
 const READ_SECTIONS = { telemetry: "telemetry", neighbors: "neighbors", topology: "topology", smsRead: "sms", routerLog: "routerLog", upnpMappings: "upnpMappings" };
 const WRITES = [
-  "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "deviceNickname", "dhcpReservation", "sipAlg", "portForward", "domainFilter", "ipFilter",
+  "neighborScan", "smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "securitySwitches", "wifi", "antenna", "accessControl", "firewallMacFilter", "deviceNickname", "dhcpReservation", "sipAlg", "portForward", "domainFilter", "ipFilter",
   "simSlot", "simPin", "airplaneSwitch", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd",
 ];
 
@@ -465,7 +465,7 @@ const ZH: Readonly<Record<string, string>> = {
   smsWrite: "短信发送与管理", bandLock: "锁频段", cellLock: "锁小区", reboot: "重启", reconnect: "重拨", mobileData: "移动数据",
   securitySwitches: "安全开关", wifi: "Wi-Fi", antenna: "天线", accessControl: "访问控制", firewallMacFilter: "防火墙 MAC 过滤", deviceNickname: "设备昵称", dhcpReservation: "固定 IP", sipAlg: "SIP ALG", portForward: "端口转发", domainFilter: "域名过滤", ipFilter: "IP 过滤", simSlot: "切换 SIM 卡槽", simPin: "SIM PIN",
   airplaneSwitch: "飞行模式开关", networkMode: "首选网络制式", operatorSelect: "选择运营商", roaming: "漫游", apn: "接入点",
-  dataLimit: "流量上限", trafficReset: "清零流量统计", ussd: "USSD",
+  dataLimit: "流量上限", trafficReset: "清零流量统计", neighborScan: "让路由器扫描邻区", ussd: "USSD",
   reconnect_cellular: "蜂窝重拨", set_network_mode: "设置网络制式", sms_send: "发送短信", sms_mark_read: "标为已读", sms_delete: "删除短信",
   batteryReading: "电池读数", sim: "SIM 卡", pinCounter: "PIN 剩余次数", pukCounter: "PUK 剩余次数", nrChannel: "NR 信道", preferredMode: "当前首选制式",
   preferredModeOptions: "可选制式", smsCounters: "短信计数", smsSync: "短信同步",

@@ -98,6 +98,8 @@ export type I18nKey =
   | "controls.data_limit_on"
   | "controls.data_limit_off"
   | "controls.traffic_reset"
+  | "controls.neighbors_scanned"
+  | "controls.neighbors_scan_empty"
   | "controls.ussd_sent"
   | "controls.ussd_cancelled"
   | "controls.link_restored"

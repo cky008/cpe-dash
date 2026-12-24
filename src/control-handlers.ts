@@ -5,6 +5,7 @@ import type {
   DataLimitControlResponse,
   LockStateResponse,
   MobileDataControlResponse,
+  NeighborScanResponse,
   NetworkModeControlResponse,
   OperatorControlResponse,
   OperatorScanResponse,
@@ -47,6 +48,7 @@ export interface ControlResults {
   readonly wifi7: ResultOf<Wifi7ControlResponse>;
   readonly antenna: ResultOf<AntennaControlResponse>;
   readonly mobileData: ResultOf<MobileDataControlResponse>;
+  readonly routerCellScan: ResultOf<NeighborScanResponse>;
   readonly reconnect: ResultOf<ReconnectResponse>;
   readonly reboot: ResultOf<RebootResponse>;
   readonly networkMode: ResultOf<NetworkModeControlResponse>;
@@ -75,6 +77,7 @@ export function controlHandlers(controls: CpeControlService): ControlHandlers {
     wifi7: async (switches) => ({ wifi7: await controls.setWifi7Settings(switches) }),
     antenna: async (mode) => ({ antenna: await controls.setAntennaMode(mode) }),
     mobileData: async (enabled) => await controls.setMobileData(enabled),
+    routerCellScan: async (_input, { confirm }) => await controls.scanNearbyCells({ confirm }),
     reconnect: async () => await controls.reconnectCellular(),
     reboot: async (_input, { confirm }) => await controls.rebootRouter({ confirm }),
     networkMode: async ({ mode, fiveGMode }, { confirm }) => await controls.setNetworkMode(mode, { confirm, ...(fiveGMode ? { fiveGMode } : {}) }),

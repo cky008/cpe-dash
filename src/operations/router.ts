@@ -232,6 +232,29 @@ export const ROUTER_OPERATIONS = {
       required: ["enabled"],
     },
   },
+  routerCellScan: {
+    access: "write",
+    actions: ["scan_neighbors"],
+    permission: "control",
+    rest: {
+      method: "POST",
+      path: "/api/neighbors/router-scan",
+      group: "control",
+      example: '{"confirm":true}',
+      summary: {
+        "zh-CN": "让路由器自己扫描附近的基站：扫描时最多断网一分钟，结果可能要等两分钟",
+        en: "Have the router itself scan for nearby cells: it goes offline for up to a minute while it scans, and the answer may take two",
+      },
+    },
+    mcp: {
+      tool: "scan_nearby_cells",
+      title: "Have the Router Scan for Nearby Cells",
+      description:
+        "Have the router itself scan for the 4G and 5G cells around it. The router goes offline for up to a minute while it scans, which FengSui's own 60-second sweep does not do: call list_neighbor_cells first, and use this only when that list is empty or too short. The answer may take up to two minutes. The scan is sent once; an empty list means the router found none or was not done, so do not repeat it straight away. The cells found also replace the list in list_neighbor_cells. From public records, not yet verified on a real router. Requires confirm: true.",
+      annotations: ONE_SHOT,
+      properties: {},
+    },
+  },
   wifiAndAntenna: {
     access: "write",
     actions: ["set_wifi7_mlo", "set_antenna_mode"],

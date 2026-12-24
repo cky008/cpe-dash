@@ -13,12 +13,12 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from urllib.request import build_opener, HTTPRedirectHandler, ProxyHandler, Request
 
-FEATURES = ("telemetry neighbors topology smsRead smsWrite bandLock cellLock reboot reconnect mobileData "
+FEATURES = ("telemetry neighbors neighborScan topology smsRead smsWrite bandLock cellLock reboot reconnect mobileData "
             "securitySwitches wifi antenna accessControl firewallMacFilter deviceNickname dhcpReservation routerLog sipAlg upnpMappings portForward domainFilter ipFilter battery simCard simSlot simPin airplaneMode airplaneSwitch "
             "networkMode operatorSelect roaming apn dataLimit trafficReset ussd").split()
 READS = {"telemetry", "neighbors", "topology", "smsRead", "routerLog", "upnpMappings", "battery", "simCard", "airplaneMode"}
 ACTIONS = set(("lock_band lock_cell unlock_rf_locks reconnect_cellular reboot_cpe set_mobile_data set_network_mode "
-               "scan_operators select_operator set_sim_slot enter_sim_pin set_sim_pin_lock set_airplane_mode "
+               "scan_neighbors scan_operators select_operator set_sim_slot enter_sim_pin set_sim_pin_lock set_airplane_mode "
                "set_roaming set_apn set_data_limit reset_traffic send_ussd sms_send sms_mark_read "
                "sms_delete set_security_switches set_wifi7_mlo set_antenna_mode set_wifi_access manage_time_rule set_firewall_mac_filter set_device_nickname set_dhcp_reservation set_sip_alg set_port_forwarding set_domain_filter set_ip_filter auto_unlock_rf_locks auto_reconnect_cellular auto_restore_apn auto_restore_operator auto_restore_sim_slot auto_restore_network_mode").split())
 READBACKS = {"match", "mismatch", "accepted", "pending", "none", "unknown"}
@@ -26,7 +26,7 @@ RPC = {
     "zte_nwinfo_api": ("nwinfo_get_netinfo nwinfo_get_lte_nbr_contents nwinfo_get_nr5g_nbr_contents "
                        "nwinfo_set_lte_ext_band nwinfo_set_sa_bandlock nwinfo_set_nrbandlock nwinfo_lock_nr_cell "
                        "nwinfo_lock_lte_cell nwinfo_set_netselect "
-                       "nwinfo_reset_band_cell_setting nwinfo_manual_scan nwinfo_m_netselect_status nwinfo_m_netselect_contents nwinfo_manual_register").split(),
+                       "nwinfo_reset_band_cell_setting nwinfo_manual_scan nwinfo_m_netselect_status nwinfo_m_netselect_contents nwinfo_manual_register nwinfo_scan_nbr").split(),
     "zwrt_data": ["get_wwaniface", "get_wwandst"],
     "zwrt_bsp.thermal": ["get_cpu_temp"], "system": ["info"], "uci": ["get"],
     "zwrt_router.api": ["router_lan_access_list", "router_wireless_access_list", "router_get_user_list_num"],
