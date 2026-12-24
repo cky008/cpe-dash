@@ -52,6 +52,12 @@ const WRITE = [
   LOGOUT,
 ];
 
+const CELL_LOCK = [
+  ...LOGIN,
+  `POST /api/net/lock-freq ${POST} ${XML}<request><lte_info><lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands></all_bands></lte_info><nr_info><lock_mode>2</lock_mode><freq_infos><freq_info><band>78</band><freq>650000</freq><pci>211</pci></freq_info></freq_infos><all_bands>20000000000000000000</all_bands></nr_info></request>`,
+  LOGOUT,
+];
+
 function wireFixture(password?: string) {
   const cpe = createStrictCpe();
   const log: string[] = [];
@@ -104,6 +110,18 @@ describe("H168-383 wire sequences stay as recorded before other login methods", 
       await fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] });
       assert.deepEqual(fx.take(), WRITE);
       assert.deepEqual([fx.cpe.stats.tokenRejections, fx.cpe.stats.staleSessionRequests, fx.cpe.stats.overlapLoginAttempts], [0, 0, 0]);
+    } finally {
+      await fx.cleanup();
+    }
+  });
+
+  it("locks a cell with the one recorded request: no read-back, no other written form", async () => {
+    const fx = wireFixture();
+    try {
+      assert.ok(await fx.core.monitor.refreshTelemetry());
+      fx.take();
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 211 });
+      assert.deepEqual(fx.take(), CELL_LOCK);
     } finally {
       await fx.cleanup();
     }

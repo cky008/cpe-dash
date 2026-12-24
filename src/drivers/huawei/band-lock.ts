@@ -57,6 +57,13 @@ export interface LockBandCheck {
   forms?: ReadonlyArray<AllBandsForm>;
   /** Told the form whose lock read back as written, so the next lock on this router starts with it. */
   onForm?: (form: AllBandsForm) => void;
+  /** The write's gate, asked again before a further form goes out; throws when the write may no longer. */
+  recheck?: () => void;
+  /**
+   * Leave the lock as the forms left it when none took, instead of writing the one from before back:
+   * in a rollback that one is the lock that cut the connection.
+   */
+  keepAsLeft?: true;
 }
 
 /**

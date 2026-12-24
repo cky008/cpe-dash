@@ -373,11 +373,17 @@ export class HilinkRouterSession implements RouterSession {
   /**
    * The band checks of a lock on another model, and the written forms of `all_bands` its lock goes
    * through (`lockFreqForms`): the form that took on this model before first, else the one on record
-   * for it. The form that takes is remembered for the model.
+   * for it. The form that takes is remembered for the model. In a rollback the lock from before is
+   * the one that cut the connection, so it is never written back (`keepAsLeft`).
    */
   #hilinkBands(write: WriteContext): LockBandCheck {
     const forms = lockFreqForms(this.#lteOnLockFreq, write.forms?.known(LOCK_FREQ_WRITE) ?? null);
-    return hilinkLockBands(write.lteBands, forms[0] === "decimal" ? "decimal" : undefined, { forms, onForm: (form) => write.forms?.took(LOCK_FREQ_WRITE, form) });
+    return hilinkLockBands(write.lteBands, forms[0] === "decimal" ? "decimal" : undefined, {
+      forms,
+      onForm: (form) => write.forms?.took(LOCK_FREQ_WRITE, form),
+      ...(write.recheck ? { recheck: write.recheck } : {}),
+      ...(this.#rollingBack ? { keepAsLeft: true as const } : {}),
+    });
   }
 
   /** 4G bands on `lock-freq`: a model whose own page writes them there, whose lock-freq reported a 4G side. */
@@ -1038,7 +1044,19 @@ export class HilinkRouterSession implements RouterSession {
     return result;
   }
 
+  /** Whether the locks written now are a rollback's (`#hilinkBands`). */
+  #rollingBack = false;
+
   async rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }> {
+    this.#rollingBack = true;
+    try {
+      return await this.#rollBackLocks(request, write);
+    } finally {
+      this.#rollingBack = false;
+    }
+  }
+
+  async #rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }> {
     // A lock queued before this rollback may have just replaced the one it was meant for
     if (request.currentLock().updatedAtIso !== request.lockUpdatedAtIso) return { outcome: { applied: false, skipped: "lock_changed" }, restored: false };
     const { restore } = request;

@@ -60,6 +60,14 @@ const ANTENNA_SETTLE_READ_TIMEOUT_MS = 3_000;
  */
 const LOCK_SETTLE_MS = 4_000;
 const LOCK_SETTLE_READS = 4;
+/** How long each of those reads may take, as `ANTENNA_SETTLE_READ_TIMEOUT_MS` does for the antenna. */
+const LOCK_SETTLE_READ_TIMEOUT_MS = 3_000;
+/**
+ * How long after the first form a further one may still go out. A form refused at once takes about
+ * 12.5 s of waiting; when it took longer than this (reads that hang), what is left of a session's 90 s
+ * may not hold another form and the write-back.
+ */
+const LOCK_NEXT_FORM_WITHIN_MS = 20_000;
 
 /**
  * The HiLink models whose own 4.x web page (`js/lockband.js`) locks 4G bands on `net/lock-freq`, not
@@ -91,7 +99,7 @@ export function lockFreqForms(decimalPage: boolean, known: string | null): AllBa
  * the router advertises (`net/net-mode-list`; with none advertised, any), and a channel inside the
  * band's downlink range.
  */
-export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null, allBands?: "decimal", forms?: Pick<LockBandCheck, "forms" | "onForm">): LockBandCheck {
+export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null, allBands?: "decimal", forms?: Pick<LockBandCheck, "forms" | "onForm" | "recheck" | "keepAsLeft">): LockBandCheck {
   return {
     ...(allBands ? { allBands } : {}),
     ...forms,
@@ -121,10 +129,10 @@ export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null, all
 // ---------------------------------------------------------------------------------------------
 // Locks on net/lock-freq
 
-/** The lock the router reports now; `null` when the read failed (after a write: unknown, never a failure). */
-export async function lockFreqOrNull(session: EphemeralCpeSession): Promise<LockFreqState | null> {
+/** The lock the router reports now; `null` when the read failed (after a write: unknown, never a failure). `timeoutMs`: a limit of its own. */
+export async function lockFreqOrNull(session: EphemeralCpeSession, timeoutMs?: number): Promise<LockFreqState | null> {
   try {
-    return parseLockFreq(await session.get(LOCK_FREQ));
+    return parseLockFreq(await session.get(LOCK_FREQ, {}, timeoutMs));
   } catch {
     return null;
   }
@@ -378,12 +386,13 @@ function inEachForm<T>(bands: LockBandCheck, build: (form: LockBandCheck) => T):
 
 /**
  * The lock from before as one request, each side written back as the router reported it; `null` where
- * a side reads as nothing FengSui would write back, so nothing is.
+ * a side reads as nothing FengSui would write back, so nothing is. `omit`: the side the forms left out,
+ * as the router's page does in this network mode; the write-back leaves it out too.
  */
-function lockFreqRestore(session: EphemeralCpeSession, before: LockFreqState): (() => Promise<unknown>) | null {
+function lockFreqRestore(session: EphemeralCpeSession, before: LockFreqState, omit?: "lte" | "nr"): (() => Promise<unknown>) | null {
   try {
-    const lte = before.lte ? sideAsRead(before.lte, "LTE") : undefined;
-    const nr = before.nr ? sideAsRead(before.nr, "NR") : undefined;
+    const lte = before.lte && omit !== "lte" ? sideAsRead(before.lte, "LTE") : undefined;
+    const nr = before.nr && omit !== "nr" ? sideAsRead(before.nr, "NR") : undefined;
     if (!lte && !nr) return null;
     const xml = buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) });
     return () => session.postRaw(LOCK_FREQ, xml);
@@ -397,18 +406,20 @@ function lockFreqRestore(session: EphemeralCpeSession, before: LockFreqState): (
  * with one form on record, or bands that read the same in every form: B1, B2) the request goes out
  * once, as it always did. With more, the forms go out in turn until the sides the write names (`named`)
  * read back as asked (`sendInForms`): the form that took is told to `bands.onForm`, and when none did,
- * the lock from before is written back where the attempts changed it. A form that does not show at
+ * the lock from before is written back where the attempts changed it (not in a rollback,
+ * `bands.keepAsLeft`; without the side the request left out, `omit`). A form that does not show at
  * once is read again for a few seconds before the next goes out (`LOCK_SETTLE_MS`). A read-back that
- * still lacks a side the write names says nothing about the form, so no other form follows it.
- * Returns the lock read back (`null`: unreadable).
+ * still lacks a side the write names, or one the lock had before, says nothing about the form, so no
+ * other form follows it. Returns the lock read back (`null`: unreadable).
  */
 async function sendLockFreq(
   session: EphemeralCpeSession,
   check: WriteCheck,
   before: LockFreqState,
-  bands: Pick<LockBandCheck, "onForm">,
+  bands: Pick<LockBandCheck, "onForm" | "recheck" | "keepAsLeft">,
   named: ReadonlyArray<"lte" | "nr">,
-  built: ReadonlyArray<LockFreqForm>
+  built: ReadonlyArray<LockFreqForm>,
+  omit?: "lte" | "nr"
 ): Promise<LockFreqState | null> {
   const forms = built.filter((form, i) => built.findIndex((other) => other.xml === form.xml) === i);
   const [first, ...others] = forms;
@@ -424,16 +435,19 @@ async function sendLockFreq(
     endpoint: LOCK_FREQ,
     check,
     forms: forms.map((form) => ({ name: form.name, send: () => session.postRaw(LOCK_FREQ, form.xml), took: form.shown })),
-    read: () => lockFreqOrNull(session),
+    read: () => lockFreqOrNull(session, LOCK_SETTLE_READ_TIMEOUT_MS),
     unchanged: (after) => (["lte", "nr"] as const).every((key) => before[key] === null || sameSide(before[key], after[key])),
-    unclear: (after) => named.some((key) => after[key] === null || after[key].mode === null),
-    restore: lockFreqRestore(session, before),
+    unclear: (after) => named.some((key) => after[key] === null || after[key].mode === null) || (["lte", "nr"] as const).some((key) => before[key] !== null && after[key] === null),
+    // A side the write itself named went out in the forms, whatever the page leaves out: it is written back too
+    restore: bands.keepAsLeft ? null : lockFreqRestore(session, before, omit && !named.includes(omit) ? omit : undefined),
     onForm: bands.onForm,
+    recheck: bands.recheck,
+    nextFormWithinMs: LOCK_NEXT_FORM_WITHIN_MS,
     settle: { reads: LOCK_SETTLE_READS, pause: () => session.waitForRadio(LOCK_SETTLE_MS) },
   });
   frequencyResults.set(check, { before, after: result.state });
   // The form took: the write's own check then also covers what the request does to the other side
-  settleCheck(check, result.took && (forms.find((form) => form.name === result.form)?.took(result.state) ?? false));
+  settleCheck(check, result.took === null ? null : result.took && (forms.find((form) => form.name === result.form)?.took(result.state) ?? false));
   return result.state;
 }
 
@@ -562,7 +576,7 @@ async function writeLockFreqSides(
       took: (after: LockFreqState): boolean => lteWritten(after) && nrWritten(after),
     };
   });
-  await sendLockFreq(session, check, before, bands, requests[0]?.built.named ?? [], requests.map(({ name, built }) => ({ name, xml: built.xml, shown: built.shown, took: built.took })));
+  await sendLockFreq(session, check, before, bands, requests[0]?.built.named ?? [], requests.map(({ name, built }) => ({ name, xml: built.xml, shown: built.shown, took: built.took })), opts.omit);
 }
 
 /** The lock read before, with the side each target names (refused before anything is sent when the answer lacks it). */
