@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { CpeAnswerFormatError } from "../src/session-errors.ts";
 import { CpeControlValidationError } from "../src/control-error.ts";
 import { SectionUnavailableError, sectionUnavailableCode } from "../src/cpe-domain.ts";
@@ -31,6 +31,7 @@ import { daemonOn } from "./helpers/driver-daemon.ts";
 import { type Conversations, FRIEND, fiberhomeProRouter, smsSeed } from "./helpers/fiberhome-pro-router.ts";
 import { FIBERHOME_PASSWORD } from "./helpers/fiberhome-router.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
+import { LanHttp } from "../src/protocols/transport.ts";
 import { createBrandSmsFixture, smsOf, smsWritesOf } from "./helpers/sms-brand-fixture.ts";
 
 /**
@@ -353,7 +354,7 @@ describe("FiberHome Pro: its answers in the device report", () => {
       // An encrypted body begins with six random letters
       await answersOf(start, { same: (request) => request.replace(/"[0-9a-z]{6}([0-9a-f]{32,})"/, '"$1"'), known: ["LG6851F", "RP0301", "WKE2.094.476A01", "Three", "142", "46500", "41000", "5368709120", "85899345920"] })
     );
-    assert.deepEqual(Object.keys(shapes), ["fiberhome pro get_value_by_xmlnode (signal)", "fiberhome pro get_xml_childnode_value (carriers)", "fiberhome pro get_value_by_xmlnode (locks)"]);
+    assert.deepEqual(Object.keys(shapes), ["fiberhome pro get_value_by_xmlnode (signal)", "fiberhome pro get_xml_childnode_value (carriers)", "fiberhome pro get_value_by_xmlnode (cellular settings)", "fiberhome pro get_value_by_xmlnode (locks)"]);
     assert.deepEqual(shapes["fiberhome pro get_value_by_xmlnode (locks)"], ["LockEnable int(1)", "lockBandEnable int(1)", "LTELockBAND empty", "NRLockBAND empty", "networkMode int(1)", "ENDC int(1)"]);
     assert.ok(shapes["fiberhome pro get_value_by_xmlnode (signal)"]?.includes("Modem5GTemperature int(5)"));
   });
@@ -478,14 +479,14 @@ describe("fiberhome Pro: the driver", () => {
 
   it("refuses in its session what its interface has no record of, sending nothing", async () => {
     const { client, state } = fiberhomeProRouter();
-    const runs: Array<(s: DriverSession) => Promise<unknown>> = [(s: DriverSession) => s.reboot(newCheck()), (s: DriverSession) => s.neighbours()];
+    const runs: Array<(s: DriverSession) => Promise<unknown>> = [(s: DriverSession) => s.neighbours()];
     for (const run of runs) {
       await assert.rejects(client.withSession(run));
     }
     assert.ok(!state.calls.some((c) => !["DO_WEB_LOGIN", "DO_WEB_LOGOUT", "get_device_info"].includes(c.method)));
   });
 
-  it("lists SMS and marks read, and has no send or delete", async () => {
+  it("lists SMS and marks read, and has no delete", async () => {
     const { client, state } = fiberhomeProRouter();
     const listed = await client.withSession((s) => smsOf(s).list());
     assert.equal(listed?.length, 4);
@@ -497,7 +498,86 @@ describe("fiberhome Pro: the driver", () => {
     });
     assert.deepEqual(check, { endpoints: ["fiberhome:set_value_by_xmlnode"], readback: "match", reason: null });
     assert.ok(state.sms[FRIEND]?.find((m) => m.node === 2)?.opened);
-    assert.deepEqual(await client.withSession(async (s) => [smsOf(s).send, smsOf(s).delete]), [undefined, undefined]);
+    assert.equal(await client.withSession(async (s) => smsOf(s).delete), undefined);
+  });
+});
+
+describe("fiberhome Pro: sending an SMS", () => {
+  /** One message in a session of its own: how it ended, how often the router was said to have taken it, and what went out. */
+  async function send(router: ReturnType<typeof fiberhomeProRouter>, content: string, phone = FRIEND) {
+    const check = newCheck();
+    const options = sendOptions();
+    const sleep = mock.method(LanHttp.prototype, "sleep", async () => undefined);
+    let error: unknown = null;
+    const outcome = await router.client
+      .withSession((s) => {
+        const sms = smsOf(s);
+        assert.ok(sms.send);
+        return sms.send(phone, content, check, options);
+      })
+      .catch((err: unknown) => void (error = err));
+    sleep.mock.restore();
+    return { outcome, error, check, accepted: options.accepted, sent: router.state.writes.filter((w) => w.method === "send_msg").map((w) => w.data), listings: router.state.calls.filter((c) => c.method === "get_sms_data").length };
+  }
+  const lost = (code: string, message = "lost") => () => {
+    throw Object.assign(new TypeError("fetch failed"), { cause: Object.assign(new Error(message), { code }) });
+  };
+
+  it("names the encoding the text needs, and says sent once the listing shows the message", async () => {
+    for (const [content, encode_schema] of [["See you at 7", "GSM_8BIT"], ["七点见", "GSM_UCS2"], ["À demain", "GSM_UCS2"]] as const) {
+      const done = await send(fiberhomeProRouter(), content);
+      assert.deepEqual(done.sent, [{ recv_number: FRIEND, encode_schema, content }]);
+      assert.deepEqual([done.outcome, done.accepted, done.error], [{ state: "sent", code: null }, 1, null]);
+      assert.deepEqual(done.check.endpoints, ["fiberhome:send_msg"]);
+    }
+  });
+
+  it("does not take an older message with the same text for the new one", async () => {
+    const done = await send(fiberhomeProRouter({ intercept: (method) => (method === "send_msg" ? { json: { result: "0" } } : undefined) }), "Sure");
+    assert.deepEqual([done.outcome, done.sent.length], [{ state: "unconfirmed", code: null }, 1]);
+  });
+
+  it("looks a second time where the listing is late, and sends nothing again", async () => {
+    let pending: (() => void) | null = null;
+    const router = fiberhomeProRouter({
+      intercept: (method, data) => {
+        if (method !== "send_msg") return undefined;
+        pending = () => void router.store(method, data);
+        return { json: { result: "0" } };
+      },
+    });
+    const pauses: number[] = [];
+    const sleep = mock.method(LanHttp.prototype, "sleep", async (ms: number) => {
+      pauses.push(ms);
+      pending?.();
+    });
+    const outcome = await router.client.withSession(async (s) => await smsOf(s).send?.(FRIEND, "Later", newCheck(), sendOptions()));
+    sleep.mock.restore();
+    assert.deepEqual([outcome, pauses, router.state.writes.length], [{ state: "sent", code: null }, [800], 1]);
+  });
+
+  it("says unconfirmed, never failed, once the request went out: an answer lost, or one that says nothing", async () => {
+    for (const intercept of [lost("UND_ERR_SOCKET"), lost("ECONNRESET"), lost("ESOMETHING"), () => ({ json: {} }), () => ({ json: { result: "" } }), () => ({ json: { result: "true" } }), () => ({ json: "?" })]) {
+      const done = await send(fiberhomeProRouter({ intercept }), "On my way");
+      assert.deepEqual([done.outcome, done.accepted, done.error, done.sent.length], [{ state: "unconfirmed", code: null }, 1, null, 1]);
+    }
+  });
+
+  it("reports a refusal, with nothing counted as taken and nothing sent again", async () => {
+    for (const intercept of [() => ({ json: { result: "5" } }), () => ({ json: { success: "false" } }), () => ({ json: { success: false } }), () => ({ json: { ERRORSTATUS: 403 } }), () => ({ status: 404 }), lost("ECONNREFUSED"), lost("", "unexpected redirect")]) {
+      const done = await send(fiberhomeProRouter({ intercept }), "On my way");
+      assert.ok(done.error instanceof Error);
+      assert.ok(!done.error.message.includes(FRIEND) && !done.error.message.includes("On my way"), "neither the number nor the text");
+      assert.deepEqual([done.accepted, done.sent.length], [0, 1]);
+    }
+  });
+
+  it("refuses text the router's command line would act on, with nothing sent", async () => {
+    for (const content of ["$(x)", "a`b", 'say "hi"', "a\\b", "two\nlines", ""]) {
+      const done = await send(fiberhomeProRouter(), content);
+      assert.ok(done.error instanceof CpeControlValidationError);
+      assert.deepEqual([done.sent, done.listings], [[], 0]);
+    }
   });
 });
 
@@ -511,11 +591,11 @@ describe("fiberhome Pro: the gate", () => {
       // The driver's name for the series is the family's, and the model it is on record with
       assert.ok(ROUTER_FAMILY_FACTS.fiberhome.variants?.[FIBERHOME_PRO_VARIANT]?.models.includes("LG6851F"));
       const device = fx.core.scheduler.getStatus().device;
-      assert.deepEqual([device.features.bandLock, device.features.reboot, device.features.simSlot, device.features.smsWrite], ["enabled", "not_implemented", "not_implemented", "enabled"]);
+      assert.deepEqual([device.features.bandLock, device.features.reboot, device.features.simSlot, device.features.smsWrite], ["enabled", "enabled", "not_implemented", "enabled"]);
       assert.equal(device.reads.neighbors.state, "unavailable");
       // Refused as not implemented here, with no session: nothing reaches the router
       const requests = router.mock.requests.length;
-      await assert.rejects(fx.core.controls.rebootRouter({ confirm: true }), (err: unknown) => err instanceof DeviceReadOnlyError && err.errorCode === "DEVICE_UNVERIFIED_READ_ONLY" && err.feature === "reboot");
+      await assert.rejects(fx.core.controls.sendUssd({ kind: "send", code: "*100#" }, { confirm: true }), (err: unknown) => err instanceof DeviceReadOnlyError && err.errorCode === "DEVICE_UNVERIFIED_READ_ONLY" && err.feature === "ussd");
       assert.equal(router.mock.requests.length, requests);
       // The row of FengSui settings → Device follows the same form
       assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: fx.core.scheduler.device.variant }).modules[4]?.mark, "?");
@@ -534,9 +614,9 @@ describe("fiberhome Pro: the gate", () => {
       // A first-series model name stored by mistake: the session's own identification says Pro
       fx.core.scheduler.device.remember("LG6121F", "1.0");
       fx.core.scheduler.device.noteVariant("LG6121F", null);
-      await assert.rejects(fx.core.controls.rebootRouter({ confirm: true }), DeviceReadOnlyError);
+      await fx.core.controls.rebootRouter({ confirm: true });
       assert.equal(fx.core.scheduler.device.variant, "pro");
-      assert.ok(!router.state.calls.some((c) => c.method !== "DO_WEB_LOGIN" && c.method !== "DO_WEB_LOGOUT" && c.method !== "get_device_info" && c.method !== "get_value_by_xmlnode"), "nothing but the login and the identification");
+      assert.deepEqual(router.state.writes.map((w) => w.data), [{ key: "RECORD_MESSAGE_WEB" }, { key: "REBOOT_WEB" }], "the Pro series' own request");
     } finally {
       await fx.cleanup();
     }
@@ -544,7 +624,7 @@ describe("fiberhome Pro: the gate", () => {
 });
 
 describe("fiberhome Pro: through the SMS service", () => {
-  it("syncs, tells the console it cannot send or delete there, and marks read on the router", async () => {
+  it("syncs, tells the console it cannot delete there, marks read on the router and sends", async () => {
     const router = fiberhomeProRouter();
     const fx = createBrandSmsFixture({ family: "fiberhome", cpeUrl: "http://192.168.8.1", password: PASSWORD, fetchImpl: router.mock.fetchImpl, model: "LG6851F", service: { seedExistingOnStart: false } });
     try {
@@ -552,10 +632,17 @@ describe("fiberhome Pro: through the SMS service", () => {
       assert.deepEqual([snap?.device.deviceName, snap?.sms?.localInbox], ["LG6851F", 3]);
       const synced = await fx.service.sync("full");
       assert.deepEqual([synced?.added, synced?.newIncoming], [4, 2]);
-      assert.deepEqual(fx.service.getStatus().abilities, { send: false, delete: "none", markRead: "router" });
+      assert.deepEqual(fx.service.getStatus().abilities, { send: true, delete: "none", markRead: "router" });
       await fx.service.markRead({ threadKey: fx.service.getThread(FRIEND).threadKey });
       assert.ok(router.state.sms[FRIEND]?.every((m) => m.opened));
-      await assert.rejects(fx.service.send({ phones: [FRIEND], content: "hi", source: "web" }), /no way to send/);
+      const { result } = await fx.service.send({ phones: [FRIEND], content: "hi", source: "web" });
+      assert.deepEqual([result.ok, result.timedOutWaitingStatus], [true, false]);
+      assert.equal(router.state.sms[FRIEND]?.at(-1)?.text, "hi");
+      // The owner's switch closes sending before any session
+      fx.core.scheduler.device.setDisabledWrites([{ model: "LG6851F", feature: "smsWrite" }]);
+      const requests = router.mock.requests.length;
+      await assert.rejects(fx.service.send({ phones: [FRIEND], content: "hi again", source: "web" }), (err: unknown) => err instanceof DeviceReadOnlyError && err.errorCode === "DEVICE_WRITE_DISABLED");
+      assert.equal(router.mock.requests.length, requests);
     } finally {
       await fx.cleanup();
     }

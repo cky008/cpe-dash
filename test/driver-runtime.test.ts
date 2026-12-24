@@ -7076,7 +7076,8 @@ describe("write gate: another form of a family's interface", () => {
     const access = new DeviceAccess({ family: "fiberhome" });
     access.see("LG6851F", "RP0301");
     assert.equal(access.variant, "pro");
-    assert.deepEqual(features.map((f) => access.writeState(f)), ["enabled", "enabled", "not_implemented", "enabled"]);
+    assert.deepEqual(features.map((f) => access.writeState(f)), ["enabled", "enabled", "enabled", "enabled"]);
+    assert.equal(access.writeState("ussd"), "not_implemented");
     assert.deepEqual([access.readState("neighbors").state, access.readState("sms").state], ["unavailable", "unknown"]);
     assert.equal(access.skips("neighbors"), true);
     // Taking a lock off needs one of the locks: the Pro series has one, TP-Link's Deco line none
@@ -7097,7 +7098,7 @@ describe("write gate: another form of a family's interface", () => {
     assert.equal(other.variant, null);
     other.see("LG9999", "1.0");
     assert.equal(other.variant, "pro");
-    assert.equal(other.snapshot().features.reboot, "not_implemented");
+    assert.equal(other.snapshot().features.reboot, "enabled");
     assert.equal(other.snapshot().reads.neighbors.state, "unavailable");
     // A form the family does not have, or a brand with no forms: the family's own
     other.noteVariant("LG9999", "elsewhere");

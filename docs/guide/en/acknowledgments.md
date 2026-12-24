@@ -193,13 +193,15 @@ Thanks to [xxtg666/FiberHome-LG6851F-SMS-Forward](https://github.com/xxtg666/Fib
 
 Thanks to [ERDF59/Cmodem-APP](https://github.com/ERDF59/Cmodem-APP): FengSui consulted the interface notes it collects when adding login answers, cell locks and the SMS encoding for FiberHome routers. FengSui contains none of its code and does not depend on it.
 
-Thanks to [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager): FengSui consulted the interface notes it collects when adding cell locks, secondary carriers and the Pro series' band and cell locks, network mode and airplane mode for FiberHome routers. FengSui contains none of its code and does not depend on it.
+Thanks to [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager): FengSui consulted the interface notes it collects when adding cell locks, secondary carriers and the Pro series' band and cell locks, network mode, airplane mode and data roaming for FiberHome routers. FengSui contains none of its code and does not depend on it.
 
-Thanks to [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan): FengSui consulted the interface notes it collects when adding secondary carriers, the network mode (the Pro series' too) and the Pro series' band lock for FiberHome routers. FengSui contains none of its code and does not depend on it.
+Thanks to [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan): FengSui consulted the interface notes it collects when adding secondary carriers, the network mode (the Pro series' too) and the Pro series' band lock, mobile data switch and data roaming for FiberHome routers. FengSui contains none of its code and does not depend on it.
 
 Thanks to [msojocs/fiberhome-LG6121F-inspection](https://github.com/msojocs/fiberhome-LG6121F-inspection): FengSui consulted the interface notes it collects when adding the names of the router's settings for FiberHome routers. FengSui contains none of its code and does not depend on it.
 
-Thanks to viacairn's public LG6851F client on GitHub: FengSui consulted the interface notes it collects when adding the Pro series' 5G readings, connection state, band lock, cell lock and airplane mode, and the SMS encoding for FiberHome routers. FengSui contains none of its code and does not depend on it.
+Thanks to viacairn's public LG6851F client on GitHub: FengSui consulted the interface notes it collects when adding the Pro series' 5G readings, connection state, band lock, cell lock, airplane mode, mobile data switch and SMS sending, and the SMS encoding for FiberHome routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [libo0118/fiberhome-cpe-monitor](https://github.com/libo0118/fiberhome-cpe-monitor): FengSui consulted the interface notes it collects when adding SMS sending and the restart for FiberHome's Pro series. FengSui contains none of its code and does not depend on it.
 
 Thanks to Hdyos123's public LG6121F client on GitHub: FengSui consulted the interface notes it collects when adding the SMS encoding for FiberHome routers. FengSui contains none of its code and does not depend on it.
 

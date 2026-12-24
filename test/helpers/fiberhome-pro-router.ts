@@ -37,6 +37,8 @@ export const PRO = {
   mode: `${MOBILE}NetworkSettings.NetworkMode`,
   endc: `${MOBILE}NetworkSettings.ENDC`,
   airplane: `${MOBILE}NetworkSettings.airplan_on`,
+  roaming: `${MOBILE}NetworkSettings.RoamingEnable`,
+  data: "WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Enable",
   wanStatus: "WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ConnectionStatus",
   wanDevice: "DeviceInfo.X_FH_CurrentWANDevice",
   cellSwitch: `${MOBILE}LockCellList.LockEnable`,
@@ -58,8 +60,8 @@ interface ProRouterOptions {
   sms?: Conversations;
   /** Node values other than the defaults, by path. */
   nodes?: Record<string, string>;
-  /** What the router answers to a write instead of storing it (`undefined`: it stores it). */
-  intercept?: (method: string, data: Record<string, unknown>) => { json: unknown } | undefined;
+  /** What the router answers to a write instead of storing it (`undefined`: it stores it); an error thrown here loses the answer. */
+  intercept?: (method: string, data: Record<string, unknown>) => { json: unknown } | { status: number } | undefined;
 }
 
 /**
@@ -72,6 +74,7 @@ export function fiberhomeProRouter(opts: ProRouterOptions = {}) {
   let current = "";
   let loggedIn = false;
   let nextRow = 1;
+  let nextSent = 50;
   const encrypting = opts.encrypt !== false;
   const token = opts.token ?? FIBERHOME_PRO_TOKEN;
   const state = {
@@ -117,6 +120,8 @@ export function fiberhomeProRouter(opts: ProRouterOptions = {}) {
     [PRO.mode]: "3",
     [PRO.endc]: "3",
     [PRO.airplane]: "0",
+    [PRO.roaming]: "0",
+    [PRO.data]: "1",
     [PRO.wanStatus]: "Connected",
     [PRO.wanDevice]: "InternetGatewayDevice.WANDevice.1.",
     ...opts.nodes,
@@ -127,11 +132,18 @@ export function fiberhomeProRouter(opts: ProRouterOptions = {}) {
     // The firmware refuses to have both kinds of lock on
     if (value === "1" && ((path === PRO.bandSwitch && nodes[PRO.cellSwitch] === "1") || (path === PRO.cellSwitch && nodes[PRO.bandSwitch] === "1"))) return false;
     const message = Number(/SMS_RecvMsg\.(\d+)\.isOpened$/.exec(path)?.[1]);
+    if (path === PRO.data) nodes[PRO.wanStatus] = value === "1" ? "Connected" : "Disconnected";
     if (Number.isNaN(message)) nodes[path] = value;
     else for (const messages of Object.values(state.sms)) for (const m of messages) if (!m.sent && m.node === message) m.opened = true;
     return true;
   };
   const write = (method: string, data: Record<string, unknown>): boolean => {
+    if (method === "send_msg") {
+      const messages = (state.sms[String(data["recv_number"])] ??= []);
+      messages.push({ node: nextSent++, sent: true, opened: true, text: String(data["content"]), time: "2026-11-11 09:00:00" });
+      return true;
+    }
+    if (method === "do_cmd_web") return true;
     if (method === "set_single_by_xmlnode") return store(bare(String(data["url"])), String(data["value"]));
     if (method === "set_value_by_xmlnode") {
       const values = data["value"] as Record<string, unknown>;
@@ -183,11 +195,15 @@ export function fiberhomeProRouter(opts: ProRouterOptions = {}) {
     if (body.ajaxmethod === "get_value_by_xmlnode") return reply(Object.fromEntries(Object.entries(data).map(([name, path]) => [name, nodes[bare(String(path))] ?? ""])));
     if (body.ajaxmethod === "get_xml_childnode_value") return reply({ data: data["url"] === PRO.cells ? state.rows : [] });
     if (body.ajaxmethod === "get_sms_data") return reply(smsData());
-    if (!["set_value_by_xmlnode", "set_single_by_xmlnode", "add_set_xmlnode", "del_xmlnode"].includes(body.ajaxmethod)) return reply({});
+    if (!["send_msg", "do_cmd_web", "set_value_by_xmlnode", "set_single_by_xmlnode", "add_set_xmlnode", "del_xmlnode"].includes(body.ajaxmethod)) return reply({});
     state.writes.push({ method: body.ajaxmethod, data });
     const instead = opts.intercept?.(body.ajaxmethod, data);
-    return reply(instead ? instead.json : { success: write(body.ajaxmethod, data) ? "true" : "false" });
+    if (instead && "status" in instead) return { status: instead.status, text: "" };
+    if (instead) return reply(instead.json);
+    const done = write(body.ajaxmethod, data);
+    // A sent message is answered with `result`, a node written with `success`
+    return reply(body.ajaxmethod === "send_msg" ? { result: "0" } : { success: done ? "true" : "false" });
   });
   const client = new DriverCpeClient({ protocol: fiberhomeProtocol, cpeUrl: FIBERHOME_URL, cpeUsername: "admin", cpePassword: FIBERHOME_PASSWORD, fetchImpl: mock.fetchImpl, requestTimeoutMs: 2000 });
-  return { mock, state, nodes, addRow, client };
+  return { mock, state, nodes, addRow, store: write, client };
 }

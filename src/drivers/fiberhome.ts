@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { CpeControlValidationError } from "../control-error.ts";
-import { CpeAnswerFormatError, CpeApiError } from "../session-errors.ts";
+import { CpeAnswerFormatError, CpeApiError, CpeTransportError } from "../session-errors.ts";
 import type { NetworkMode } from "../cellular.ts";
 import { SectionUnavailableError } from "../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../device-access.ts";
@@ -10,13 +10,13 @@ import { ALL_LTE_BANDS, bandsToList, checkCellLock, checkLockBands, listToBands 
 import { neighbourOf, ratOf, ratOfChannel } from "./cells.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, signedInElsewhere, wrongPassword } from "./login.ts";
-import { acceptedLockStep, noteSent, sameBands, settleBandLock, settleCellLock, settleCellLocks, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, awaitConnection, noteSent, sameBands, settleBandLock, settleCellLock, settleCellLocks, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { countListed, dateOfParts, settleSmsListing, storedIndices, wireMessage } from "./sms.ts";
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, jsonAnswer, parseJsonText } from "../protocols/transport.ts";
 import { type FormReadBack, type FormsResult, formsInOrder, sendInForms, tookForm } from "./write-forms.ts";
-import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverSmsSendOptions, DriverSmsSendOutcome, DriverTelemetry } from "./types.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverSmsSendOptions, DriverSmsSendOutcome, DriverTelemetry } from "./types.ts";
 import {
   arfcnOf,
   bandOf,
@@ -68,8 +68,8 @@ import {
  * the one `is_encrypt` hands out under the series' fixed RSA key (`FIBERHOME_PRO_RSA_KEY`), else the
  * one on record (`FIBERHOME_PRO_TOKEN`); the key is tried on a login-free call before any password
  * goes out, and a firmware whose key neither opens gets no password at all. FengSui reads its signal,
- * temperature and traffic nodes, lists SMS and marks it read, and writes the locks, the network mode and airplane mode by the
- * nodes its own page writes (`PRO_SETTINGS`), read back by the same nodes. Its identification says
+ * temperature and traffic nodes, lists SMS, marks it read and sends it (`send_msg`), restarts it
+ * (`do_cmd_web`), and writes the locks, the network mode, airplane mode, data roaming and mobile data by the nodes its own page writes (`PRO_SETTINGS`), read back by the same nodes. Its identification says
  * `variant: "pro"`, so the write gate goes by the Pro series' facts
  * (`ROUTER_FAMILY_FACTS.fiberhome.variants`) and offers nothing else; its session refuses the rest as
  * well, should it get there.
@@ -175,6 +175,13 @@ export function checkFiberhomeSmsText(content: string): void {
 /** The encoding `send_msg` names for a text: the text itself goes out as it is either way. */
 function smsEncodingOf(content: string): "GSM_8BIT" | "GSM_UCS2" {
   return /^[\x20-\x7e]*$/.test(content) ? "GSM_8BIT" : "GSM_UCS2";
+}
+
+/** Whether a later listing has a sent message to this number with this text that `before` did not have. */
+function newlySent(phone: string, content: string, before: ReadonlyArray<FiberhomeConversation>): (after: ReadonlyArray<FiberhomeConversation>) => boolean {
+  const same = (m: SmsWireMessage): boolean => m.direction === "out" && m.phone === phone && m.content === content;
+  const known = new Set(before.flatMap((c) => c.messages).filter(same).map((m) => m.index));
+  return (after) => after.flatMap((c) => c.messages).some((m) => same(m) && !known.has(m.index));
 }
 
 /** A conversation's sender as the delete command may be handed it (the router puts it into a command line as well). */
@@ -325,13 +332,23 @@ async function proSessionId(http: LanHttp): Promise<string> {
 /** How a Pro router wants its calls: encrypted with the token (`token`), or plain (`null`). */
 type ProCipher = { token: string } | null;
 
-/** One Pro call with a fresh session id, encrypted the way the router said; the answer as JSON. */
-async function proCall(http: LanHttp, cipher: ProCipher, path: string, method: string, dataObj: Record<string, unknown> | null): Promise<unknown> {
+/** The router answered a call with an HTTP error: it did not take the request. */
+class ProHttpError extends CpeAnswerFormatError {}
+
+/** Socket errors that say the request never reached the router. */
+const NEVER_ARRIVED: ReadonlySet<string> = new Set(["ECONNREFUSED", "EHOSTUNREACH", "EHOSTDOWN", "ENETUNREACH", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_CONNECT_TIMEOUT"]);
+
+/**
+ * One Pro call with a fresh session id, encrypted the way the router said; the answer as JSON.
+ * `onWire` is told when the call itself goes out, after the request for its session id.
+ */
+async function proCall(http: LanHttp, cipher: ProCipher, path: string, method: string, dataObj: Record<string, unknown> | null, onWire?: () => void): Promise<unknown> {
   const sessionid = await proSessionId(http);
   const key = cipher ? fiberhomeProKey(sessionid, cipher.token) : null;
   const plain = JSON.stringify({ dataObj, ajaxmethod: method, sessionid });
+  onWire?.();
   const res = await http.request({ method: "POST", path, query: [["_", String(Date.now())]], body: key ? fiberhomeProEncrypt(plain, key) : plain, contentType: "application/json; charset=utf-8", headers: { "X-Requested-With": "XMLHttpRequest" }, referer: "/main.html" });
-  if (res.status < 200 || res.status >= 300) throw new CpeAnswerFormatError(`${method}: HTTP ${res.status}`);
+  if (res.status < 200 || res.status >= 300) throw new ProHttpError(`${method}: HTTP ${res.status}`);
   const text = fiberhomeProDecrypt(res.text, key);
   if (text === null) throw new CpeAnswerFormatError(`${method}: an answer this session cannot read`);
   return text.trim() === "" ? {} : parseJsonText(text, method);
@@ -383,6 +400,21 @@ const PRO_SETTINGS = {
   NRLockBAND: "X_FH_MobileNetwork.NetworkSettings.NRLockBAND",
   networkMode: "X_FH_MobileNetwork.NetworkSettings.NetworkMode",
   ENDC: "X_FH_MobileNetwork.NetworkSettings.ENDC",
+} as const;
+
+/** `NetworkMode` for 3G alone, the one mode of the page FengSui's lock modes (`MODES`) have no place for. */
+const WCDMA_ONLY = "4";
+/** The modes the Pro page's own node takes. */
+const PRO_MODES: ReadonlyArray<NetworkMode> = ["auto", "nr_sa", "nr_nsa", "lte", "wcdma"];
+
+/** Whether data may be used while roaming. */
+const PRO_ROAMING = "X_FH_MobileNetwork.NetworkSettings.RoamingEnable";
+
+/** The cellular WAN connection's switch, written under its full path as the record has it, and what is read beside it. */
+const PRO_DATA = {
+  Enable: "InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Enable",
+  airplaneOn: "X_FH_MobileNetwork.NetworkSettings.airplan_on",
+  ConnectionStatus: "WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ConnectionStatus",
 } as const;
 
 /** A temperature the Pro nodes give in thousandths of a degree. */
@@ -491,11 +523,6 @@ export function parseFiberhomeProTelemetry(raw: Record<string, unknown>, scc: un
   };
 }
 
-/** What FengSui has not built for the Pro series: refused in its session, before anything is sent. */
-function proNotBuilt(what: string): CpeControlValidationError {
-  return new CpeControlValidationError(`FengSui cannot ${what} a FiberHome Pro router yet; nothing was sent`);
-}
-
 class FiberhomeProSession implements DriverSessionHandle {
   readonly singleCellSlot = true;
   readonly family = FAMILY;
@@ -568,6 +595,29 @@ class FiberhomeProSession implements DriverSessionHandle {
     checkNodeWrite(await this.#call(method, dataObj), method);
   }
 
+  /**
+   * A command whose repeat would do harm (an SMS, a reboot): sent once, a refusal reported. Where its
+   * answer is lost after it went out, the router may well have taken it, so that is not an error.
+   */
+  async #command(check: WriteCheck, method: string, dataObj: Record<string, unknown>): Promise<void> {
+    this.#guard();
+    noteSent(check, FAMILY, method);
+    let out = false;
+    let answer: unknown;
+    try {
+      answer = await proCall(this.#http, this.#cipher, PRO_WEB, method, dataObj, () => {
+        out = true;
+      });
+    } catch (err) {
+      const refused = err instanceof ProHttpError || (err instanceof CpeTransportError && (err.redirected || (err.causeCode !== null && NEVER_ARRIVED.has(err.causeCode))));
+      if (!out || refused) throw err;
+      return;
+    }
+    // Some firmware says `true` where another says `0`
+    if (isPlainObject(answer) && /^true$/i.test(textOf(answer["result"]) ?? "")) return;
+    checkNodeWrite(answer, method);
+  }
+
   /** Read back after a write, a second time where the setting does not show yet; nothing is sent again. */
   async #readBack<T>(read: () => Promise<T | null>, shows: (state: T) => boolean): Promise<T | null> {
     const first = await read().catch(() => null);
@@ -606,18 +656,52 @@ class FiberhomeProSession implements DriverSessionHandle {
 
   /** The cellular settings the page keeps as nodes, each read back by its node. */
   readonly cellular: DriverCellular = {
-    read: async () => ({ networkMode: cellularModeOf(await this.#settings()) }),
+    read: async () => {
+      const answer = await this.#call("get_value_by_xmlnode", { ...PRO_SETTINGS, RoamingEnable: PRO_ROAMING }, "cellular settings");
+      if (!isPlainObject(answer)) throw new CpeAnswerFormatError("get_value_by_xmlnode: not an object");
+      return { networkMode: cellularModeOf(answer), networkModes: [...PRO_MODES], dataRoaming: switchOf(answer["RoamingEnable"]) };
+    },
+    setRoaming: async (enabled, check) => {
+      await this.#write(check, "set_single_by_xmlnode", { url: PRO_ROAMING, value: enabled ? "1" : "0" });
+      const after = await this.#readBack(async () => switchOf(fieldOf(await this.#call("get_value_by_xmlnode", { RoamingEnable: PRO_ROAMING }), "RoamingEnable")), (on) => on === enabled);
+      settleCheck(check, after === null ? null : after === enabled);
+    },
     setNetworkMode: async (mode, check) => {
-      if (!Object.hasOwn(MODES, mode)) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
-      await this.#writeMode(check, mode as DriverNetworkMode);
-      const after = await this.#readBack(() => this.#settings(), (settings) => fiberhomeModeOf(settings) === mode);
-      settleCheck(check, after === null ? null : fiberhomeModeOf(after) === mode);
+      if (!PRO_MODES.includes(mode)) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
+      // 3G alone: how 5G attaches says nothing there, so that node stays as it is
+      if (mode === "wcdma") await this.#write(check, "set_single_by_xmlnode", { url: PRO_SETTINGS.networkMode, value: WCDMA_ONLY });
+      else await this.#writeMode(check, mode as DriverNetworkMode);
+      const after = await this.#readBack(() => this.#settings(), (settings) => cellularModeOf(settings) === mode);
+      settleCheck(check, after === null ? null : cellularModeOf(after) === mode);
     },
     setAirplaneMode: async (enabled, check) => {
       await this.#write(check, "set_single_by_xmlnode", { url: PRO_NODES["airplaneOn"], value: enabled ? "1" : "0" });
       const read = async (): Promise<boolean | null> => fiberhomeAirplaneOf(await this.#call("get_value_by_xmlnode", { airplaneOn: PRO_NODES["airplaneOn"] }));
       const after = await this.#readBack(read, (on) => on === enabled);
       settleCheck(check, after === null ? null : after === enabled);
+    },
+  };
+
+  /** The cellular connection's own switch, with what goes with it: airplane mode and whether the connection is up. */
+  async #dataLink(): Promise<{ enabled: boolean | null; airplane: boolean | null; connected: boolean | null }> {
+    const answer = await this.#call("get_value_by_xmlnode", { ...PRO_DATA }, "mobile data");
+    // Its own word, wherever the traffic goes at the moment
+    return { enabled: switchOf(fieldOf(answer, "Enable")), airplane: fiberhomeAirplaneOf(answer), connected: proConnectedOf({ ConnectionStatus: fieldOf(answer, "ConnectionStatus") }) };
+  }
+
+  /**
+   * Mobile data: the `Enable` node of the cellular WAN connection. It is read first: a router that says
+   * nothing there keeps its cellular connection elsewhere, and nothing is written to it.
+   */
+  readonly data: DriverDataLink = {
+    enabled: async () => (await this.#dataLink()).enabled,
+    set: async (enabled, check, wait) => {
+      const before = await this.#dataLink();
+      if (before.enabled === null) throw new CpeControlValidationError("The router did not say whether mobile data is on: nothing was sent");
+      if (before.airplane === true) throw new CpeControlValidationError("Airplane mode is on: switch it off before changing mobile data. Nothing was sent");
+      await this.#write(check, "set_single_by_xmlnode", { url: PRO_DATA.Enable, value: enabled ? "1" : "0" });
+      if (!enabled) await awaitConnection(async () => (await this.#dataLink()).connected, false, wait);
+      settleDataSwitch(check, enabled, await this.#readBack(async () => (await this.#dataLink()).enabled, (on) => on === enabled));
     },
   };
 
@@ -638,15 +722,26 @@ class FiberhomeProSession implements DriverSessionHandle {
    */
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
     const t = checkCellLock(target);
+    settleCellLock(check, t, await this.#lockCells([t], check));
+  }
+
+  /** Several candidates, a row each: the router picks among the cells in its table. */
+  async setCellLocks(targets: ReadonlyArray<DriverCellLockTarget>, check: WriteCheck): Promise<void> {
+    const checked = targets.map((target) => checkCellLock(target));
+    settleCellLocks(check, checked, await this.#lockCells(checked, check));
+  }
+
+  /** The table replaced by these cells and its switch on; the locks as read back, `null` where the router did not say. */
+  async #lockCells(targets: ReadonlyArray<DriverCellLockTarget>, check: WriteCheck): Promise<DriverLockState | null> {
     const before = await this.lockState();
     if (before.lteBands !== "all" || before.nrBands !== "all") throw new CpeControlValidationError("This router cannot lock a cell while bands are locked: unlock the bands first");
     const stood = await this.#cellPlace();
-    const wanted: CellPlace = { enabled: true, cells: [{ act: actOf(t.rat), arfcn: String(t.arfcn), pci: String(t.pci), row: null }] };
+    const wanted: CellPlace = { enabled: true, cells: targets.map((t) => ({ act: actOf(t.rat), arfcn: String(t.arfcn), pci: String(t.pci), row: null })) };
     const put = (place: CellPlace, form?: RowForm): Promise<void> => putCellRows(() => this.#cellPlace(), (method, data) => this.#write(check, method, data), place, form);
     const sent = await sendInForms<CellPlace, RowForm>({
       endpoint: `${FAMILY}:add_set_xmlnode`,
       check,
-      forms: formsInOrder(check, "pro-cell-lock", (["text", "number"] as const).map((name) => ({ name, send: () => put(wanted, name), took: (place: CellPlace) => samePlace(place, wanted) }))),
+      forms: formsInOrder(check, "pro-cell-lock", (["text", "number"] as const).map((name) => ({ name, send: () => put(wanted, name), took: (place: CellPlace) => samePlace(inOrder(place), inOrder(wanted)) }))),
       onForm: tookForm(check, "pro-cell-lock"),
       read: () => this.#cellPlace().catch(() => null),
       unchanged: (place) => samePlace(place, stood),
@@ -654,7 +749,7 @@ class FiberhomeProSession implements DriverSessionHandle {
       restore: () => put(stood),
       settle: { reads: 2, pause: () => this.#http.sleep(NODE_SHOWS_MS) },
     });
-    settleCellLock(check, t, sent.took === null ? null : { ...before, ...cellStatesOf(sent.state) });
+    return sent.took === null ? null : { ...before, ...cellStatesOf(sent.state) };
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
@@ -676,13 +771,24 @@ class FiberhomeProSession implements DriverSessionHandle {
     settleUnlock(check, await this.#readBack(() => this.lockState(), off), { nr: true, mode: resetMode, cells });
   }
 
-  async reboot(): Promise<void> {
-    throw proNotBuilt("reboot");
+  /**
+   * `REBOOT_WEB`, once, as the page does after an update: it has the router store its traffic counters
+   * first, and restarts it whatever that says. A connection that drops is the router going down.
+   */
+  async reboot(check: WriteCheck): Promise<void> {
+    this.#guard();
+    noteSent(check, FAMILY, "do_cmd_web", true);
+    await this.#call("do_cmd_web", { key: "RECORD_MESSAGE_WEB" }).catch(() => undefined);
+    await this.#command(check, "do_cmd_web", { key: "REBOOT_WEB" });
+    settleRestart(check);
+    // The router goes down now: nothing else is sent in this session
+    this.#open = false;
   }
 
-  /** SMS as the Pro page reads it: the listing and marking read are on record; sending and deleting are not. */
+  /** SMS as the Pro page reads and writes it: the listing, marking read and sending are on record; deleting is not. */
   readonly sms: DriverSms = {
     keepsSent: true,
+    send: (phone, content, check, options) => this.#smsSend(phone, content, check, options),
     list: async () => (await this.#smsConversations()).flatMap((c) => c.messages),
     counters: async (listed) => countListed(listed ?? (await this.#smsConversations()).flatMap((c) => c.messages), 0, { unread: true }),
     markRead: (indices, check) => this.#smsMarkRead(indices, check),
@@ -692,6 +798,16 @@ class FiberhomeProSession implements DriverSessionHandle {
     const answer = await this.#call("get_sms_data", null);
     if (!isPlainObject(answer)) throw new CpeAnswerFormatError("get_sms_data: not an object");
     return parseFiberhomeSms(answer);
+  }
+
+  /** `send_msg`, once. The router names no message it took, so the listing after it says whether it went out. */
+  async #smsSend(phone: string, content: string, check: WriteCheck, options: DriverSmsSendOptions): Promise<DriverSmsSendOutcome> {
+    checkFiberhomeSmsText(content);
+    const isNew = newlySent(phone, content, await this.#smsConversations());
+    await this.#command(check, "send_msg", { recv_number: phone, encode_schema: smsEncodingOf(content), content });
+    options.onAccepted();
+    const after = await this.#readBack(() => this.#smsConversations(), isNew);
+    return { state: after !== null && isNew(after) ? "sent" : "unconfirmed", code: null };
   }
 
   async #smsMarkRead(indices: ReadonlyArray<number>, check: WriteCheck): Promise<void> {
@@ -956,7 +1072,7 @@ export function fiberhomeModeOf(network: Record<string, unknown>): DriverNetwork
 
 /** The mode as the cellular settings show it: also 3G alone (`networkMode` `4`), which FengSui reads and does not set. */
 function cellularModeOf(network: Record<string, unknown>): NetworkMode | null {
-  return textOf(network["networkMode"]) === "4" ? "wcdma" : fiberhomeModeOf(network);
+  return textOf(network["networkMode"]) === WCDMA_ONLY ? "wcdma" : fiberhomeModeOf(network);
 }
 
 /** `app_get_airplane`: `airplaneOn` `1` the radio is off (airplane mode), `0` on (notes library A, table 3). */
@@ -1052,6 +1168,12 @@ function singlePlace(answer: Record<string, unknown>): CellPlace {
   // A lock that is on and names its cell but not its radio is read as a list's row without one is
   const unnamed = act === null && enabled === true && cell.arfcn !== "" && cell.arfcn !== "0";
   return { enabled, cells: act === "1" || act === "2" || unnamed ? [cell] : [] };
+}
+
+/** The place with its cells by channel and PCI: candidates are the same whatever order the router lists them in. */
+function inOrder(place: CellPlace): CellPlace {
+  const key = (cell: StoredCell): number => (intOf(cell.arfcn) ?? 0) * 10_000 + (intOf(cell.pci) ?? 0);
+  return { ...place, cells: [...place.cells].sort((a, b) => key(a) - key(b)) };
 }
 
 /** The same cells in the same order: a radio only one of the two names is not a difference. */
@@ -1436,15 +1558,13 @@ class FiberhomeSession implements DriverSessionHandle {
    */
   async #smsSend(phone: string, content: string, check: WriteCheck, options: DriverSmsSendOptions): Promise<DriverSmsSendOutcome> {
     checkFiberhomeSmsText(content);
-    const same = (m: SmsWireMessage): boolean => m.direction === "out" && m.phone === phone && m.content === content;
-    const before = new Set((await this.#smsConversations()).flatMap((c) => c.messages).filter(same).map((m) => m.index));
+    const isNew = newlySent(phone, content, await this.#smsConversations());
     this.#guard();
     noteSent(check, FAMILY, "send_msg");
     await web(this.#http, "send_msg", { recv_number: phone, encode_schema: smsEncodingOf(content), content });
     options.onAccepted();
     const after = await this.#smsConversations().catch(() => null);
-    const stored = after?.flatMap((c) => c.messages).some((m) => same(m) && !before.has(m.index)) === true;
-    return { state: stored ? "sent" : "unconfirmed", code: null };
+    return { state: after !== null && isNew(after) ? "sent" : "unconfirmed", code: null };
   }
 
   /** A received message is opened by its node (`SMS_Recv.SMS_RecvMsg.<n>.isOpened`); sent ones have nothing to mark. */

@@ -181,4 +181,19 @@ describe("tp-link deco: a session", () => {
       await fx.cleanup();
     }
   });
+
+  it("checks the form in the write's own session when the router was not identified in this run", async () => {
+    const { mock, forms } = decoRouter();
+    const fx = daemonOn("tplink", mock.fetchImpl, TPLINK_URL, TPLINK_PASSWORD);
+    try {
+      // Another line's model stored by mistake, whose interface has a band lock: the session's own identification says Deco
+      fx.core.scheduler.device.remember("Archer MR600", "1.0");
+      fx.core.scheduler.device.noteVariant("Archer MR600", null);
+      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1] }), (err: unknown) => err instanceof DeviceReadOnlyError && err.feature === "bandLock");
+      assert.equal(fx.core.scheduler.device.variant, "deco");
+      assert.deepEqual(forms.filter((f) => f.body["operation"] !== "read" && f.form !== "system logout"), [], "nothing but the login and the identification");
+    } finally {
+      await fx.cleanup();
+    }
+  });
 });

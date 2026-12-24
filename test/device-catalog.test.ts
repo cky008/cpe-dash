@@ -215,7 +215,7 @@ describe("the supported devices guide page", () => {
     // Done in part: reboot without redial is △, and the note says which part
     const zh = supportedDevicesSection("zh-CN");
     assert.equal(marksOf(zh, "fiberhome", "LG6121F")?.[6], "△");
-    assert.match(zh.split('<a id="brand-fiberhome"></a>')[1]?.split('<a id="brand-')[0] ?? "", /- △ 「重启与重拨」：只有重启，重拨烽燧在这里还没有做（除 LG6851F 外的全部型号）。/);
+    assert.match(zh.split('<a id="brand-fiberhome"></a>')[1]?.split('<a id="brand-')[0] ?? "", /- △ 「重启与重拨」：只有重启，重拨烽燧在这里还没有做（这一节的全部型号）。/);
     assert.equal(marksOf(zh, "pinsu", "R200C")?.[6], "?/△", "Pinsu redials where its firmware has the mobile data switch");
     // Never — for "not done yet": only where the hardware is missing (a battery) or a report says the router lacks it
     const battery = 2 + FEATURE_COLUMNS.findIndex((module) => module.features.includes("battery"));
@@ -328,8 +328,8 @@ describe("the supported devices guide page", () => {
 
   it("marks a model speaking another form of its brand's interface by what that form has, and gives it that form's facts alone", () => {
     const en = supportedDevicesSection("en");
-    // The Pro series: signal (△: the key on record), SMS read ? and marking read △, the locks and airplane mode from public records ?, the network mode without operator choice △; the rest stays empty
-    assert.deepEqual(marksOf(en, "fiberhome", "LG6851F"), ["△", "", "", "?/△", "?", "?", "", "", "", "", "", "", "?", "△", "", "", ""]);
+    // The Pro series: signal (△: the key on record), SMS read ? and marking read △, the locks and airplane mode from public records ?, the restart without a redial and the network mode without operator choice △, mobile data ?, of the data settings roaming alone △; the rest stays empty
+    assert.deepEqual(marksOf(en, "fiberhome", "LG6851F"), ["△", "", "", "?/△", "?", "?", "△", "?", "", "", "", "", "?", "△", "△", "", ""]);
     assert.deepEqual(marksOf(en, "fiberhome", "LG6121F")?.slice(0, LEGACY), ["?", "?", "", "△", "?", "?", "△", "", "", "", ""]);
     const pro = ROUTER_FAMILY_FACTS.fiberhome.variants?.["pro"];
     assert.ok(pro);
@@ -345,7 +345,7 @@ describe("the supported devices guide page", () => {
     assert.ok(row.notes.some((n) => n.en.startsWith("FiberHome's Pro series")));
     assert.ok(!row.notes.some((n) => n.en.includes("whole conversation")));
     // The row of the router in use follows the form its driver reported, listed or not
-    assert.deepEqual(deviceSupportRow("fiberhome", "LG9999", { variant: "pro" }).modules.map((m) => m.mark), ["△", "", "", "?/△", "?", "?", "", "", "", "", "", "", "?", "△", "", "", ""]);
+    assert.deepEqual(deviceSupportRow("fiberhome", "LG9999", { variant: "pro" }).modules.map((m) => m.mark), ["△", "", "", "?/△", "?", "?", "△", "?", "", "", "", "", "?", "△", "△", "", ""]);
     assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: null }).modules[4]?.mark, "?", "its driver found the family's own form");
     assert.equal(deviceSupportRow("fiberhome", "LG6121F", { variant: "elsewhere" }).modules[4]?.mark, "?", "a form the family does not have");
     // NRadio's first generation has none of what NROS 2 brought; a model on record with it goes by what its driver reports

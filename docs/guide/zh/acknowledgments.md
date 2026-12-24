@@ -193,13 +193,15 @@ order: 23
 
 感谢 [ERDF59/Cmodem-APP](https://github.com/ERDF59/Cmodem-APP)：烽燧为烽火路由器的登录应答、锁小区与短信编码做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
-感谢 [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager)：烽燧为烽火路由器的锁小区、辅载波与 Pro 系列的锁频段、锁小区、网络制式、飞行模式做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager)：烽燧为烽火路由器的锁小区、辅载波与 Pro 系列的锁频段、锁小区、网络制式、飞行模式、数据漫游做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
-感谢 [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan)：烽燧为烽火路由器的辅载波、网络制式（含 Pro 系列）与 Pro 系列的锁频段做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan)：烽燧为烽火路由器的辅载波、网络制式（含 Pro 系列）与 Pro 系列的锁频段、移动数据开关、数据漫游做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [msojocs/fiberhome-LG6121F-inspection](https://github.com/msojocs/fiberhome-LG6121F-inspection)：烽燧为烽火路由器的路由器各项设置的名字做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
-感谢 viacairn 在 GitHub 上公开的 LG6851F 客户端：烽燧为烽火路由器 Pro 系列的 5G 读数、联网状态、锁频段、锁小区、飞行模式和短信编码做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 viacairn 在 GitHub 上公开的 LG6851F 客户端：烽燧为烽火路由器 Pro 系列的 5G 读数、联网状态、锁频段、锁小区、飞行模式、移动数据开关、短信编码和发短信做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [libo0118/fiberhome-cpe-monitor](https://github.com/libo0118/fiberhome-cpe-monitor)：烽燧为烽火 Pro 系列的发短信和重启做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 Hdyos123 在 GitHub 上公开的 LG6121F 客户端：烽燧为烽火路由器的短信编码做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 

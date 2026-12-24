@@ -2165,3 +2165,32 @@ MC8020 的 PCI 和小区号仍按十六进制读。按十六进制超出范围�
 烽燧的做法：发之前看剩余次数，剩 2 次或更少不发，正在倒计时不发；`result` 不是 `0`、应答读不懂、或调用被拒，都记为被拒，之后不再向这台路由器发这次登录，直到换了密码、重新保存连接、型号或固件名变了、或烽燧重启。被拒之后再读一次剩余次数，少了就在写入记录里记成密码不对（`dev-login-password-…`），没少或读不到记成 `dev-login-refused-…`。没有应答的不记，这次会话里也不再发。射频写入在每种情况下都照常发出。
 
 没有把握的：开发者登录和普通登录是不是共用一个次数，没有资料写明；偶发的拒绝也会被记住，要再试一次得重新保存连接或重启烽燧。
+
+## 56. 烽火 Pro 系列：发短信、重启、只用 3G、移动数据、数据漫游和多个候选小区（2026-12-24）
+
+依据公开资料，未在真机上验证。除重启外都只用 `POST /fh_api/tmp/FHAPIS`，重启也在这个地址。来源：
+
+- viacairn 的 LG6851F 客户端（固件 RP0112），提交 `df2fb091b4`，Apache-2.0。
+- [libo0118/fiberhome-cpe-monitor](https://github.com/libo0118/fiberhome-cpe-monitor)，提交 `3604cdca5d`，MIT；自述在 LG6851F / RP0112 的 `/fh_api/` 上实测。
+- [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager)，提交 `a6d805c04b`，自有许可条款；通过路由器自己的网页调用（LG6851F）。
+- [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan)，提交 `7ca2ef757f`，MIT；LG6121F，不是 Pro。
+- [msojocs/fiberhome-LG6121F-inspection](https://github.com/msojocs/fiberhome-LG6121F-inspection)，提交 `755c730d64`；LG6121F 自己的网页脚本，不是 Pro。
+
+| 能力 | 请求 | 回读 | 来源 |
+| :--- | :--- | :--- | :--- |
+| 发短信 | `send_msg` `{recv_number, encode_schema, content}`，`encode_schema` 是 `GSM_8BIT` 或 `GSM_UCS2` | `get_sms_data` 里多出一条同号码同正文的已发短信，最多看两次（隔 800 ms） | Pro 两处独立：viacairn、libo0118 |
+| 重启 | `do_cmd_web` `{key: "RECORD_MESSAGE_WEB"}`（让路由器先存流量计数），再 `do_cmd_web` `{key: "REBOOT_WEB"}` | 无；由轮询判断 | Pro 一处：libo0118；LG6121F 自己的网页脚本（msojocs）在升级之后发同样两条，顺序相同 |
+| 只用 3G | `set_single_by_xmlnode` `X_FH_MobileNetwork.NetworkSettings.NetworkMode` = `4` | 同一节点，最多两次 | Pro 一处：0dayfa；LG6121F 一处：ronglongliu |
+| 数据漫游 | `set_single_by_xmlnode` `X_FH_MobileNetwork.NetworkSettings.RoamingEnable` = `1` / `0` | 同一节点，最多两次 | Pro 一处：0dayfa；LG6121F 的节点表（ronglongliu、msojocs）有同名节点 |
+| 移动数据 | `set_single_by_xmlnode` `InternetGatewayDevice.WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.Enable` = `1` / `0` | 同一节点，最多两次；关闭时先等 `ConnectionStatus` 变成断开（最多问 8 次，间隔 1 秒） | Pro 一处：viacairn；LG6121F 一处：ronglongliu（路径不带 `InternetGatewayDevice.`） |
+| 多个候选小区 | `add_set_xmlnode` 每个小区一行，写进 `X_FH_MobileNetwork.LockCellList.LockCell.`，最后开 `LockEnable` | 整张表和开关，不看行的先后 | Pro 两处：viacairn（最多 20 行）、0dayfa（同一张表） |
+
+说明：
+
+- `encode_schema` 的界线两处不同：viacairn 是非 ASCII 就用 `GSM_UCS2`，libo0118 是码位到 1000 才用。烽燧和烽火其他型号一样，非 ASCII 就用 `GSM_UCS2`；`À` 这类字母两处写法不同。
+- 重启另有一种写法：0dayfa 的 `device_reboot`（不带数据）；viacairn 用的也是它，并写明出自 0dayfa，不算独立。重启不能换着写法试，只选了 libo0118 那一种。
+- `NetworkMode` = `4` 时没有记录说 `ENDC` 该写什么，所以不动它。
+- viacairn 在飞行模式开着时不改移动数据，烽燧照做；它先找出蜂窝连接在哪个 WAN 服务下，烽燧固定用第一个，读不到 `0` / `1` 就不写。
+- **没有实现：删除短信**（以上来源里没有 Pro 的写法）。**没有实现：外置天线**（`AntennaOutterSwitch_Type` 的取值两处对不上：0dayfa 是 `1` = N77、`2` = N78；viacairn 是 `0` = 自动、`1` = N41、`2` = N78 / N77）。
+- 移动数据固定写蜂窝那个 WAN 设备下的第一个连接。要是某台路由器的上网连接不在第一个，而这个节点又答 `0` / `1`，开关会落在别的连接上：请测试的人留意。
+- 没有把握的：`REBOOT_WEB` 在别的固件上不起作用时，烽燧不会换另一种写法；路由器的短信列表里号码不带国家代码时，每次发送都会显示「未确认」，其实发出去了；没有资料显示「只用 3G」在 LG6851F 上真的能用，只在它的取值表里有这个编号。
