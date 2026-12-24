@@ -302,11 +302,15 @@ describe("local network drafts on a phone", () => {
       await page.evaluate(`(() => {
         const send = window.fetch;
         window.missingLists = false;
+        window.haveLists = false;
         window.listRefreshes = 0;
         window.fetch = async (...request) => {
           const result = await send(...request);
           const path = new URL(result.url).pathname;
-          if (path === "/api/access-control" && !(await result.clone().json()).accessControl) window.missingLists = true;
+          if (path === "/api/access-control") {
+            if ((await result.clone().json()).accessControl) window.haveLists = true;
+            else window.missingLists = true;
+          }
           if (path === "/api/access-control/refresh") window.listRefreshes++;
           return result;
         };
@@ -324,6 +328,9 @@ describe("local network drafts on a phone", () => {
       assert.equal(!!monitor.getCachedAccessControl(), false);
       await page.waitUntil("window.missingLists", "no access list for new router yet", 3500);
       await refresh({ ignoreCooldown: true });
+      // The lists reach the page by the stream, and the page then asks which devices it must not block. Opened before
+      // that, the panel would read the lists itself, as it should, and that read is not what this test is about
+      await page.waitUntil("window.haveLists", "the new router's lists reaching the page", 3500);
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
       await page.waitUntil(accessShown, "device lists");
       const add = "[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Add window')";
