@@ -7,7 +7,7 @@ import { MCP_TOOLS, type ToolHandlers, operationFeatures, providerOperation, run
 
 /**
  * MCP tools for the cellular settings (`src/cellular.ts`): one read, and a write per setting. Every
- * write needs `confirm: true`, `MCP_ALLOW_MUTATIONS` and the token's `control` permission, goes
+ * write needs `confirm: true` and the token's `control` permission, goes
  * through `CpeControlService` like the REST route of the same setting, and shows only on a router
  * whose write gate has its feature open. A USSD answer and the names a scan finds are an operator's
  * text: their results say so. A PIN and a USSD code pass through and are kept nowhere.

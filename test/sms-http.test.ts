@@ -83,7 +83,7 @@ async function createSmsHttpFixture(opts: { smsEnabled?: boolean; mock?: MockSms
     settings,
     core,
     sseBus,
-    mcpServer: new FengSuiMcpServer({ allowMutations: true, core }),
+    mcpServer: new FengSuiMcpServer({ core }),
     sms: smsEnabled ? sms : null,
     notificationHub: hub,
   });

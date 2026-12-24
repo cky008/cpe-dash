@@ -97,10 +97,9 @@ function mcpFixture(cpe: { fetchImpl: typeof fetch; password: string }) {
   contacts.upsert({ phone: "+353830000001", name: "Friend" });
   const server = new FengSuiMcpServer({
     core,
-    allowMutations: true,
     toolProviders: [
-      new AccessControlMcpTools({ core, allowWrites: true }),
-      new SmsMcpTools({ sms, access: "full", sendPolicy: "known", sendLimitPerHour: 10 }),
+      new AccessControlMcpTools({ core }),
+      new SmsMcpTools({ sms, sendPolicy: "known", sendLimitPerHour: 10 }),
     ],
   });
   let id = 0;
@@ -182,21 +181,20 @@ describe("MCP and the write gate", () => {
     }
   });
 
-  it("keeps router writes hidden and refused when the embedder never says to allow them", async () => {
+  it("keeps router writes hidden and refused for a caller whose token may not change the router", async () => {
     const cpe = createStrictCpe();
     const fx = mcpFixture(cpe);
     try {
-      // MCP_ALLOW_MUTATIONS defaults to false; a server built without the option must not be the exception
       const plain = new FengSuiMcpServer({ core: fx.core });
       const rpc = async (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> =>
-        ((await plain.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), {}, { readOnly: false })).body as JsonRpcSuccessResponse).result as Record<string, unknown>;
+        ((await plain.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), {}, { permissions: ["sms-read", "access", "sms-write"] })).body as JsonRpcSuccessResponse).result as Record<string, unknown>;
       const listed = ((await rpc("tools/list"))["tools"] as Array<{ name: string }>).map((t) => t.name);
       assert.ok(listed.includes("get_cpe_telemetry"));
       for (const write of ["lock_band", "lock_cell", "unlock_rf_locks", "set_security_switches", "set_wifi_and_antenna", "reconnect_cellular", "set_mobile_data", "reboot_cpe"]) {
         assert.ok(!listed.includes(write), `${write} is listed`);
       }
       const refused = (await rpc("tools/call", { name: "reboot_cpe", arguments: { confirm: true } }))["structuredContent"] as Record<string, unknown>;
-      assert.equal(refused["errorCode"], "MUTATIONS_DISABLED");
+      assert.deepEqual([refused["errorCode"], refused["permission"]], ["TOKEN_NOT_PERMITTED", "control"]);
       assert.equal(cpe.stats.writes.length, 0);
     } finally {
       await fx.cleanup();
@@ -238,7 +236,7 @@ describe("MCP and the write gate", () => {
       monitor: { getCachedTopology: () => null },
       scheduler: { device: { skips: () => false } },
     } as unknown as FengSuiCore;
-    const tools = new AccessControlMcpTools({ core, allowWrites: true });
+    const tools = new AccessControlMcpTools({ core });
     const written = await tools.execute("set_device_internet_access", { action: "block", macAddress: "02:00:5E:10:00:03", confirm: true });
     assert.match(String(written["untrustedDataNotice"]), /untrusted/);
   });
@@ -246,7 +244,7 @@ describe("MCP and the write gate", () => {
   it("states in each SMS tool's schema how many messages one call may take", async () => {
     const fx = mcpFixture(createStrictCpe());
     try {
-      const definitions = new SmsMcpTools({ sms: fx.sms, access: "full", sendPolicy: "known", sendLimitPerHour: 10 }).getToolDefinitions();
+      const definitions = new SmsMcpTools({ sms: fx.sms, sendPolicy: "known", sendLimitPerHour: 10 }).getToolDefinitions();
       const uids = (name: string): unknown => definitions.find((t) => t.name === name)?.inputSchema.properties["uids"];
       assert.equal((uids("delete_sms") as { maxItems?: number }).maxItems, 20);
       assert.equal((uids("mark_sms_read") as { maxItems?: number }).maxItems, 50);
@@ -333,7 +331,6 @@ describe("MCP and the write gate", () => {
       // A provider that serves send_ussd without listing it: the server alone checks the call
       const quiet = new FengSuiMcpServer({
         core: fx.core,
-        allowMutations: true,
         toolProviders: [{ getToolDefinitions: () => [], handles: (name) => name === "send_ussd", execute: async (name) => (ran.push(name), { ok: true }) }],
       });
       const call = async (args: Record<string, unknown>): Promise<Record<string, unknown>> =>
@@ -352,7 +349,7 @@ describe("MCP and the write gate", () => {
     const cpe = createStrictCpe();
     const fx = mcpFixture(cpe);
     try {
-      const server = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const server = new FengSuiMcpServer({ core: fx.core });
       const list = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list", params: {} });
       const names = async (opts: Parameters<typeof server.handleHttpMessage>[2]): Promise<string[]> =>
         (((await server.handleHttpMessage(list, {}, opts)).body as JsonRpcSuccessResponse).result as { tools: Array<{ name: string }> }).tools.map((t) => t.name);

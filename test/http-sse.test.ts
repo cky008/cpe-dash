@@ -375,7 +375,6 @@ async function createTestHttpServer(opts: {
 
   const mcpServer = new FengSuiMcpServer({
     core,
-    allowMutations: config.mcpAllowMutations,
   });
 
   const server = testHttpServer({

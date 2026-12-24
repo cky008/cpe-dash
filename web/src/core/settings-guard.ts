@@ -47,13 +47,13 @@ export function saveQueue<T extends object>(send: (body: T) => Promise<unknown>,
 }
 
 /**
- * A behaviour change that clears data or widens what agents and tokens get, asked about before it is
- * saved. Going the safe way (a longer trash, agents' writes off, masking on) is saved as it is.
+ * A behaviour change that clears data or widens what tokens get, asked about before it is
+ * saved. Going the safe way (a longer trash, known numbers only, masking on) is saved as it is.
  */
 export type RiskyChange =
   | { kind: "trash-shorter"; days: number }
   | { kind: "trash-off" }
-  | { kind: "agent-writes" | "agent-access" | "agent-sms-full" | "send-any" | "unmask" };
+  | { kind: "send-any" | "unmask" };
 
 /** Whether changing `key` from `current` to `next` (both the values in effect) needs a confirmation. */
 export function riskyChange(key: string, next: unknown, current: unknown): RiskyChange | null {
@@ -62,12 +62,6 @@ export function riskyChange(key: string, next: unknown, current: unknown): Risky
     case "smsTrashDays":
       if (typeof next !== "number" || typeof current !== "number" || current === 0 || next >= current) return null;
       return next === 0 ? { kind: "trash-off" } : { kind: "trash-shorter", days: next };
-    case "agentWrites":
-      return next === true ? { kind: "agent-writes" } : null;
-    case "agentAccessControl":
-      return next === true ? { kind: "agent-access" } : null;
-    case "agentSms":
-      return next === "full" ? { kind: "agent-sms-full" } : null;
     case "agentSmsSendPolicy":
       return next === "any" ? { kind: "send-any" } : null;
     // A token's own masking of device identifiers

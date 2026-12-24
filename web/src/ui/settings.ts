@@ -22,13 +22,13 @@ import {
   SMS_TRASH_DAYS,
   WAN_RECONNECT_MIN,
 } from "../../../src/behaviour-settings.ts";
-import { TOKEN_LIFETIMES_DAYS, TOKEN_PERMISSIONS, type TokenPermission } from "../../../src/console-policy.ts";
+import { TOKEN_LIFETIMES_DAYS, TOKEN_PERMISSIONS, type TokenNotice, type TokenPermission } from "../../../src/console-policy.ts";
 import type { PublicTokenRecord } from "../../../src/console-settings.ts";
 import { DEVICE_FEATURES, isWriteFeature } from "../../../src/features.ts";
 import { deviceIssueUrl } from "../../../src/feedback.ts";
 import { FAMILY_AUTO, type RouterFamily, routerFamilyOf } from "../../../src/router-family.ts";
 import type { ConnectionTestResult } from "../../../src/scheduler.ts";
-import { agentStartBody, agentTestPrompt, agentTestStatus, defaultAgentToken, reminderWaiting, smsOption, startTurnsOn } from "../core/agent-test-view.ts";
+import { agentStartBody, agentTestPrompt, agentTestStatus, defaultAgentToken, permissionList, reminderWaiting, smsOption, startTurnsOn } from "../core/agent-test-view.ts";
 import { ApiError } from "../core/api.ts";
 import {
   type NoticeTone,
@@ -771,7 +771,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   };
 
   /**
-   * Copy the test prompt. When that sets something (an agent switch, what the agent's token needs),
+   * Copy the test prompt. When that sets something (agent testing, what the agent's token needs),
    * one confirmation lists it all first, with SMS as an option kept by default; the confirming click
    * also copies, before the request.
    */
@@ -1016,6 +1016,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         ),
         h("div", { class: "text-[0.6875rem] faint num" }, `…${token.hint} · ${validity} · ${used}`),
         maskingSwitch(token),
+        token.mcpWidened && !expired ? tokenNotice(token, "mcp", mcpWider(token, token.mcpWidened)) : null,
         editing?.id === token.id ? permissionEditor(token) : null
       ),
       editing?.id === token.id
@@ -1026,6 +1027,26 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
           }),
       revoke
     );
+  };
+
+  /** Something to tell about a token, on its row until its owner has read it (or acted on it). */
+  const tokenNotice = (token: PublicTokenRecord, kind: TokenNotice, text: string): HTMLElement => {
+    const ack = button(t("token_notice_ack"), "btn-xs", () => {
+      ack.disabled = true;
+      void ctx.api
+        .readTokenNotice(token.id, kind)
+        .then(({ record }) => (tokens = tokens?.map((x) => (x.id === token.id ? record : x)) ?? null))
+        .catch(fail)
+        .finally(() => render());
+    });
+    return h("div", { class: "py-1 space-y-1.5", data: { tokenNotice: kind } }, notice(text, "pending"), ack);
+  };
+
+  /** What the token can do more through MCP than before the upgrade; what was ticked or lent since is in neither half. */
+  const mcpWider = (token: PublicTokenRecord, widened: ReadonlyArray<TokenPermission>): string => {
+    const can = (permissions: ReadonlyArray<TokenPermission>): string => [t("mcp_wider_read"), ...(permissions.length ? [permissionList(permissions, t)] : [])].join(t("agent_list_separator"));
+    const before = token.mcpBefore ?? [];
+    return t("mcp_wider", { name: token.name, before: can(before), after: can(token.permissions.filter((permission) => before.includes(permission) || widened.includes(permission))) });
   };
 
   /** Whether a token gets device identifiers masked: on every row, so nobody has to find out from a failed read. */
@@ -1148,7 +1169,6 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     return h(
       "div",
       { class: "space-y-3" },
-      agentSection(),
       h("p", { class: "muted" }, t("tokens_intro")),
       shown
         ? h(
@@ -1186,7 +1206,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         mask,
         h("span", { class: "text-xs space-y-0.5" }, h("span", { class: "block" }, t("mask_token")), h("span", { class: "block muted" }, t("mask_token_note")))
       ),
-      list
+      list,
+      sendSection()
     );
   };
 
@@ -1322,9 +1343,6 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   const RISK_TEXT: Readonly<Record<RiskyChange["kind"], { title: SettingsTextKey; body: SettingsTextKey[]; action: SettingsTextKey; tone: "warning" | "error" }>> = {
     "trash-shorter": { title: "risk_trash_title", body: ["risk_trash_body"], action: "risk_trash_action", tone: "error" },
     "trash-off": { title: "risk_trash_off_title", body: ["risk_trash_off_body"], action: "risk_trash_off_action", tone: "error" },
-    "agent-writes": { title: "risk_agent_writes_title", body: ["agent_writes_note", "risk_agent_writes_body"], action: "risk_agent_writes_action", tone: "warning" },
-    "agent-access": { title: "risk_agent_access_title", body: ["agent_access_note", "risk_agent_access_body"], action: "risk_agent_access_action", tone: "warning" },
-    "agent-sms-full": { title: "risk_agent_sms_title", body: ["agent_sms_note", "risk_agent_sms_body"], action: "risk_agent_sms_action", tone: "warning" },
     "send-any": { title: "risk_send_any_title", body: ["risk_send_any_body"], action: "risk_send_any_action", tone: "warning" },
     unmask: { title: "risk_unmask_title", body: ["risk_unmask_body", "mask_token_note"], action: "risk_unmask_action", tone: "warning" },
   };
@@ -1471,19 +1489,11 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     );
   };
 
-  /** The AI agents' master switches, above the tokens they use. */
-  const agentSection = (): HTMLElement | null => {
+  /** What tokens may send by SMS, through REST and MCP together: shared by all of them, so not a permission of one. */
+  const sendSection = (): HTMLElement | null => {
     if (!summary) return null;
     return group(
-      t("sec_agents"),
-      h("p", { class: "text-xs muted" }, t("agents_intro")),
-      choiceRow("agentWrites", t("agent_writes"), t("agent_writes_note"), onOff()),
-      choiceRow("agentAccessControl", t("agent_access"), t("agent_access_note"), onOff()),
-      choiceRow("agentSms", t("agent_sms"), t("agent_sms_note"), [
-        ["none", t("agent_sms_none")],
-        ["read", t("agent_sms_read")],
-        ["full", t("agent_sms_full")],
-      ]),
+      t("sec_token_sms"),
       choiceRow("agentSmsSendPolicy", t("agent_send_policy"), t("agent_send_policy_note"), [
         ["known", t("policy_known")],
         ["any", t("policy_any")],

@@ -61,19 +61,17 @@ AI 智能体、自愈、告警和部分短信设置也可以直接在控制台�
 
 ## AI 智能体（MCP）
 
-除了 `MCP_HTTP_ENABLED` 和 `MCP_DAEMON_URL`，这一节的设置都可以在控制台「烽燧设置 → 令牌与 AI」里改（`MCP_ALLOW_EXPERIMENTAL` 在「烽燧设置 → 设备」）。
+智能体能做什么，看它的令牌勾了哪些[权限](agents.md#permissions)，不在这里设。`MCP_SMS_SEND_POLICY` 和 `MCP_SMS_SEND_LIMIT_PER_HOUR` 也可以在控制台「烽燧设置 → 令牌与 AI」里改，`MCP_ALLOW_EXPERIMENTAL` 在「烽燧设置 → 设备」。
 
 | 设置 | 默认值 | 说明 |
 | :--- | :--- | :--- |
 | `MCP_HTTP_ENABLED` | `true` | 是否提供 `POST /mcp` |
-| `MCP_ALLOW_MUTATIONS` | `false` | 是否允许智能体调用会改动路由器的工具。默认只能读取 |
-| `MCP_ALLOW_EXPERIMENTAL` | `false` | 是否允许 AI 智能体测试这台路由器：只读地查找烽燧还没用到的接口；路由器上有实验性写入时（所有型号都默认开着），还能关闭或恢复它们（另需 `MCP_ALLOW_MUTATIONS=true` 和有「改动路由器」权限的令牌）。见 [AI 智能体](agents.md#testing) |
-| `MCP_ALLOW_ACCESS_CONTROL` | `false` | 是否允许智能体改 Wi-Fi 黑白名单、防火墙 MAC 名单（断外网）、上网时段、设备昵称、固定 IP、IP 过滤和域名过滤。另需 `MCP_ALLOW_MUTATIONS=true`。端口转发和 SIP ALG 不归这一项管，只看 `MCP_ALLOW_MUTATIONS` |
-| `MCP_SMS_ACCESS` | `read` | 智能体的短信权限：`none`（不能用短信工具）、`read`（只读）或 `full`（还能发送、标记已读、删除和改通讯录，另需 `MCP_ALLOW_MUTATIONS=true`） |
+| `MCP_ALLOW_EXPERIMENTAL` | `false` | 是否允许 AI 智能体测试这台路由器：只读地查找烽燧还没用到的接口；路由器上有实验性写入时（所有型号都默认开着），还能关闭或恢复它们（另需有「改动路由器」权限的令牌）。见 [AI 智能体](agents.md#testing) |
 | `MCP_SMS_SEND_POLICY` | `known` | `known`：只能发给你保存的联系人或发过短信的号码；`any`：不限制。用 API 令牌调用 `POST /api/sms/send` 同样适用 |
 | `MCP_SMS_SEND_LIMIT_PER_HOUR` | `10` | 智能体每小时最多发几条（`0` 表示禁止）；MCP 与 API 令牌共用一份额度，每个收件人算一条 |
 | `MCP_USSD_CODES` | （空） | 令牌和智能体只能用这些 USSD 代码开始会话，逗号分隔（`*100#,*101#`）。留空：任何代码都行，但以 `**`、`*#`、`##`、`#` 开头的补充业务码（比如呼叫转移）不行。不管哪种，代码和回复里有 7 位以上连续数字（比如电话号码）都会被拒绝。控制台和 Telegram 不受限 |
 | `MCP_USSD_LIMIT_PER_HOUR` | `5` | 令牌和智能体每小时最多发几次 USSD（代码和回复都算，`0` 表示禁止） |
+| `MCP_ALLOW_MUTATIONS`、`MCP_ALLOW_ACCESS_CONTROL`、`MCP_SMS_ACCESS` | `false`、`false`、`read` | 已经不起作用：令牌经 MCP 能做什么，现在只看它自己的[权限](agents.md#permissions)。从 1.12.0 或更早的版本升级时，烽燧读一次它们原来的值，用来告诉你哪些令牌经 MCP 的权限变大了，之后不再看。退回旧版本的话它们照旧有效，所以可以先留在 `.env` 里；新安装不用写 |
 | `MCP_DAEMON_URL` | 自动推导 | stdio 桥接转发的 `/mcp` 地址。`https://` 任何地址都行；明文 `http://` 只接受局域网、私网和 Tailscale 的地址 |
 | `REDACT_SENSITIVE_IN_API` | `true` | 从 `.env` 导入的令牌，以及升级前就有的令牌，要不要遮住设备标识（IMEI、IMSI、号码、MAC、WAN 地址、小区标识、设备名等）。只在导入或升级后第一次启动时用一次，之后每个令牌在「烽燧设置 → 令牌与 AI」里单独开关。在控制台新建的令牌默认遮住，不看这一项。网页控制台不受影响 |
 

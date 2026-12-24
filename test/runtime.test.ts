@@ -1107,8 +1107,10 @@ describe("Device access control through the daemon (REST, MCP)", () => {
       }
     }
     await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "seed sweep complete");
-    const mcp = async (method: string, params: Record<string, unknown>): Promise<string> =>
-      JSON.stringify(await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), stack.settings.resolveBearer("runtime_api_token_v1")?.redact));
+    const mcp = async (method: string, params: Record<string, unknown>): Promise<string> => {
+      const token = stack.settings.resolveBearer("runtime_api_token_v1");
+      return JSON.stringify((await stack.mcpServer.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), {}, { permissions: token?.permissions ?? [], redact: token?.redact })).body);
+    };
     const close = async (): Promise<void> => {
       await stack.close();
       removeTempDir(dir);
@@ -1129,7 +1131,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   it("round-trips an opaque device nickname revision over redacted REST and MCP without returning a name", async () => {
     let names = new Map<string, string>();
     const { stack, cpe, mcp, base, close } = await startAccessStack({
-      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+      MCP_ALLOW_EXPERIMENTAL: "true",
     }, true, p => p === hostListPath ?
       hostList({ ...labelRow, ActualName: names.get(labelRow.ID) ?? labelRow.ActualName }) : undefined);
     names = cpe.router.nicknames;
@@ -1167,9 +1169,10 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("does not offer the device nickname tool to an MCP client without access-control permission", async () => {
-    const { cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true,
+    const { cpe, stack, mcp, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true,
       p => p === hostListPath ? hostList(labelRow) : undefined);
     try {
+      stack.settings.setTokenPermissions(stack.settings.listTokens()[0]!.id, ["sms-read", "control", "sms-write"]);
       assert.doesNotMatch(await mcp("tools/list", {}), /set_device_nickname/);
       const sessions = cpe.stats.challengeCalls;
       await mcp("tools/call", { name: "set_device_nickname", arguments: { revision: "a".repeat(64), nickname: "Desk", confirm: true } });
@@ -1410,7 +1413,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   }
 
   it("rejects stale device nickname resolution before opening a router session and describes both choices in MCP", async () => {
-    const { stack, cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true,
+    const { stack, cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true,
       p => p === hostListPath ? hostList(labelRow) : undefined);
     try {
       const row = (await stack.monitor.refreshTopology({ ignoreCooldown: true }))!.hosts[0]!;
@@ -1560,7 +1563,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
         if (offlineFirst) rows.unshift(old);
         else rows.push(old);
         const { stack, cpe, mcp, close } = await startAccessStack({
-          MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+          MCP_ALLOW_EXPERIMENTAL: "true",
         }, true, p => p === hostListPath ? hostList(...rows) : undefined);
         try {
           const call = (tool: string, args: Record<string, unknown>) => mcp("tools/call", { name: tool, arguments: { ...args, confirm: true } });
@@ -1586,7 +1589,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
         const rows = JSON.parse(ACCESS_HOSTS) as Array<Record<string, unknown>>;
         if (mode !== "local") Object.assign(rows[2]!, { ID: labelRow.ID, ActualName: "phone" });
         const { stack, cpe, mcp, close } = await startAccessStack({
-          MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+          MCP_ALLOW_EXPERIMENTAL: "true",
         }, true, p => p === hostListPath ? hostList(...rows) : undefined);
         try {
           const store = stack.core.stateStore;
@@ -1903,7 +1906,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("keeps a firewall mode change from silently clearing a table when REST or MCP omitted its rows", async () => {
-    const { stack, cpe, mcp, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" }, true);
+    const { stack, cpe, mcp, base, close } = await startAccessStack({}, true);
     try {
       const initial = cpe.stats.challengeCalls;
       const body = { mode: "deny", confirm: true };
@@ -1921,7 +1924,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   it("audits an unconfirmed REST or MCP edit once without claiming success or recording a phantom MAC event", async () => {
     const fail = new Set(["/api/security/mac-filter", "/api/dhcp/static-addr-info"]);
     const posted = new Set<string>();
-    const { stack, cpe, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" }, true, (p, method) => {
+    const { stack, cpe, base, close } = await startAccessStack({}, true, (p, method) => {
       if (method === "POST" && fail.has(p)) posted.add(p);
       else if (method === "GET" && posted.delete(p)) return { cpeError: "100003" };
       return undefined;
@@ -1979,7 +1982,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   it("gates new MAC writes on explicit evidence and keeps the H168-383 request sequence unchanged", async () => {
     // The rule for a write nobody filed: these two are verified on it by now (issue #999)
     const fileAgain = withoutRegistrations("H168-383", ["firewallMacFilter", "deviceNickname", "dhcpReservation", "ipFilter", "domainFilter", "portForward", "sipAlg"]);
-    const { cpe, stack, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    const { cpe, stack, mcp, close } = await startAccessStack({});
     try {
       // This router showed no firewall MAC filter and no DHCP table at identification: nothing opens, and no poll reads them
       await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
@@ -2002,7 +2005,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("reads DHCP on demand, reserves one address once, reports a verified result and removes it over MCP", async () => {
-    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
       const macAddress = "00:00:5E:00:53:03";
       const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
@@ -2050,7 +2053,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("tells REST and MCP that the router did not keep a reservation name, without the name reaching the audit or events", async () => {
-    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" }, true);
+    const { cpe, stack, base, mcp, close } = await startAccessStack({}, true);
     try {
       const macAddress = "00:00:5E:00:53:03";
       cpe.router.reportedNames.set(macAddress, "example-phone");
@@ -2170,7 +2173,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     const conflicting = JSON.stringify([...(JSON.parse(ACCESS_HOSTS) as object[]),
       { MACAddress: macAddress, IPAddress: ipAddress, Active: true, InterfaceType: "Wireless" }]);
     const { stack, cpe, mcp, close } = await startAccessStack({
-      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+      MCP_ALLOW_EXPERIMENTAL: "true",
     }, true, p => p === "/api/system/HostInfo" ? { body: conflicting } : undefined);
     try {
       const current = await stack.monitor.readLanSettings("dhcp");
@@ -2466,7 +2469,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("edits IP lists over REST and MCP once, with opaque revisions and a write gate before login", async () => {
-    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
       const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
         method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
@@ -2508,7 +2511,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("keeps scoped domain rules behind the same access permission, redaction and activation checks", async () => {
-    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
       const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
         method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
@@ -2551,7 +2554,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("updates SIP ALG through REST and MCP only after confirmation and permission", async () => {
-    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "false", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
       const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
         method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
@@ -2585,7 +2588,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("edits port forwards through the API and MCP and never sends masked addresses or names to a token", async () => {
-    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "false", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    const { cpe, stack, base, mcp, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
       const post = (part: string, body: Record<string, unknown>) => fetch(base + "/api/" + part, {
         method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
@@ -3009,7 +3012,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     const seeded = JSON.parse(ACCESS_HOSTS) as (typeof old)[];
     let hosts = [old, ...seeded];
     const { stack, cpe, mcp, close } = await startAccessStack({
-      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+      MCP_ALLOW_EXPERIMENTAL: "true",
     }, true, p => p === "/api/system/HostInfo" ? { body: JSON.stringify(hosts) } : undefined);
     try {
       const call = (name: string, args: Record<string, unknown> = { action: "block" }) =>
@@ -3033,7 +3036,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("omits protected device addresses from access errors over HTTP MCP and Bearer even for implicit matches", async () => {
-    const { cpe, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    const { cpe, base, close } = await startAccessStack({});
     try {
       const headers = { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json",
         Accept: "application/json, text/event-stream", "X-Requested-With": "XMLHttpRequest" };
@@ -3054,7 +3057,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("protects the requesting device over HTTP MCP even when a tool supplies its address", async () => {
-    const { cpe, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    const { cpe, base, close } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
       const response = await fetch(base + "/mcp", {
         method: "POST", headers: { Authorization: "Bearer runtime_api_token_v1", "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
@@ -3135,7 +3138,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("changes a firewall list via REST and MCP with independent permissions, encrypted labels and masked copies", async () => {
-    const { cpe, stack, base, mcp, close, dir } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true" }, true);
+    const { cpe, stack, base, mcp, close, dir } = await startAccessStack({ MCP_ALLOW_EXPERIMENTAL: "true" }, true);
     try {
       await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
       await stack.monitor.refreshAccessControl({ ignoreCooldown: true });
@@ -3191,7 +3194,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("blocks, restores and schedules devices over REST with confirmation, never cutting off the daemon's host or the caller", async () => {
-    const { cpe, base, mcp, close } = await startAccessStack();
+    const { cpe, stack, base, mcp, close } = await startAccessStack();
     try {
       const login = await fetch(`${base}/api/auth/login`, {
         method: "POST",
@@ -3254,7 +3257,9 @@ describe("Device access control through the daemon (REST, MCP)", () => {
 
       const tools = await mcp("tools/list", {});
       assert.match(tools, /"get_access_control"/);
-      assert.doesNotMatch(tools, /set_device_internet_access|manage_internet_time_rule/, "AI cannot cut devices off by default");
+      assert.match(tools, /set_device_internet_access/, "a token that may manage devices over REST may through MCP");
+      stack.settings.setTokenPermissions(stack.settings.listTokens()[0]!.id, ["sms-read", "control", "sms-write"]);
+      assert.doesNotMatch(await mcp("tools/list", {}), /set_device_internet_access|manage_internet_time_rule/, "and not without that permission");
       assert.match(await mcp("tools/call", { name: "set_device_internet_access", arguments: { action: "block", macAddress: "00:00:5E:00:53:03", confirm: true } }), /"isError":true|error/i);
       assert.equal(cpe.isWifiBlocked("00:00:5E:00:53:03"), false);
     } finally {
@@ -3262,8 +3267,8 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     }
   });
 
-  it("lets MCP agents block and restore devices by LAN address once MCP_ALLOW_ACCESS_CONTROL=true, with confirmation", async () => {
-    const { cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+  it("lets MCP agents block and restore devices by LAN address with a token that may manage them, with confirmation", async () => {
+    const { cpe, mcp, close } = await startAccessStack({});
     try {
       assert.match(await mcp("tools/list", {}), /set_device_internet_access.*set_wifi_mac_filter.*manage_internet_time_rule/s);
       assert.match(await mcp("tools/call", { name: "set_device_internet_access", arguments: { action: "block", ipv4Address: "192.168.8.30" } }), /CONFIRMATION_REQUIRED/);
@@ -3294,7 +3299,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("rejects impossible quarter-hour minutes in REST and MCP before opening a time-rule session", async () => {
-    const { cpe, mcp, base, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    const { cpe, mcp, base, close } = await startAccessStack({});
     try {
       const sessions = cpe.stats.challengeCalls;
       for (const [startTime, endTime] of [["08:60", "20:00"], ["09:00", "18:75"], ["07:90", "19:00"]]) {
@@ -3315,7 +3320,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
 
   it("deletes a time rule by id only, refusing extra devices before a router session", async () => {
     const { cpe, mcp, stack, close } = await startAccessStack({
-      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+      MCP_ALLOW_EXPERIMENTAL: "true",
     }, true);
     try {
       await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
@@ -3336,7 +3341,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
 
   it("rejects two competing device identifiers in each access tool before starting a session", async () => {
     const { cpe, mcp, stack, close } = await startAccessStack({
-      MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_ALLOW_EXPERIMENTAL: "true",
+      MCP_ALLOW_EXPERIMENTAL: "true",
     }, true);
     try {
       await waitFor(() => stack.monitor.getDeviceProbe() !== null, "startup probe");
@@ -3356,7 +3361,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
   });
 
   it("refuses an agent's incomplete access-control call without opening a router session or writing", async () => {
-    const { cpe, mcp, close } = await startAccessStack({ MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    const { cpe, mcp, close } = await startAccessStack({});
     try {
       const call = (name: string, args: Record<string, unknown>): Promise<string> => mcp("tools/call", { name, arguments: { ...args, confirm: true } });
       const writes = (): number => cpe.stats.requests.filter((r) => r.method === "POST" && !r.path.startsWith("/api/user/")).length;
@@ -3376,7 +3381,7 @@ describe("Read-only Bearer token (API_TOKEN_READONLY)", () => {
   it("lets dashboards and agents read and refresh but never write, over REST and MCP", async () => {
     const cpe = createStrictCpe({ latencyMs: 2 });
     const dir = tempDir("fengsui-readonly-");
-    const envPath = writeEnv(dir, { ...baseEnv(dir, cpe.password), API_TOKEN_READONLY: "readonly_api_token_v1", SMS_ENABLED: "false", MCP_ALLOW_MUTATIONS: "true" });
+    const envPath = writeEnv(dir, { ...baseEnv(dir, cpe.password), API_TOKEN_READONLY: "readonly_api_token_v1", SMS_ENABLED: "false" });
     const config = loadConfig({ envPath, ignoreProcessEnv: true });
     const stack = createFengSuiRuntime({ config, envPath, fetchImpl: cpe.fetchImpl, notifyFetchImpl: createNotifyFetch().fetchImpl, log: () => undefined });
     try {

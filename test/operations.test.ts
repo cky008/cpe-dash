@@ -173,18 +173,15 @@ describe("the entries take what they offer from the registry", () => {
       const listed = (provider: McpToolProvider) => provider.getToolDefinitions();
       const defined = (ops: ReadonlyArray<McpOperation>) => ops.map(toolDefinition);
       assert.deepEqual(listed(new CoreMcpTools(core)), defined(MCP_TOOLS.core));
-      assert.deepEqual(listed(new AccessControlMcpTools({ core, allowWrites: true })), defined(MCP_TOOLS.access));
-      assert.deepEqual(listed(new AccessControlMcpTools({ core, allowWrites: false })), defined(MCP_TOOLS.access.filter((op) => operationRecord(op).permission !== "access")));
+      assert.deepEqual(listed(new AccessControlMcpTools({ core })), defined(MCP_TOOLS.access));
       assert.deepEqual(listed(new CellularMcpTools({ core })), defined(MCP_TOOLS.cellular));
-      assert.deepEqual(listed(new SmsMcpTools({ sms, access: "full", sendPolicy: "known", sendLimitPerHour: 10 })), defined(MCP_TOOLS.sms));
-      assert.deepEqual(listed(new SmsMcpTools({ sms, access: "read", sendPolicy: "known", sendLimitPerHour: 10 })), defined(MCP_TOOLS.sms.filter((op) => operationRecord(op).access === "read")));
-      assert.deepEqual(listed(new SmsMcpTools({ sms, access: "none", sendPolicy: "known", sendLimitPerHour: 10 })), []);
+      assert.deepEqual(listed(new SmsMcpTools({ sms, sendPolicy: "known", sendLimitPerHour: 10 })), defined(MCP_TOOLS.sms));
       // Each provider takes exactly the tools of its list
       for (const [provider, ops] of [
         [new CoreMcpTools(core), MCP_TOOLS.core],
-        [new AccessControlMcpTools({ core, allowWrites: true }), MCP_TOOLS.access],
+        [new AccessControlMcpTools({ core }), MCP_TOOLS.access],
         [new CellularMcpTools({ core }), MCP_TOOLS.cellular],
-        [new SmsMcpTools({ sms, access: "full", sendPolicy: "known", sendLimitPerHour: 10 }), MCP_TOOLS.sms],
+        [new SmsMcpTools({ sms, sendPolicy: "known", sendLimitPerHour: 10 }), MCP_TOOLS.sms],
       ] as const) {
         const ownNames = new Set<string>(ops.map((op) => toolDefinition(op).name));
         for (const op of MCP_OPERATIONS) assert.equal(provider.handles(toolDefinition(op).name), ownNames.has(toolDefinition(op).name), toolDefinition(op).name);

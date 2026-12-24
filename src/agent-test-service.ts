@@ -17,6 +17,7 @@ import {
   agentTestStillOn,
   agentTestView,
   anyStillOn,
+  isAgentTestSetting,
 } from "./agent-test.ts";
 import type { AuditActor, AuditLog } from "./audit-log.ts";
 import { BEHAVIOUR_ENV, type BehaviourOverrides, type BehaviourValues, resolveBehaviour } from "./behaviour-settings.ts";
@@ -188,7 +189,7 @@ export class AgentTestService {
       acknowledgedAtIso: null,
     });
     const turnedOn = [
-      ...changes.map(({ key }) => `${BEHAVIOUR_ENV[key]} ${String(AGENT_TEST_SETTINGS[key])}`),
+      ...keys.map((key) => `${BEHAVIOUR_ENV[key]} ${String(AGENT_TEST_SETTINGS[key])}`),
       ...tokens.map(({ name, added }) => `token "${name}" + ${added.join(" + ")}`),
     ];
     this.#opts.audit?.record({ action: "agents.test", outcome: "applied", detail: `${before ? "more" : "start"} for ${shown}${sms ? " with SMS" : ""}: ${turnedOn.join(", ")}`, ...(actor ? { actor } : {}) });
@@ -201,7 +202,7 @@ export class AgentTestService {
     const record = settings.agentTest;
     if (!record) return this.status();
     const on = this.#stillOn(record);
-    const restored = record.settings.filter(({ key }) => on.settings.includes(key));
+    const restored = record.settings.flatMap(({ key, before }) => (isAgentTestSetting(key) && on.settings.includes(key) ? [{ key, before }] : []));
     if (restored.length > 0) {
       settings.setBehaviour(Object.fromEntries(restored.map(({ key, before }) => [key, before])) as BehaviourOverrides);
       this.#opts.onBehaviourChanged?.(this.#behaviour());

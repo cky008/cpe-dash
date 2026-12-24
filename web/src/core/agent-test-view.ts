@@ -13,7 +13,7 @@ import { brandLabel } from "./router-brand.ts";
 
 /**
  * What the Device tab says about the AI agent test at one click, decided without the DOM: the prompt
- * for the router in use, whether copying it first asks to set things (the agent switches and the
+ * for the router in use, whether copying it first asks to set things (agent testing and the
  * token's permissions; the writes themselves are on already), the confirmation's lines and its SMS
  * option, and how the test in progress reads (what ending it puts back, and when a reminder comes).
  */
@@ -22,9 +22,6 @@ type Text = (key: SettingsTextKey, params?: Record<string, string | number>) => 
 
 const SETTING_KEYS: Readonly<Record<AgentTestSetting, SettingsTextKey>> = {
   agentExperimental: "agent_exp",
-  agentWrites: "agent_writes",
-  agentAccessControl: "agent_access",
-  agentSms: "agent_item_sms_access",
   agentSmsSendPolicy: "agent_item_send_any",
 };
 
@@ -52,7 +49,7 @@ export function startTurnsOn(plan: AgentTestPlan, tokenId: string, sms: boolean)
   return plan.settings.length > 0 || smsParts || tokenGets(plan, tokenId, sms && plan.sms.available).length > 0;
 }
 
-function permissionList(permissions: ReadonlyArray<TokenPermission>, t: Text): string {
+export function permissionList(permissions: ReadonlyArray<TokenPermission>, t: Text): string {
   return permissions.map((permission) => t(PERMISSION_KEYS[permission])).join(t("agent_list_separator"));
 }
 
@@ -73,8 +70,8 @@ export function agentStartBody(plan: AgentTestPlan, tokenId: string, t: Text): s
     t("agent_start_intro"),
     ...items.map((item) => `· ${item}`),
     ...(token === null && plan.tokenNeeded ? [t("agent_no_token")] : []),
-    ...(plan.settings.includes("agentWrites") || permissions.includes("control") ? [t("perm_control")] : []),
-    ...(plan.settings.includes("agentAccessControl") || permissions.includes("access") ? [t("perm_access")] : []),
+    ...(permissions.includes("control") ? [t("perm_control")] : []),
+    ...(permissions.includes("access") ? [t("perm_access")] : []),
     t("agent_start_risk"),
     t("agent_start_end"),
     t("agent_start_reconnect"),

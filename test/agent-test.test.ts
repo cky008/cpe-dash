@@ -95,9 +95,9 @@ describe("the agent test's rules", () => {
       nowMs: NOW,
     });
 
-  it("requests the access permission and switch only when firewall testing is available", () => {
+  it("requests the access permission only when firewall testing is available", () => {
     const active = plan({ states: { firewallMacFilter: "enabled" }, tokens: [token("demo", { permissions: ["control"] })] });
-    assert.ok(active.settings.includes("agentAccessControl"));
+    assert.deepEqual(active.settings, ["agentExperimental"]);
     assert.deepEqual(active.tokens[0]?.missing, ["access"]);
     assert.ok(AGENT_TEST_ASK_FIRST.has("firewallMacFilter"));
     assert.equal(plan({ states: { firewallMacFilter: "disabled" } }).available, false);
@@ -112,10 +112,10 @@ describe("the agent test's rules", () => {
     assert.equal(plan({ states: { mobileData: "enabled" } }).available, true, "every write an agent's tools can make is, mobile data among them");
 
     const all = plan({ states: writable, values: { agentExperimental: true } });
-    assert.deepEqual([all.available, all.settings], [true, ["agentWrites"]], "the settings not set its way; the writes are on already");
+    assert.deepEqual([all.available, all.settings], [true, []], "the setting is set its way; the writes are on already");
     assert.equal(Object.hasOwn(all, "features"), false, "no write for the test to turn on");
-    assert.deepEqual(all.sms, { available: true, settings: ["agentSms", "agentSmsSendPolicy"], sendLimitPerHour: 10, markRead: "router", delete: "message" });
-    assert.deepEqual(plan({ states: writable, values: { agentSms: "full", agentSmsSendPolicy: "any" } }).sms.settings, [], "SMS already set its way");
+    assert.deepEqual(all.sms, { available: true, settings: ["agentSmsSendPolicy"], sendLimitPerHour: 10, markRead: "router", delete: "message" });
+    assert.deepEqual(plan({ states: writable, values: { agentSmsSendPolicy: "any" } }).sms.settings, [], "SMS already set its way");
     assert.equal(plan({ states: { ...writable, smsWrite: "disabled" } }).sms.available, false, "SMS writes its owner turned off are not the test's to turn back on");
     assert.equal(plan({ states: writable, smsReadable: false }).sms.available, false, "no SMS here (SMS_ENABLED=false, or the router has none)");
     assert.equal(plan({ states: { ...writable, smsWrite: "unsupported" } }).sms.available, false);
@@ -152,15 +152,16 @@ describe("the agent test's rules", () => {
   it("counts as still on only what is as the test left it", () => {
     const test = record();
     const now = {
-      overrides: { agentExperimental: true, agentWrites: true, agentSms: "full", agentSmsSendPolicy: "any" },
+      overrides: { agentExperimental: true, agentSmsSendPolicy: "any" },
       tokens: [{ id: "t1", permissions: ["sms-read", "control", "sms-write"] as const }],
     };
+    // The record is one an earlier version started: the old switches over MCP it set are not this version's to list
     assert.deepEqual(agentTestStillOn(test, now), {
-      settings: ["agentExperimental", "agentWrites", "agentSms", "agentSmsSendPolicy"],
+      settings: ["agentExperimental", "agentSmsSendPolicy"],
       tokens: [{ id: "t1", name: "agent", permissions: ["control", "sms-write"] }],
     });
     const changed = agentTestStillOn(test, {
-      overrides: { agentExperimental: null, agentWrites: false, agentSms: "read", agentSmsSendPolicy: "known" },
+      overrides: { agentExperimental: null, agentSmsSendPolicy: "known" },
       tokens: [{ id: "t1", permissions: ["sms-read", "sms-write"] }],
     });
     assert.deepEqual(changed, { settings: [], tokens: [{ id: "t1", name: "agent", permissions: ["sms-write"] }] }, "set back, or partly taken back by the owner");
@@ -218,8 +219,8 @@ describe("the agent test's rules", () => {
     assert.equal(agentTestReminderDueMs(record({ remindedAtIso: "2026-11-10T12:30:00.000Z", acknowledgedAtIso: "2026-11-10T13:00:00.000Z" }), true, false), null);
     assert.equal(agentTestReminderDueMs(test, false, false), null);
     assert.equal(agentTestReminderDueMs(test, true, true), null);
-    const view = agentTestView(test, { settings: ["agentWrites"], tokens: [] }, false);
-    assert.deepEqual([view.settings, view.sms, view.passed, view.acknowledged, view.remindAtIso], [["agentWrites"], true, false, false, "2026-11-10T12:30:00.000Z"]);
+    const view = agentTestView(test, { settings: ["agentExperimental"], tokens: [] }, false);
+    assert.deepEqual([view.settings, view.sms, view.passed, view.acknowledged, view.remindAtIso], [["agentExperimental"], true, false, false, "2026-11-10T12:30:00.000Z"]);
   });
 
   it("keeps only a stored test it can read in full", () => {
@@ -281,7 +282,6 @@ async function fixture(env: BehaviourValues = DEFAULT_BEHAVIOUR, writes: FamilyW
   });
   const server = new FengSuiMcpServer({
     core,
-    allowMutations: () => inForce().agentWrites,
     experimental: { allowed: () => inForce().agentExperimental, change: (request) => switchExperimentalWrite(settings, core.scheduler.device, request) },
     onToolCall: (name) => service.noteToolCall(name),
   });
@@ -334,11 +334,11 @@ describe("the agent test at one click", () => {
     try {
       const agent = fx.settings.createToken({ name: "Claude", permissions: ["sms-read"], lifetimeDays: 1 }).record;
       const other = fx.settings.createToken({ name: "Home Assistant", permissions: [], lifetimeDays: null }).record;
-      fx.settings.setBehaviour({ agentWrites: false });
+      fx.settings.setBehaviour({ agentSmsSendPolicy: "known" });
       fx.service.noteAgentCall(agent.id);
       const plan = fx.service.status().plan;
-      assert.deepEqual([plan.available, plan.settings], [true, ["agentExperimental", "agentWrites"]]);
-      assert.deepEqual(plan.sms, { available: true, settings: ["agentSms", "agentSmsSendPolicy"], sendLimitPerHour: 10, markRead: "router", delete: "message" });
+      assert.deepEqual([plan.available, plan.settings], [true, ["agentExperimental"]]);
+      assert.deepEqual(plan.sms, { available: true, settings: ["agentSmsSendPolicy"], sendLimitPerHour: 10, markRead: "router", delete: "message" });
       // The writes are on before the test starts, with nothing asked of the owner: the agent only lacks the leave to use them
       for (const feature of ["bandLock", "reconnect", "reboot", "smsWrite"] as const) assert.equal(fx.core.scheduler.device.writeState(feature), "enabled", feature);
       assert.deepEqual([plan.tokens.map((t) => [t.id, t.missing]), plan.suggestedTokenId, plan.tokenNeeded], [[[agent.id, ["control", "sms-write"]], [other.id, ["control", "sms-read", "sms-write"]]], agent.id, true]);
@@ -346,11 +346,11 @@ describe("the agent test at one click", () => {
 
       const started = await runAsActor({ channel: "web" }, async () => fx.begin({ model: MODEL.toLowerCase(), tokenId: agent.id, sms: true }));
       assert.equal(started.plan.settings.length + started.plan.sms.settings.length, 0, "nothing left to set");
-      assert.deepEqual([started.current?.settings, started.current?.sms], [["agentExperimental", "agentWrites", "agentSms", "agentSmsSendPolicy"], true]);
+      assert.deepEqual([started.current?.settings, started.current?.sms], [["agentExperimental", "agentSmsSendPolicy"], true]);
       assert.equal(Object.hasOwn(started.current ?? {}, "features"), false, "ending the test has no write to turn off");
       assert.deepEqual(started.current?.tokens, [{ id: agent.id, name: "Claude", permissions: ["control", "sms-write"] }]);
       const values = fx.inForce();
-      assert.deepEqual([values.agentExperimental, values.agentWrites, values.agentSms, values.agentSmsSendPolicy], [true, true, "full", "any"]);
+      assert.deepEqual([values.agentExperimental, values.agentSmsSendPolicy], [true, "any"]);
       assert.deepEqual([fx.changes.length, fx.tokenChanges], [1, [agent.id]], "the running parts and the token's event streams hear of it");
       assert.equal(fx.settings.disabledWrites.length, 0, "the test touched no write's switch");
       assert.deepEqual(fx.settings.listTokens().find((t) => t.id === agent.id)?.permissions, ["sms-read", "control", "sms-write"]);
@@ -361,7 +361,7 @@ describe("the agent test at one click", () => {
       assert.equal(entry?.channel, "web");
       assert.equal(
         entry?.detail,
-        `start for ${MODEL} with SMS: MCP_ALLOW_EXPERIMENTAL true, MCP_ALLOW_MUTATIONS true, MCP_SMS_ACCESS full, MCP_SMS_SEND_POLICY any, token "Claude" + control + sms-write`
+        `start for ${MODEL} with SMS: MCP_ALLOW_EXPERIMENTAL true, MCP_SMS_SEND_POLICY any, token "Claude" + control + sms-write`
       );
 
       // Starting again with nothing new to turn on changes nothing
@@ -371,14 +371,14 @@ describe("the agent test at one click", () => {
 
       const ended = fx.service.end();
       assert.equal(ended.current, null);
-      assert.deepEqual(fx.settings.behaviourOverrides, { agentWrites: false }, "the settings that followed .env follow it again; the other is off again");
+      assert.deepEqual(fx.settings.behaviourOverrides, { agentSmsSendPolicy: "known" }, "the setting that followed .env follows it again; the other is as it was");
       for (const feature of ["bandLock", "reconnect", "reboot", "smsWrite"] as const) assert.equal(fx.core.scheduler.device.writeState(feature), "enabled", `${feature}: as before the test`);
       assert.deepEqual(fx.settings.listTokens().find((t) => t.id === agent.id)?.permissions, ["sms-read"]);
       assert.deepEqual(fx.tokenChanges, [agent.id, agent.id]);
       assert.equal((await fx.tools(["sms-read"])).includes("probe_router_endpoints"), false);
       assert.equal(
         fx.audit.list(1)[0]?.detail,
-        `end: MCP_ALLOW_EXPERIMENTAL from .env, MCP_ALLOW_MUTATIONS false, MCP_SMS_ACCESS from .env, MCP_SMS_SEND_POLICY from .env, token "Claude" - control - sms-write`
+        `end: MCP_ALLOW_EXPERIMENTAL from .env, MCP_SMS_SEND_POLICY known, token "Claude" - control - sms-write`
       );
       assert.equal(fx.settings.agentTest, null);
       assert.deepEqual(fx.service.end().current, null, "ending twice changes nothing");
@@ -392,20 +392,20 @@ describe("the agent test at one click", () => {
     try {
       const agent = fx.settings.createToken({ name: "Claude", permissions: ["sms-read"], lifetimeDays: 1 }).record;
       const first = fx.begin({ model: MODEL, tokenId: agent.id, sms: false });
-      assert.deepEqual([first.current?.settings, first.current?.sms], [["agentExperimental", "agentWrites"], false]);
+      assert.deepEqual([first.current?.settings, first.current?.sms], [["agentExperimental"], false]);
       assert.deepEqual(first.current?.tokens.map((t) => t.permissions), [["control"]], "the router permission only");
-      assert.equal(fx.inForce().agentSms, "read", "agents still only read SMS");
-      assert.deepEqual([first.plan.sms.settings, first.plan.tokens.map((t) => t.missing)], [["agentSms", "agentSmsSendPolicy"], [["sms-write"]]], "SMS still on offer");
+      assert.equal((await fx.tools(["sms-read", "control"])).includes("send_sms"), false, "the agent still only reads SMS");
+      assert.deepEqual([first.plan.sms.settings, first.plan.tokens.map((t) => t.missing)], [["agentSmsSendPolicy"], [["sms-write"]]], "SMS still on offer");
 
       const more = fx.begin({ model: MODEL, tokenId: agent.id, sms: true });
       assert.deepEqual([more.current?.sms, more.current?.tokens.map((t) => t.permissions)], [true, [["control", "sms-write"]]]);
-      assert.equal(fx.audit.list(1)[0]?.detail, `more for ${MODEL} with SMS: MCP_SMS_ACCESS full, MCP_SMS_SEND_POLICY any, token "Claude" + sms-write`);
+      assert.equal(fx.audit.list(1)[0]?.detail, `more for ${MODEL} with SMS: MCP_SMS_SEND_POLICY any, token "Claude" + sms-write`);
       fx.service.end();
       assert.deepEqual([fx.settings.behaviourOverrides, fx.settings.listTokens().find((t) => t.id === agent.id)?.permissions], [{}, ["sms-read"]]);
 
       assert.throws(() => fx.begin({ model: MODEL, sms: "yes" }), CpeControlValidationError);
       // A test already on with everything set: keeping SMS in only changes what counts for a pass
-      fx.settings.setBehaviour({ agentSms: "full", agentSmsSendPolicy: "any" });
+      fx.settings.setBehaviour({ agentSmsSendPolicy: "any" });
       fx.begin({ model: MODEL, sms: false });
       assert.equal(fx.service.status().current?.sms, false);
       fx.begin({ model: MODEL, sms: true });
@@ -420,16 +420,16 @@ describe("the agent test at one click", () => {
     try {
       fx.begin({ model: MODEL });
       assert.deepEqual([fx.service.status().current?.tokens, fx.service.status().current?.sms], [[], false], "no token chosen, SMS left out by default");
-      // The owner turns the redial off (a choice of their own) and hands the agents' switch back to .env
+      // The owner turns the redial off (a choice of their own) and hands agent testing back to .env
       switchExperimentalWrite(fx.settings, fx.core.scheduler.device, { feature: "reconnect", enabled: false });
-      fx.settings.setBehaviour({ agentWrites: null });
-      assert.deepEqual(fx.service.status().plan.settings, ["agentWrites"], "the test needs it again");
+      fx.settings.setBehaviour({ agentExperimental: null });
+      assert.deepEqual(fx.service.status().plan.settings, ["agentExperimental"], "the test needs it again");
       assert.equal(fx.service.status().plan.available, true, "the band lock and the reboot are still there to test");
 
       const agent = fx.settings.createToken({ name: "Codex", permissions: [], lifetimeDays: 7 }).record;
       const more = fx.begin({ model: MODEL, tokenId: agent.id });
-      assert.deepEqual([more.current?.settings, more.current?.tokens.map((t) => t.name)], [["agentExperimental", "agentWrites"], ["Codex"]]);
-      assert.match(fx.audit.list(1)[0]?.detail ?? "", /^more for B535-232: MCP_ALLOW_MUTATIONS true, token "Codex" \+ control$/);
+      assert.deepEqual([more.current?.settings, more.current?.tokens.map((t) => t.name)], [["agentExperimental"], ["Codex"]]);
+      assert.match(fx.audit.list(1)[0]?.detail ?? "", /^more for B535-232: MCP_ALLOW_EXPERIMENTAL true, token "Codex" \+ control$/);
 
       fx.service.end();
       assert.deepEqual(fx.settings.disabledWrites.map((d) => d.feature), ["reconnect"], "what the owner turned off stays off: neither starting nor ending the test touches it");
@@ -522,9 +522,9 @@ describe("the agent test at one click", () => {
       assert.equal(reminder?.severity, "warning");
       assert.equal(
         reminder?.messageEn,
-        `What the AI agent test turned on is still on (${MODEL}): Let AI agents test this router; Let agents change the router; agents' SMS access: read and write; agents may send SMS to any number; the token “Claude”: change the router, send and delete SMS. When the test is done, choose “End test” under FengSui settings → Device and FengSui puts back the settings from before it. Once you have seen this in the console's alerts, or chosen “Got it” in Telegram, it is not repeated`
+        `What the AI agent test turned on is still on (${MODEL}): Let AI agents test this router; tokens may send SMS to any number; the token “Claude”: change the router, send and delete SMS. When the test is done, choose “End test” under FengSui settings → Device and FengSui puts back the settings from before it. Once you have seen this in the console's alerts, or chosen “Got it” in Telegram, it is not repeated`
       );
-      assert.match(reminder?.messageZh ?? "", /^AI 智能体测试打开的设置还开着（B535-232）：允许 AI 智能体测试这台路由器；允许智能体改动路由器；智能体的短信权限：读写；智能体发短信：任何号码；令牌「Claude」：改动路由器、发短信、删短信。/);
+      assert.match(reminder?.messageZh ?? "", /^AI 智能体测试打开的设置还开着（B535-232）：允许 AI 智能体测试这台路由器；令牌发短信：任何号码；令牌「Claude」：改动路由器、发短信、删短信。/);
       const shown = fx.service.status().current;
       assert.deepEqual([shown?.remindedAtIso, shown?.acknowledged, shown?.remindAtIso], [new Date(fx.now()).toISOString(), false, new Date(fx.now() + AGENT_TEST_REMIND_EVERY_MS).toISOString()]);
 
@@ -546,7 +546,7 @@ describe("the agent test at one click", () => {
       assert.deepEqual([read?.acknowledged, read?.remindAtIso], [true, null]);
 
       // Starting it again (something new turned on) is a new round of reminders
-      fx.settings.setBehaviour({ agentWrites: null });
+      fx.settings.setBehaviour({ agentExperimental: null });
       fx.begin({ model: MODEL });
       assert.deepEqual([fx.service.status().current?.acknowledged, fx.service.status().current?.remindedAtIso], [false, null]);
     } finally {
@@ -646,7 +646,7 @@ describe("the agent test at one click", () => {
       assert.deepEqual(reloaded.agentTest, fx.settings.agentTest, "kept in settings.json");
 
       // Everything set back by hand: the next check forgets the test
-      fx.settings.setBehaviour({ agentExperimental: null, agentWrites: null, agentSms: null, agentSmsSendPolicy: null });
+      fx.settings.setBehaviour({ agentExperimental: null, agentSmsSendPolicy: null });
       fx.settings.setTokenPermissions(agent.id, []);
       assert.equal(fx.service.status().current, null);
       fx.service.check();

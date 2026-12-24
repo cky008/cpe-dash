@@ -1551,7 +1551,7 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
-  it("creates a token with its permissions, edits them, and sets the agents' switch and a self-healing window", async () => {
+  it("creates a token with its permissions, edits them, and sets whom tokens may text and a self-healing window", async () => {
     const d = live();
     await signIn(page, d);
     await openSettings(page, "Tokens & AI");
@@ -1571,16 +1571,16 @@ describe("the console in a browser", () => {
     await page.waitUntil(`${row}?.textContent.includes('Router') && !${row}?.querySelector('[data-editing]')`, "the new badge");
     assert.deepEqual(d.stack.settings.listTokens().find((t) => t.name === "Dashboard")?.permissions, ["control"]);
 
-    // The agents' master switch, then a window typed on the General tab
+    // Whom a token may text, then a window typed on the General tab
     const pick = (key: string, value: string): string =>
       `(() => { const s = document.querySelector(${literal(`#settingsDialog select[data-setting="${key}"]`)}); s.value = ${literal(value)}; s.dispatchEvent(new Event('change')); return true; })()`;
-    // Letting agents change the router is asked about first, by what it allows
-    await page.evaluate(pick("agentWrites", "0"));
-    await page.waitUntil(isOpen("confirmDialog"), "the agents' writes confirmation");
-    assert.equal(await page.evaluate<string>("document.getElementById('confirmOk').textContent.trim()"), "Allow router changes");
+    // Any number is asked about first, by what it allows
+    await page.evaluate(pick("agentSmsSendPolicy", "1"));
+    await page.waitUntil(isOpen("confirmDialog"), "the any-number confirmation");
+    assert.equal(await page.evaluate<string>("document.getElementById('confirmOk').textContent.trim()"), "Allow any number");
     await page.click("#confirmOk");
-    await page.waitUntil(`document.querySelector('#settingsDialog select[data-setting="agentWrites"]')?.value === '0' && !document.querySelector('#settingsDialog select[data-setting="agentWrites"]').disabled`, "the switch saved");
-    assert.equal(d.stack.settings.behaviourOverrides.agentWrites, true);
+    await page.waitUntil(`document.querySelector('#settingsDialog select[data-setting="agentSmsSendPolicy"]')?.value === '1' && !document.querySelector('#settingsDialog select[data-setting="agentSmsSendPolicy"]').disabled`, "the switch saved");
+    assert.equal(d.stack.settings.behaviourOverrides.agentSmsSendPolicy, "any");
     await openSettings(page, "General");
     await page.evaluate(`(() => { const box = document.querySelector('#settingsDialog input[data-setting="lockRollbackAfterMin"]'); box.value = '15'; box.dispatchEvent(new Event('change')); return true; })()`);
     await page.waitUntil(`document.querySelector('#settingsDialog input[data-setting="lockRollbackAfterMin"]')?.value === '15' && document.querySelector('#settingsDialog')?.textContent.includes('Follow .env again')`, "the window saved");
@@ -4170,11 +4170,12 @@ describe("the console in a browser", () => {
       await openSettings(page, "Device");
       await page.click("#settingsDialog [data-agent-test=prompt] .btn-primary");
       await page.waitUntil(isOpen("confirmDialog"), "pending agent confirmation");
-      assert.ok(!agentTest.status().plan.settings.includes("agentAccessControl"));
+      const missing = () => agentTest.status().plan.tokens.find((t) => t.id === agent.id)?.missing ?? [];
+      assert.ok(!missing().includes("access"));
       const previous = settings.behaviourOverrides;
       settings.enableWrite("HiLink Lab", "firewallMacFilter");
       scheduler.device.setDisabledWrites(settings.disabledWrites);
-      assert.ok(agentTest.status().plan.settings.includes("agentAccessControl"));
+      assert.ok(missing().includes("access"));
       await page.click("#confirmOk");
       await page.waitUntil("!document.getElementById('confirmDialog').open && document.querySelector('#settingsDialog [data-agent-test=prompt] .btn-primary:not(:disabled)') && document.body.textContent.includes('permissions changed')", "review new grants", 3500);
       assert.equal(settings.agentTest, null);
@@ -4200,7 +4201,7 @@ describe("the console in a browser", () => {
       await page.click(start);
       await page.waitUntil(isOpen("confirmDialog"), "one confirmation");
       const body = await page.evaluate<string>("document.getElementById('confirmBody').textContent");
-      for (const item of ["Let AI agents test this router", "Let agents change the router", "The token “Claude”: may change the router", "never checked on a real one", "End test"]) {
+      for (const item of ["Let AI agents test this router", "The token “Claude”: may change the router", "never checked on a real one", "End test"]) {
         assert.ok(body.includes(item), item);
       }
       assert.doesNotMatch(body, /Experimental writes:/, "the test turns no write on: they are on already");
@@ -4209,7 +4210,7 @@ describe("the console in a browser", () => {
       assert.match(await page.evaluate<string>("document.getElementById('confirmCheckLabel').textContent"), /^Also test SMS: .*at most 10 an hour/);
       await page.click("#confirmOk");
       await until(() => other.stack.settings.agentTest !== null, "the test started");
-      assert.deepEqual(other.stack.settings.behaviourOverrides, { agentExperimental: true, agentWrites: true, agentSms: "full", agentSmsSendPolicy: "any" });
+      assert.deepEqual(other.stack.settings.behaviourOverrides, { agentExperimental: true, agentSmsSendPolicy: "any" });
       assert.equal(other.stack.settings.disabledWrites.length, 0, "no write's switch was touched");
       assert.deepEqual(other.stack.settings.listTokens().find((t) => t.id === agent.id)?.permissions, ["sms-read", "control", "sms-write"]);
       assert.match(await page.evaluate<string>("navigator.clipboard.readText()"), /^Please test how FengSui works with this router[\s\S]*\nThe router: Huawei \(HiLink[^)]*\), model B535-232, firmware /, "the prompt for this router is copied");
@@ -4229,7 +4230,7 @@ describe("the console in a browser", () => {
       await page.evaluate("(() => { const box = document.getElementById('confirmCheckInput'); box.click(); return box.checked; })()");
       await page.click("#confirmOk");
       await until(() => other.stack.settings.agentTest !== null, "the test started without SMS");
-      assert.deepEqual(other.stack.settings.behaviourOverrides, { agentExperimental: true, agentWrites: true });
+      assert.deepEqual(other.stack.settings.behaviourOverrides, { agentExperimental: true });
       assert.deepEqual(other.stack.settings.listTokens().find((t) => t.id === agent.id)?.permissions, ["sms-read", "control"]);
       assert.equal(other.stack.settings.agentTest?.sms, false);
       // The daemon has the test before the page shows its answer: wait for the button, not just the daemon

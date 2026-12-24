@@ -696,7 +696,7 @@ async function consoleFixture(opts: { github?: Record<string, { id: number; logi
     return host === TEAM ? access.fetchImpl(input, init) : host === "id.example.com" ? oidc.fetchImpl(input, init) : github.fetchImpl(input, init);
   }) as typeof fetch;
   const sseBus = new SseEventBus({ heartbeatMs: 2000 });
-  const server = testHttpServer({ config, core, sseBus, mcpServer: new FengSuiMcpServer({ allowMutations: true, core }), signInFetch });
+  const server = testHttpServer({ config, core, sseBus, mcpServer: new FengSuiMcpServer({ core }), signInFetch });
   const bound = await server.listen();
   const baseUrl = `http://${bound.host}:${bound.port}`;
 

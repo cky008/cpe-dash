@@ -103,7 +103,7 @@ describe("the REST API without an HTTP server", () => {
       const switching = core.scheduler.reloadCredentialsAndResetBreaker(router.password, "admin", "openwrt");
       const rest = exchange("POST", "/api/control/unlock", { confirm: true });
       const dispatching = api.dispatch(rest, caller);
-      const calling = new FengSuiMcpServer({ allowMutations: true, core }).handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "unlock_rf_locks", arguments: { confirm: true } } }));
+      const calling = new FengSuiMcpServer({ core }).handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "unlock_rf_locks", arguments: { confirm: true } } }));
       await new Promise((resolve) => setTimeout(resolve, 20));
       const sent = router.stats.requests.length;
       release();

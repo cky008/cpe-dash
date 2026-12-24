@@ -4,6 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { type FengSuiRuntimeStack, createFengSuiRuntime, startServeDaemon } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
+import { type TokenPermission, permissionsForScope } from "../src/console-policy.ts";
 import { FIBERHOME_PASSWORD, FIBERHOME_URL, fiberhomeRouter } from "../test/helpers/fiberhome-router.ts";
 import { createCpeFamily } from "../test/helpers/cpe-family.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
@@ -187,13 +188,13 @@ function brandWorld(scenario: DemoDaemonOptions["scenario"]): BrandWorld | null 
 }
 
 /**
- * `DEMO_MCP_WRITES=true npm run demo`: the AI agent tools that change the router are listed and work,
- * as an owner who turned them on would have them, against the simulated router only (nothing leaves
- * the process). A directory's check (Glama) lists the server's full set of tools this way. Off, as in
- * any install, unless the variable says exactly `true`.
+ * What the token of `npm run demo` may do: read the router and SMS. With `DEMO_MCP_WRITES=true`,
+ * everything: the AI agent tools that change the router are then listed and work, against the
+ * simulated router only (nothing leaves the process). A directory's check (Glama) lists the server's
+ * full set of tools this way. Only exactly `true` counts.
  */
-export function demoServerEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> | undefined {
-  return env["DEMO_MCP_WRITES"] === "true" ? { MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true", MCP_SMS_ACCESS: "full" } : undefined;
+export function demoTokenPermissions(env: Readonly<Record<string, string | undefined>>): TokenPermission[] {
+  return permissionsForScope(env["DEMO_MCP_WRITES"] === "true" ? "full" : "read");
 }
 
 export interface DemoDaemonOptions {
@@ -209,7 +210,9 @@ export interface DemoDaemonOptions {
    * driver's mock router as it is.
    */
   scenario?: "security" | "normal" | "yield" | "breaker" | "unverified" | "hilink-shared" | "hilink-shared-lte" | "hilink-h165" | "zte" | "dlink" | "nradio" | "openwrt" | "https" | BareWorld;
-  /** Settings to override in the daemon's configuration (`MCP_ALLOW_MUTATIONS`, say). */
+  /** What `token` may do; left out, what an install gives the token it imports. */
+  tokenPermissions?: ReadonlyArray<TokenPermission>;
+  /** Settings to override in the daemon's configuration (`MCP_SMS_SEND_POLICY`, say). */
   env?: Readonly<Record<string, string>>;
   /**
    * Run the Telegram bot against an in-process stand-in for the Bot API (nothing leaves the process),
@@ -283,6 +286,8 @@ export async function startDemoDaemon(opts: DemoDaemonOptions): Promise<DemoDaem
   });
   // The household is set up already: no first-run review over the dashboard
   stack.settings.markReviewed();
+  const [imported] = stack.settings.listTokens();
+  if (opts.tokenPermissions && imported) stack.settings.setTokenPermissions(imported.id, [...opts.tokenPermissions]);
   let address: { host: string; port: number } | null;
   try {
     address = await startServeDaemon(stack);

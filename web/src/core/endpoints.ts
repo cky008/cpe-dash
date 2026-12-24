@@ -112,7 +112,7 @@ import type {
 import type { RouterFamilyChoice } from "../../../src/router-family.ts";
 import type { HistoryChange, HistoryReview } from "../../../src/history-retention.ts";
 import type { BehaviourOverrides } from "../../../src/behaviour-settings.ts";
-import type { TokenPermission } from "../../../src/console-policy.ts";
+import type { TokenNotice, TokenPermission } from "../../../src/console-policy.ts";
 import type { RestOperation } from "../../../src/operations/registry.ts";
 import { REST_ROUTES } from "../../../src/operations/routes.ts";
 import type { ApiClient, RequestOptions } from "./api.ts";
@@ -198,6 +198,8 @@ export function createEndpoints(api: ApiClient) {
     tokens: () => api.get<TokensResponse>("/api/console/tokens"),
     createToken: (body: { name: string; permissions: TokenPermission[]; lifetimeDays: number | null; redact: boolean }) => api.post<CreateTokenResponse>("/api/console/tokens", body),
     setTokenPermissions: (id: string, permissions: TokenPermission[]) => api.post<TokenPermissionsResponse>("/api/console/tokens/permissions", { id, permissions }),
+    /** The owner read that a token can do more through MCP than before. */
+    readTokenNotice: (id: string, notice: TokenNotice) => api.post<TokenPermissionsResponse>("/api/console/tokens/notice", { id, notice }),
     setTokenMasking: (id: string, redact: boolean) => api.post<TokenMaskingResponse>("/api/console/tokens/masking", { id, redact }),
     revokeToken: (id: string) => api.post<RevokeTokenResponse>("/api/console/tokens/revoke", { id }),
     pairingCode: (group: boolean) => api.post<PairingCodeResponse>("/api/console/telegram/pairing-code", { group }),

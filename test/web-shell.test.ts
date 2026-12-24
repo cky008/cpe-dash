@@ -256,6 +256,7 @@ describe("web core: endpoint table", () => {
       createToken: ["POST", "/api/console/tokens", { name: "Grafana", permissions: [], lifetimeDays: null, redact: true }],
       setTokenPermissions: ["POST", "/api/console/tokens/permissions", { id: "t1", permissions: ["sms-read", "control"] }],
       setTokenMasking: ["POST", "/api/console/tokens/masking", { id: "t1", redact: false }],
+      readTokenNotice: ["POST", "/api/console/tokens/notice", { id: "t1", notice: "mcp" }],
       revokeToken: ["POST", "/api/console/tokens/revoke", { id: "t1" }],
       pairingCode: ["POST", "/api/console/telegram/pairing-code", { group: true }],
       unlinkTelegram: ["POST", "/api/console/telegram/unlink-all", {}],
@@ -264,7 +265,7 @@ describe("web core: endpoint table", () => {
       consoleSwitches: ["POST", "/api/console/switches", { metricsEnabled: null }],
       consoleHistoryPreview: ["POST", "/api/console/history", { ...change, preview: true }],
       consoleHistory: ["POST", "/api/console/history", { ...change, confirm: true, reviewId: "review", confirmRemoval: true }],
-      consoleBehaviour: ["POST", "/api/console/behaviour", { agentWrites: true, lockRollbackAfterMin: null }],
+      consoleBehaviour: ["POST", "/api/console/behaviour", { agentExperimental: true, lockRollbackAfterMin: null }],
       audit: ["GET", "/api/audit?limit=200"],
       deviceProfile: ["GET", "/api/device/profile"],
       deviceReport: ["GET", "/api/console/device-report"],
@@ -371,6 +372,7 @@ describe("web core: endpoint table", () => {
     await ep.createToken({ name: "Grafana", permissions: [], lifetimeDays: null, redact: true });
     await ep.setTokenPermissions("t1", ["sms-read", "control"]);
     await ep.setTokenMasking("t1", false);
+    await ep.readTokenNotice("t1", "mcp");
     await ep.revokeToken("t1");
     await ep.pairingCode(true);
     await ep.unlinkTelegram();
@@ -379,7 +381,7 @@ describe("web core: endpoint table", () => {
     await ep.consoleSwitches({ metricsEnabled: null });
     await ep.consoleHistoryPreview(change);
     await ep.consoleHistory(change, "review");
-    await ep.consoleBehaviour({ agentWrites: true, lockRollbackAfterMin: null });
+    await ep.consoleBehaviour({ agentExperimental: true, lockRollbackAfterMin: null });
     await ep.audit();
     await ep.deviceProfile();
     await ep.deviceReport();

@@ -8,7 +8,7 @@ order: 11
 
 烽燧内置一个 [MCP](https://modelcontextprotocol.io) 服务器，挂在 `/mcp` 上。AI 智能体可以通过它查看信号、历史和短信，帮你分析网络问题。
 
-默认情况下，智能体**只能看，不能改**。要让它改东西，得打开对应的开关，给它的令牌勾上权限，而且每次调用都得带上确认，详见[打开写操作](#writes)。
+智能体能做什么，全看你给它的**令牌**勾了哪些权限。新建令牌时默认只勾了「读短信和验证码」，所以它只能看，不能改。要让它改东西，给令牌勾上对应的权限，而且它每次调用都得带上确认，详见[打开写操作](#writes)。
 
 ## 最快的接法
 
@@ -86,13 +86,13 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 | 分组 | 工具 |
 | :--- | :--- |
 | 查看（始终可用） | `get_cpe_telemetry`、`query_telemetry_history`、`get_year_report`、`list_neighbor_cells`、`get_cpe_session_status`、`list_terminal_topology`、`get_router_settings`、`get_access_control`、`get_device_report` |
-| 路由器控制（需打开「允许智能体改动路由器」） | `lock_band`†、`lock_cell`†、`unlock_rf_locks`†、`set_security_switches`†、`set_sip_alg`†、`set_port_forwarding`†、`set_wifi_and_antenna`†、`reconnect_cellular`†、`set_mobile_data`†、`reboot_cpe`†、`scan_nearby_cells`† |
+| 路由器控制（令牌要有「改动路由器」权限） | `lock_band`†、`lock_cell`†、`unlock_rf_locks`†、`set_security_switches`†、`set_sip_alg`†、`set_port_forwarding`†、`set_wifi_and_antenna`†、`reconnect_cellular`†、`set_mobile_data`†、`reboot_cpe`†、`scan_nearby_cells`† |
 | 局域网与安全（按设备能力提供） | `get_lan_settings` |
-| 设备上网管理（另需「允许智能体管理设备上网」） | `set_device_nickname`†、`set_dhcp_reservation`†、`set_ip_filter`†、`set_domain_filter`†、`set_device_firewall_access`†、`set_firewall_mac_filter`†、`set_device_internet_access`†、`set_wifi_mac_filter`†、`manage_internet_time_rule`† |
-| 蜂窝设置（查看始终可用；改动需打开「允许智能体改动路由器」。每个工具只在路由器有这项功能时出现，见[支持的设备](supported-devices.md)） | `get_cellular_settings`、`set_network_mode`†、`scan_operators`†、`select_operator`†、`set_sim_slot`†、`sim_pin`†、`set_airplane_mode`†、`set_data_roaming`†、`set_apn`†、`set_data_limit`†、`reset_traffic_counters`†、`send_ussd`† |
-| 短信（「智能体的短信权限」为「只读」，默认） | `list_sms_threads`、`get_sms_thread`、`get_sms_status`、`search_contacts`、`preview_sms`、`sync_sms` |
-| 短信写操作（短信权限为「读写」，另需「允许智能体改动路由器」） | `send_sms`†、`mark_sms_read`†、`delete_sms`†、`upsert_contact`† |
-| 测试这台路由器（需在「烽燧设置 → 设备」打开「允许 AI 智能体测试这台路由器」，见[下文](#testing)） | `probe_router_endpoints`、`set_experimental_write`†（路由器上有实验性写入时） |
+| 设备上网管理（令牌要有「管理设备上网」权限） | `set_device_nickname`†、`set_dhcp_reservation`†、`set_ip_filter`†、`set_domain_filter`†、`set_device_firewall_access`†、`set_firewall_mac_filter`†、`set_device_internet_access`†、`set_wifi_mac_filter`†、`manage_internet_time_rule`† |
+| 蜂窝设置（查看始终可用；改动要「改动路由器」权限。每个工具只在路由器有这项功能时出现，见[支持的设备](supported-devices.md)） | `get_cellular_settings`、`set_network_mode`†、`scan_operators`†、`select_operator`†、`set_sim_slot`†、`sim_pin`†、`set_airplane_mode`†、`set_data_roaming`†、`set_apn`†、`set_data_limit`†、`reset_traffic_counters`†、`send_ussd`† |
+| 短信（令牌要有「读短信和验证码」权限） | `list_sms_threads`、`get_sms_thread`、`get_sms_status`、`search_contacts`、`preview_sms`、`sync_sms` |
+| 短信写操作（令牌要有「发短信、删短信、改通讯录」权限） | `send_sms`†、`mark_sms_read`†、`delete_sms`†、`upsert_contact`† |
+| 测试这台路由器（在「烽燧设置 → 设备」打开「允许 AI 智能体测试这台路由器」，令牌还要有「改动路由器」权限，见[下文](#testing)） | `probe_router_endpoints`、`set_experimental_write`†（路由器上有实验性写入时） |
 
 † 调用时必须传 `{ "confirm": true }`，否则在碰路由器之前就被拒绝。所有写工具都是这样。
 
@@ -104,27 +104,29 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 
 ## 打开写操作
 
-要让智能体改东西，下面三个条件得**同时**满足，缺一个就会被拒绝，路由器什么请求都不会收到。
+要让智能体改东西，下面两个条件得**同时**满足，缺一个就会被拒绝，路由器什么请求都不会收到。
 
-### 打开对应的开关
-
-在「烽燧设置 → 令牌与 AI」里打开，立即生效。打开「允许智能体改动路由器」「允许智能体管理设备上网」、把短信权限改成「读写」、发短信改成「任何号码」之前，控制台会先确认一次；往收紧的方向改不用确认。也可以写在 `.env` 里：控制台里没改过的开关跟随 `.env`，改过的以控制台为准，选「跟随 .env」就恢复。
-
-| 想让智能体做的事 | 控制台里打开 | 或在 `.env` 里设 |
-| :--- | :--- | :--- |
-| 锁频段、锁小区、解锁、蜂窝设置、安全开关、Wi-Fi 与天线、重拨、重启、端口转发和 SIP ALG | 「允许智能体改动路由器」 | `MCP_ALLOW_MUTATIONS=true` |
-| 防火墙和 Wi-Fi 黑白名单、上网时段、设备昵称、DHCP 地址绑定、单台或全网的 IP 和域名过滤 | 上一项，加「允许智能体管理设备上网」 | 上一项，加 `MCP_ALLOW_ACCESS_CONTROL=true` |
-| 发短信、标记已读、删短信、改通讯录 | 第一项，加「智能体的短信权限」选「读写」 | 第一项，加 `MCP_SMS_ACCESS=full` |
-
-改了 `.env` 的话，运行 `docker compose up -d --force-recreate` 让它生效（原因见 [Docker Compose 配置](docker-compose.md#apply)）。
+<a id="permissions"></a>
 
 ### 给令牌勾选权限
 
-每个令牌都能查看路由器数据。它还能做什么，在「烽燧设置 → 令牌与 AI」生成令牌时勾选，已有的令牌点「权限」修改：「读短信和验证码」「改动路由器」「管理设备上网」「发短信、删短信、改通讯录」。
+每个令牌都能查看路由器数据。它还能做什么，在「烽燧设置 → 令牌与 AI」生成令牌时勾选，已有的令牌点「改权限」修改：「读短信和验证码」「改动路由器」「管理设备上网」「发短信、删短信、改通讯录」。经 REST 和 MCP 都按这里勾的来，立即生效。
+
+| 想让它做的事 | 勾选的权限 |
+| :--- | :--- |
+| 读短信、验证码和通讯录 | 「读短信和验证码」 |
+| 锁频段、锁小区、解锁、蜂窝设置、安全开关、Wi-Fi 与天线、重拨、重启、端口转发和 SIP ALG | 「改动路由器」 |
+| 防火墙和 Wi-Fi 黑白名单、上网时段、设备昵称、DHCP 地址绑定、单台或全网的 IP 和域名过滤 | 「管理设备上网」 |
+| 发短信、标记已读、删短信、改通讯录 | 「发短信、删短信、改通讯录」 |
 
 「读短信和验证码」能读全部短信，不过验证码只给看烽燧收到之后 10 分钟内的：再早的，在正文里显示成 `[code hidden]`，`verificationCode` 是空的，搜也搜不到。智能体登录要的验证码一般都在这 10 分钟里，照样能读；旧的只能在控制台和 Telegram 里看。
 
 令牌只看得到自己能用的工具。按名字直接调用没有权限的工具会被拒绝：缺某项权限返回 `TOKEN_NOT_PERMITTED`（附缺少的权限），什么都不能改的令牌调用写工具返回 `READ_ONLY_TOKEN`。只看数据的智能体，就给它不勾任何权限的令牌。
+
+> [!IMPORTANT]
+> **从 1.12.0 或更早的版本升级**：以前控制台里还有三个只管 MCP 的开关（「允许智能体改动路由器」「允许智能体管理设备上网」「智能体的短信权限」），现在没有了，只看令牌的权限。开关原来关着的话，有写权限的老令牌升级后经 MCP 也能直接改动了（仍然要 `confirm: true`）。变大了的令牌，在「烽燧设置 → 令牌与 AI」里各有一条提示，写明原来能做什么、现在能做什么；不需要的，点它的「改权限」取消勾选。提示会一直留着，直到你点「知道了」或者取消勾选。
+
+首次启动时从 `.env` 导入的 `API_TOKEN` 四项权限都有，经 MCP 也一样。给智能体用的话，另建一个令牌，只勾它用得上的。
 
 ### 每次调用都带上 `{ "confirm": true }`
 
@@ -139,15 +141,15 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 在「烽燧设置 → 设备」打开「允许 AI 智能体测试这台路由器」（或在 `.env` 里设 `MCP_ALLOW_EXPERIMENTAL=true`）后，智能体多了两种能力：
 
 - **只读地查找烽燧还没用到的接口**（`probe_router_endpoints`，华为 HiLink 路由器；其他品牌会拒绝）：智能体每次最多给 12 个接口路径，烽燧在自己的会话里一个个 `GET`，告诉它这台路由器有没有这个接口、烽燧是不是已经在用，还有应答长什么样：只有标签名和值的类型，没有具体的值。智能体不会自己登录路由器，因为同一时间只让一个管理员登录，密码输错还会锁住。登录、令牌这类接口，还有在某些固件上会改动路由器的路径（搜网、重启、复位、发送、删除等）会直接拒绝，根本不发。两次调用至少隔 10 秒，每次都记进审计日志。每次调用都要占用路由器唯一的管理员会话，所以令牌得有「改动路由器」权限（测试的提示词会替你打开）。
-- **关闭或恢复实验性写入**（`set_experimental_write`，路由器上有实验性写入时）：这些写操作默认开着，用这个工具可以关掉其中一项（之后谁都不能再做），也可以再打开。智能体只能重新打开自己关掉的，你在控制台关掉的得你自己去控制台打开。规则跟控制台一样：只有烽燧在这台路由器上做好了的才有开关；另外还要「允许智能体改动路由器」、令牌的「改动路由器」权限和 `confirm: true`。
+- **关闭或恢复实验性写入**（`set_experimental_write`，路由器上有实验性写入时）：这些写操作默认开着，用这个工具可以关掉其中一项（之后谁都不能再做），也可以再打开。智能体只能重新打开自己关掉的，你在控制台关掉的得你自己去控制台打开。规则跟控制台一样：只有烽燧在这台路由器上做好了的才有开关；另外还要令牌的「改动路由器」权限和 `confirm: true`。
 
 实验性锁频段和锁小区都有[断网保护](locking.md#lock-check)，从哪个入口操作都一样。至少观察 3 分钟，回滚时间设为 10 分钟就至少观察 10 分钟。到期仍确认断网时，烽燧会尝试恢复原频段，缺少原设置时尝试解锁。如果只锁了小区，会尝试只解除正在观察的小区锁。连续在线 2 分钟后保留锁定。路由器不报告联网状态，且你关闭了主机联网检查时，烽燧不会自动回退。
 
-路由器上有实验性写入时，「烽燧设置 → 设备」里有一段现成的提示词。点「复制提示词并开始测试」，确认一次，烽燧就把测试要用的都打开：上面这个开关、「允许智能体改动路由器」，还会给智能体的令牌加上「改动路由器」权限（写操作本来就开着，不用另外打开）。要测设备改名、固定 IP、过滤规则或外网名单时，还会打开「允许智能体管理设备上网」并给令牌加上对应权限。短信默认也会测（在确认框里可以取消），会把智能体的短信权限改成「读写」、发短信改成「任何号码」，然后把提示词复制好。接着把它交给智能体就行：提示词是按这台路由器生成的，只列出烽燧在它上面做好的读写项，智能体照着一项项测（在华为路由器上还会用 `probe_router_endpoints` 找烽燧还没用到的接口），最后给你一份脱敏报告，你检查过再提交 issue。测完点「结束测试」就会恢复这些设置，要是忘了结束，烽燧会提醒你（`AGENT_TEST_STILL_ON`）。详见[用 AI 智能体测试](other-routers.md#ai)。
+路由器上有实验性写入时，「烽燧设置 → 设备」里有一段现成的提示词。点「复制提示词并开始测试」，确认一次，烽燧就把测试要用的都打开：上面这个开关，再给你选的令牌补上它缺的「改动路由器」权限（写操作本来就开着，不用另外打开）。要测设备改名、固定 IP、过滤规则或外网名单时，还会补上「管理设备上网」权限。短信默认也会测（在确认框里可以取消）：给令牌补上读写短信的权限，并把「令牌发短信给谁」改成「任何号码」。然后把提示词复制好。接着把它交给智能体就行：提示词是按这台路由器生成的，只列出烽燧在它上面做好的读写项，智能体照着一项项测（在华为路由器上还会用 `probe_router_endpoints` 找烽燧还没用到的接口），最后给你一份脱敏报告，你检查过再提交 issue。测完点「结束测试」就会恢复这些设置，要是忘了结束，烽燧会提醒你（`AGENT_TEST_STILL_ON`）。详见[用 AI 智能体测试](other-routers.md#ai)。
 
 ## 安全措施
 
-- **令牌权限**：令牌只看得到自己能用的工具。给智能体一个不勾任何权限的令牌，写工具既不会出现，也无法调用。
+- **给智能体单独建一个令牌，只勾它用得上的权限**：短信正文、USSD 的回复、设备名都是别人写的，里面可能夹着给智能体的指令。它的令牌没有的权限，被骗了也用不出来：没勾的工具既不会出现，也调用不了。
 - **只读探查**：`probe_router_endpoints` 只发 `GET`，只返回结构；会改动路由器的路径和会话接口直接拒绝。
 - **默认脱敏**：智能体拿到的数据里，IMEI 只留前 6 位，IMSI 只留运营商代码，WAN 地址只留前两段，小区标识和设备名称被隐去。这样把数据交给云端模型更放心。每个令牌单独决定：建令牌时可以选，之后在「烽燧设置 → 令牌与 AI」里开关「遮住设备标识」，关掉之前会先确认一次。工具返回的内容被遮住时，结果里有 `identifiersMasked: true` 和一句说明（`maskingNotice`），智能体一看就知道。要让智能体改过滤规则、端口转发或固定 IP，得给它的令牌关掉遮挡：这些操作要把读到的内容原样写回去。
 - **参数校验**：锁频段只接受路由器支持的频段，`lock_cell` 只能锁已经观测到的小区，防止模型编造参数导致断网。
@@ -156,4 +158,4 @@ Claude Desktop 的配置只能启动你电脑上的程序，不能直接填网�
 
 ## REST API 和实时事件
 
-脚本和仪表盘可以用同样的令牌调用 REST API、订阅实时事件（`GET /api/events`）和读取 Prometheus 指标（`GET /metrics`）。REST API 只看令牌的权限，不受上面这些智能体开关影响。怎么认证、有哪些接口、返回什么，见 [API 参考](api.md)。
+脚本和仪表盘可以用同样的令牌调用 REST API、订阅实时事件（`GET /api/events`）和读取 Prometheus 指标（`GET /metrics`）。经 REST 和经 MCP，令牌能做的事是一样的。怎么认证、有哪些接口、返回什么，见 [API 参考](api.md)。

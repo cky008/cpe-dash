@@ -85,7 +85,7 @@ async function serve(core: FengSuiCore) {
   const envPath = path.join(dir, ".env");
   fs.writeFileSync(envPath, ["CPE_URL=http://192.168.0.1", "CPE_PASSWORD=unused", `API_TOKEN=${TOKEN}`, "WEB_HOST=127.0.0.1", "WEB_PORT=0", `STATE_FILE=${path.join(dir, "state.json")}`, `STATIC_DIR=${path.join(dir, "no-static")}`].join("\n"));
   const sseBus = new SseEventBus({ heartbeatMs: 2000 });
-  const mcp = new FengSuiMcpServer({ core, allowMutations: true });
+  const mcp = new FengSuiMcpServer({ core });
   const server = testHttpServer({ config: loadConfig({ envPath, ignoreProcessEnv: true }), core, sseBus, mcpServer: mcp });
   const { host, port } = await server.listen();
   let id = 0;

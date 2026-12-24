@@ -771,7 +771,7 @@ describe("driver runtime: writes", () => {
     const daemon = daemonOn("zte-goform", zte.mock.fetchImpl, "http://192.168.0.1", ZTE_PASSWORD);
     try {
       await daemon.core.monitor.refreshTelemetry();
-      const server = new FengSuiMcpServer({ allowMutations: true, core: daemon.core });
+      const server = new FengSuiMcpServer({ core: daemon.core });
       const locked = await lockCell(server, B2);
       assert.equal(locked.isError, false, locked.structuredContent.message ?? "lock_cell was refused");
       assert.deepEqual(locked.structuredContent.lockState?.cellLock, { rat: "LTE", band: 2, arfcn: 700, pci: 211 });
@@ -792,7 +792,7 @@ describe("driver runtime: writes", () => {
     try {
       assert.ok(await huawei.core.monitor.identifyDevice());
       const sent = cpe.stats.requests.length;
-      const refused = await lockCell(new FengSuiMcpServer({ allowMutations: true, core: huawei.core }), B2);
+      const refused = await lockCell(new FengSuiMcpServer({ core: huawei.core }), B2);
       assert.deepEqual([refused.structuredContent.errorCode, /B2 is not supported by the H168-383/.test(refused.structuredContent.message ?? "")], ["VALIDATION_ERROR", true]);
       await assert.rejects(huawei.core.controls.lockCell(B2), (err: unknown) => err instanceof CpeControlValidationError && /B2 is not supported by the H168-383/.test(err.message));
       assert.equal(cpe.stats.requests.length, sent, "nothing sent to the verified router");
@@ -887,7 +887,7 @@ describe("driver runtime: what an agent is told on another brand's router", () =
     const zte = zteRouter();
     const daemon = daemonOn("zte-goform", zte.mock.fetchImpl, "http://192.168.0.1", ZTE_PASSWORD);
     await daemon.core.monitor.refreshTelemetry();
-    const server = new FengSuiMcpServer({ allowMutations: true, core: daemon.core });
+    const server = new FengSuiMcpServer({ core: daemon.core });
     const rpc = async (method: string, params: Record<string, unknown> = {}): Promise<Record<string, unknown>> =>
       ((await server.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }))) as JsonRpcSuccessResponse).result as Record<string, unknown>;
     const tool = async (name: string): Promise<Listed> => {

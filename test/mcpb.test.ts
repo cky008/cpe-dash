@@ -385,7 +385,7 @@ describe("The Claude Desktop extension: run as Desktop runs it", () => {
     assert.equal((run.answers[0]?.result?.["serverInfo"] as Record<string, unknown>)["name"], "fengsui-cpe-dash");
     const tools = (run.answers[1]?.result?.["tools"] as Array<{ name: string }>).map((tool) => tool.name);
     assert.ok(tools.includes("get_cpe_telemetry"), "the daemon's read tools");
-    assert.ok(!tools.includes("reboot_cpe"), "writes stay off, as on the daemon");
+    assert.ok(tools.includes("reboot_cpe"), "and what its token may change, as on the daemon");
     assert.match(run.stderr, /ready -> http:\/\/127\.0\.0\.1:\d+\/mcp/);
     assert.ok(!run.stdout.includes(TOKEN) && !run.stderr.includes(TOKEN), "the token appears in no output");
   });

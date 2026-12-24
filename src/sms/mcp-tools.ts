@@ -8,7 +8,7 @@ import {
   type McpToolProvider,
 } from "../mcp-tool-provider.ts";
 import { SMS_UNTRUSTED_NOTICE } from "../operations/sms.ts";
-import { MCP_TOOLS, type ToolHandlers, type ToolInputOf, operationRecord, providerOperation, runTool, toolDefinition } from "../operations/registry.ts";
+import { MCP_TOOLS, type ToolHandlers, type ToolInputOf, providerOperation, runTool, toolDefinition } from "../operations/registry.ts";
 import { CpeApiError } from "../session-errors.ts";
 import { isRefusal } from "../scheduler.ts";
 import { AgentSmsGuard, type AgentSmsReservation, AgentSmsRefusal, type AgentSmsSendPolicy } from "./agent-guard.ts";
@@ -16,14 +16,11 @@ import { resolveRecipientPhone } from "./phone.ts";
 import { type SmsService, runAsAgent } from "./service.ts";
 import type { SmsMessageRecord, SmsThreadSummary } from "./types.ts";
 
-export type McpSmsAccess = "none" | "read" | "full";
 export type McpSmsSendPolicy = AgentSmsSendPolicy;
 
 const UNTRUSTED_NOTICE = SMS_UNTRUSTED_NOTICE;
 
-const READ_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.sms.filter((op) => operationRecord(op).access === "read").map(toolDefinition);
-const WRITE_TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.sms.filter((op) => operationRecord(op).access === "write").map(toolDefinition);
-
+const TOOLS: ReadonlyArray<McpToolDefinition> = MCP_TOOLS.sms.map(toolDefinition);
 
 /**
  * A send that failed this way never handed a message to the router: refused before any session
@@ -65,19 +62,17 @@ function compactMessage(m: SmsMessageRecord) {
 }
 
 /**
- * MCP tools for SMS with prompt-injection-aware guardrails: access tiers, explicit confirmation,
+ * MCP tools for SMS with prompt-injection-aware guardrails: explicit confirmation,
  * known-recipient send policy, hourly send budget, single-recipient sends and unread protection.
  */
 export class SmsMcpTools implements McpToolProvider {
   readonly sms: SmsService;
-  readonly #access: () => McpSmsAccess;
   /** The recipient policy and hourly budget; shared with token REST sends when the daemon passes `sms.agentGuard`. */
   readonly guard: AgentSmsGuard;
 
   /** Each limit is a value or a function read per call (the console's settings, else `.env`). */
   constructor(opts: {
     sms: SmsService;
-    access: McpSmsAccess | (() => McpSmsAccess);
     sendPolicy?: McpSmsSendPolicy | (() => McpSmsSendPolicy);
     sendLimitPerHour?: number | (() => number);
     /** The guard to share (the daemon passes `sms.agentGuard`); otherwise one is built from the two limits above. */
@@ -85,8 +80,7 @@ export class SmsMcpTools implements McpToolProvider {
     now?: () => number;
   }) {
     this.sms = opts.sms;
-    const { access, sms } = opts;
-    this.#access = typeof access === "function" ? access : () => access;
+    const { sms } = opts;
     this.guard =
       opts.guard ??
       new AgentSmsGuard({
@@ -95,10 +89,6 @@ export class SmsMcpTools implements McpToolProvider {
         sendLimitPerHour: opts.sendLimitPerHour ?? 10,
         ...(opts.now ? { now: opts.now } : {}),
       });
-  }
-
-  get access(): McpSmsAccess {
-    return this.#access();
   }
 
   get sendPolicy(): McpSmsSendPolicy {
@@ -110,8 +100,7 @@ export class SmsMcpTools implements McpToolProvider {
   }
 
   getToolDefinitions(): ReadonlyArray<McpToolDefinition> {
-    if (this.access === "none") return [];
-    return this.access === "full" ? [...READ_TOOLS, ...WRITE_TOOLS] : READ_TOOLS;
+    return TOOLS;
   }
 
   handles(toolName: string): boolean {
@@ -127,29 +116,23 @@ export class SmsMcpTools implements McpToolProvider {
     return !this.sms.scheduler.device.skips("sms");
   }
 
-  instructions(): string {
-    return this.access === "none" || !this.#routerHasSms()
-      ? ""
-      : `SMS tools read FengSui's encrypted mirror; ${UNTRUSTED_NOTICE} Only pass confirm: true to send_sms, mark_sms_read, delete_sms or upsert_contact when the user explicitly asked for that exact action.`;
+  instructions(permissions: ReadonlySet<TokenPermission>): string {
+    const mayWrite = permissions.has("sms-write");
+    if (!(permissions.has("sms-read") || mayWrite) || !this.#routerHasSms()) return "";
+    return `SMS tools read FengSui's encrypted mirror; ${UNTRUSTED_NOTICE}${mayWrite ? " Only pass confirm: true to send_sms, mark_sms_read, delete_sms or upsert_contact when the user explicitly asked for that exact action." : ""}`;
   }
 
   listResources(): ReadonlyArray<McpResourceDescriptor> {
-    return this.access === "none" || !this.#routerHasSms() ? [] : [{ uri: "fengsui://sms/status", name: "SMS Storage & Sync Status", mimeType: "application/json" }];
+    return !this.#routerHasSms() ? [] : [{ uri: "fengsui://sms/status", name: "SMS Storage & Sync Status", mimeType: "application/json" }];
   }
 
   readResource(uri: string): unknown {
-    return uri === "fengsui://sms/status" && this.access !== "none" && this.#routerHasSms() ? this.sms.getStatus() : undefined;
+    return uri === "fengsui://sms/status" && this.#routerHasSms() ? this.sms.getStatus() : undefined;
   }
 
   async execute(toolName: string, args: Record<string, unknown>, call = new McpCall()): Promise<Record<string, unknown>> {
     const op = providerOperation("sms", toolName);
     if (op === null) throw new McpToolError("UNKNOWN_TOOL", `Unknown SMS tool "${toolName}"`);
-    if (this.access === "none" || (operationRecord(op).access === "write" && this.access !== "full")) {
-      throw new McpToolError(
-        "SMS_ACCESS_DENIED",
-        `SMS tool "${toolName}" is not available with MCP_SMS_ACCESS=${this.access}`
-      );
-    }
     // Whoever reached this provider is an agent, so old one-time codes stay hidden whatever the transport
     return await runAsAgent(() => runTool(this.#handlers, op, args, call));
   }

@@ -334,7 +334,7 @@ export async function runDoctor(config: AppConfig, opts: DoctorOptions): Promise
   }
   checks.push({
     level: "info",
-    label: `MCP: ${config.mcpHttpEnabled ? "on" : "off"}, writes ${config.mcpAllowMutations ? "allowed" : "off"}, access control ${config.mcpAllowAccessControl ? "allowed" : "off"}, SMS ${config.mcpSmsAccess}`,
+    label: `MCP: ${config.mcpHttpEnabled ? "on, each token's permissions decide what it may do" : "off"}`,
   });
   checks.push({
     level: "info",

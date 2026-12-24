@@ -18,10 +18,7 @@ import { BRAND_SCENARIOS, type DemoDaemonOptions, startDemoDaemon } from "../scr
 const TOKEN = "brand_walk_token_0123456789abcdef";
 /** Everything open, so that every tool runs as far as the router lets it. */
 const ENV = {
-  MCP_ALLOW_MUTATIONS: "true",
   MCP_ALLOW_EXPERIMENTAL: "true",
-  MCP_ALLOW_ACCESS_CONTROL: "true",
-  MCP_SMS_ACCESS: "full",
   MCP_SMS_SEND_POLICY: "any",
   METRICS_ENABLED: "true",
 };

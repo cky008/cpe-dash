@@ -381,7 +381,7 @@ export interface ConsoleSettingsResponse {
   telegram: { configured: boolean; resetEnabled: boolean };
   /** `/metrics`: the effective switch, who set it, and what `.env` (METRICS_ENABLED) says. */
   metrics: { enabled: boolean; source: "console" | "env"; envEnabled: boolean };
-  /** AI master switches, self-healing, alerts and SMS behaviour: each value in force, who set it, and `.env`'s. */
+  /** Agent tests, SMS sent by tokens, self-healing, alerts and SMS behaviour: each value in force, who set it, and `.env`'s. */
   behaviour: BehaviourReport;
 }
 
@@ -416,7 +416,7 @@ export interface RevokeTokenResponse {
   record: PublicTokenRecord;
 }
 
-/** `POST /api/console/tokens/permissions`: the token with its new permissions (its value is unchanged). */
+/** `POST /api/console/tokens/permissions` and `…/notice`: the token as it is now (its value is unchanged). */
 export interface TokenPermissionsResponse {
   ok: true;
   record: PublicTokenRecord;

@@ -139,7 +139,7 @@ describe("the API reference in the guide", () => {
     const sseBus = new SseEventBus({ heartbeatMs: 2000 });
     sseBus.attachCore(core);
     sseBus.attachSms(sms);
-    const server = testHttpServer({ config, core, sseBus, mcpServer: new FengSuiMcpServer({ allowMutations: false, core }), sms });
+    const server = testHttpServer({ config, core, sseBus, mcpServer: new FengSuiMcpServer({ core }), sms });
     const bound = await server.listen();
     const base = `http://${bound.host}:${bound.port}`;
     try {

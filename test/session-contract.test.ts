@@ -64,9 +64,8 @@ function createContractFixture(
     sleep: async () => undefined,
   });
   const mcp = new FengSuiMcpServer({
-      allowMutations: true,
     core,
-    toolProviders: [new SmsMcpTools({ sms, access: "full", sendPolicy: "any", sendLimitPerHour: 10 })],
+    toolProviders: [new SmsMcpTools({ sms, sendPolicy: "any", sendLimitPerHour: 10 })],
   });
   const avoidance: AvoidanceBroadcastPayload[] = [];
   core.scheduler.on("session:avoidance", (ev: AvoidanceBroadcastPayload) => avoidance.push(ev));

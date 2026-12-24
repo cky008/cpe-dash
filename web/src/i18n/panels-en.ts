@@ -352,7 +352,7 @@ export const guide: PanelWords["guide"] = {
   desktop_note: "Claude Desktop cannot take a URL, so it uses FengSui's extension: download the .mcpb file from GitHub Releases, double-click it, and enter the MCP address above and a token. Claude Desktop keeps the token in the system keychain.",
   desktop_link: "Download the extension",
   copy: "Copy",
-  notes: "Needs MCP_HTTP_ENABLED=true (the default). The agent's machine must reach this address; add any other host name you use to ALLOWED_HOSTS. Write tools are off by default (set MCP_ALLOW_MUTATIONS=true in .env to turn them on), access-control writes also need MCP_ALLOW_ACCESS_CONTROL=true, and every write requires confirm: true.",
+  notes: "Needs MCP_HTTP_ENABLED=true (the default). The agent's machine must reach this address; add any other host name you use to ALLOWED_HOSTS. Which tools there are is up to the token's permissions, and every write requires confirm: true.",
 };
 
 export const appearance: PanelWords["appearance"] = {

@@ -1,7 +1,8 @@
 import crypto from "node:crypto";
 import { type AgentTestRecord, copyAgentTestRecord, isAgentTestRecord } from "./agent-test.ts";
 import { type BehaviourKey, type BehaviourOverrides, type StoredBehaviour, sanitizeBehaviourOverrides } from "./behaviour-settings.ts";
-import { MAX_TOKENS, TOKEN_PERMISSIONS, type TokenPermission, type TokenRequest, type TokenScope, permissionsForScope, scopeForPermissions } from "./console-policy.ts";
+import { type McpSwitchConfig, type McpSwitches, type McpSwitchesSeen, OLD_SWITCH_KEYS, keptFromMcp, ownersOldSwitches, readSwitchesSeen, sameSwitches, switchesFromConfig, switchesInForce } from "./mcp-switches.ts";
+import { MAX_TOKENS, TOKEN_PERMISSIONS, type TokenNotice, type TokenPermission, type TokenRequest, type TokenScope, permissionsForScope, scopeForPermissions } from "./console-policy.ts";
 import { WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
 import { type RouterFamily, routerFamilyOf } from "./router-family.ts";
@@ -82,14 +83,36 @@ export interface TokenRecord {
    * chat (it keeps working as a token, and the console points at it to be revoked).
    */
   telegramExposedAtIso?: string;
+  /**
+   * Those of its permissions that work through MCP only since the switches over MCP are gone
+   * (src/mcp-switches.ts): the console says so on the token until its owner has read it or unticked them.
+   */
+  mcpWidened?: TokenPermission[];
+  /** Those it could use through MCP before that, kept with `mcpWidened`: what is ticked later belongs to neither. */
+  mcpBefore?: TokenPermission[];
+  /**
+   * The permissions already looked at for `mcpWidened`. An older version leaves it as it is, so one ticked
+   * there shows as new; what a running test lent the token is not in it, or ticking that there would not.
+   */
+  mcpSettled?: TokenPermission[];
 }
 
 /** A token as the console lists it: its masking is always stated. */
-export type PublicTokenRecord = Omit<TokenRecord, "hash" | "redact"> & { redact: boolean };
+export type PublicTokenRecord = Omit<TokenRecord, "hash" | "redact" | "mcpSettled"> & { redact: boolean };
 
 /** What the console may see of a token. Without a setting of its own its identifiers are masked. */
-function publicToken({ hash: _hash, ...rest }: TokenRecord): PublicTokenRecord {
-  return { ...rest, permissions: [...rest.permissions], redact: rest.redact !== false };
+function publicToken({ hash: _hash, mcpSettled: _settled, mcpWidened, mcpBefore, ...rest }: TokenRecord): PublicTokenRecord {
+  const told = mcpWidened?.length ? { mcpWidened: [...mcpWidened], mcpBefore: rest.permissions.filter((permission) => mcpBefore?.includes(permission)) } : {};
+  return { ...rest, permissions: [...rest.permissions], redact: rest.redact !== false, ...told };
+}
+
+/**
+ * What the API_TOKEN imported from `.env` on a first start may do, through REST and MCP alike:
+ * everything (the owner's decision, 2026-12-24, together with a short lifetime for it). MCP writes
+ * used to be off on a new install whatever this token had.
+ */
+export function importedTokenPermissions(): TokenPermission[] {
+  return permissionsForScope("full");
 }
 
 /**
@@ -165,8 +188,10 @@ interface PersistedConsoleSettings {
   telegramResetChosen?: true;
   /** `null` follows METRICS_ENABLED from `.env`. */
   metricsEnabled: boolean | null;
-  /** AI master switches, self-healing, alerts and SMS behaviour set in the console; a missing key follows `.env`. */
+  /** Agent tests, self-healing, alerts and SMS behaviour set in the console; a missing key follows `.env`. */
   behaviour: StoredBehaviour;
+  /** The old switches over MCP the tokens were last compared under; missing until this version first loads the file. */
+  mcpSwitches?: McpSwitchesSeen;
   /** Automatic forwarding is off until the owner has added a number and explicitly switched it on. */
   smsForwarding: SmsForwarding;
   /** Imported from `.env` and not yet confirmed in the console's guided check. */
@@ -267,6 +292,19 @@ function withPermissions(token: TokenRecord): TokenRecord {
   return { ...token, permissions, scope: scopeForPermissions(permissions), ...(token.imported ? { hint: IMPORTED_TOKEN_HINT } : {}) };
 }
 
+/** What the running test gave a token: its owner did not choose it, and it is taken back at the end. */
+function lentBy(test: AgentTestRecord | null, id: string): ReadonlyArray<TokenPermission> {
+  return test?.tokens.find((entry) => entry.id === id)?.added ?? [];
+}
+
+/** Every permission of `token` but the `lent` ones is looked at; `widened` are the ones to tell its owner about, `before` what it could use already. */
+function settle(token: TokenRecord, lent: ReadonlyArray<TokenPermission>, widened: TokenPermission[], before = token.mcpBefore): void {
+  token.mcpSettled = token.permissions.filter((permission) => !lent.includes(permission));
+  delete token.mcpWidened;
+  delete token.mcpBefore;
+  if (widened.length > 0) Object.assign(token, { mcpWidened: widened, mcpBefore: before ?? [] });
+}
+
 function defaultState(): PersistedConsoleSettings {
   return {
     format: FORMAT,
@@ -316,9 +354,10 @@ export class ConsoleSettings {
   /**
    * Load the store; `false` when there is none yet (a first start). A token without a masking setting of
    * its own gets the one that was in force for every token: the switch the console had, else
-   * REDACT_SENSITIVE_IN_API. It is saved at once, so from then on only the console changes it.
+   * REDACT_SENSITIVE_IN_API. It is saved at once, so from then on only the console changes it. The
+   * tokens that can do more through MCP than under the old switches are marked, and saved, the same way.
    */
-  load(config: Partial<Pick<AppConfig, "redactSensitiveInApi">> = {}): boolean {
+  load(config: Partial<Pick<AppConfig, "redactSensitiveInApi"> & McpSwitchConfig> = {}): boolean {
     const parsed = this.#cipher.readJsonFileOrQuarantine<Partial<PersistedConsoleSettings>>(this.filePath);
     assertKnownDataFormat(this.filePath, parsed?.format, FORMAT);
     if (!parsed) return false;
@@ -338,8 +377,41 @@ export class ConsoleSettings {
     const telegramReset = known.telegramResetChosen === true && known.telegramReset === true;
     this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour, smsForwarding: storedForwarding(parsed.smsForwarding), signIn: sanitizeSignInState(parsed.signIn) };
     this.#reindex();
-    if (tokens.length > 0 && parsed.tokens?.some((t) => t && typeof t.redact !== "boolean")) this.#save();
+    const compared = this.#compareMcp(switchesFromConfig(config));
+    if (compared || (tokens.length > 0 && parsed.tokens?.some((t) => t && typeof t.redact !== "boolean"))) this.#save();
     return true;
+  }
+
+  /**
+   * Mark what each token can do through MCP that the old switches kept from it: every token the first
+   * time, and again when an older version changed the switches since; otherwise only permissions an
+   * older version added. What a running test gave a token is not the owner's and is left out.
+   * `true` when something is to be saved.
+   */
+  #compareMcp(env: McpSwitches | null): boolean {
+    const state = this.#state;
+    const seen = readSwitchesSeen(state.mcpSwitches);
+    const firstEnv = seen?.env ?? env;
+    if (!firstEnv) return false;
+    const used = switchesInForce(state.behaviour, state.agentTest, firstEnv);
+    const all = seen === null || !sameSwitches(seen.used, used);
+    let changed = all;
+    for (const token of state.tokens) {
+      const settled = all || !Array.isArray(token.mcpSettled) ? [] : token.mcpSettled;
+      const kept = all || !Array.isArray(token.mcpWidened) ? [] : token.mcpWidened;
+      const lent = lentBy(state.agentTest, token.id);
+      const own = token.permissions.filter((permission) => !lent.includes(permission));
+      const added = own.filter((permission) => !settled.includes(permission));
+      if (added.length === 0 && kept.every((permission) => own.includes(permission)) && settled.length === own.length) continue;
+      const live = token.expiresAtIso === null || Date.parse(token.expiresAtIso) > this.#now();
+      const widened = own.filter((permission) => kept.includes(permission) || (live && added.includes(permission) && keptFromMcp(permission, used)));
+      // With a notice still unread, what was settled since is what its owner ticked here: no part of "before"
+      const could = kept.length > 0 && Array.isArray(token.mcpBefore) ? [...token.mcpBefore, ...added] : own;
+      settle(token, lent, widened, own.filter((permission) => could.includes(permission) && !widened.includes(permission)));
+      changed = true;
+    }
+    state.mcpSwitches = { env: firstEnv, used };
+    return changed;
   }
 
   /**
@@ -348,7 +420,7 @@ export class ConsoleSettings {
    * and, like API_TOKEN_READONLY, a token existing clients keep using until it is revoked. Their
    * identifiers are masked as REDACT_SENSITIVE_IN_API says.
    */
-  importFromEnv(config: Pick<AppConfig, "cpeUrl" | "cpeUsername" | "cpePassword" | "apiToken" | "apiTokenReadonly"> & Partial<Pick<AppConfig, "redactSensitiveInApi">>): void {
+  importFromEnv(config: Pick<AppConfig, "cpeUrl" | "cpeUsername" | "cpePassword" | "apiToken" | "apiTokenReadonly"> & Partial<Pick<AppConfig, "redactSensitiveInApi"> & McpSwitchConfig>): void {
     const redact = config.redactSensitiveInApi ?? true;
     const nowIso = new Date(this.#now()).toISOString();
     const state = defaultState();
@@ -357,10 +429,13 @@ export class ConsoleSettings {
       state.loginHash = hashLoginSync(config.apiToken, this.#cost);
       state.loginChangedAtIso = nowIso;
       state.loginFromEnv = true;
-      state.tokens.push(this.#record("API_TOKEN (.env)", permissionsForScope("full"), config.apiToken, nowIso, null, redact, true));
+      state.tokens.push(this.#record("API_TOKEN (.env)", importedTokenPermissions(), config.apiToken, nowIso, null, redact, true));
     }
     if (config.apiTokenReadonly) state.tokens.push(this.#record("API_TOKEN_READONLY (.env)", permissionsForScope("read"), config.apiTokenReadonly, nowIso, null, redact, true));
     state.reviewPending = state.cpe !== null || state.loginHash !== null;
+    // Nothing was kept from these tokens before, so there is nothing to tell: only a later return from an older version is compared
+    const env = switchesFromConfig(config) ?? { writes: false, access: false, sms: "read" };
+    state.mcpSwitches = { env, used: env };
     this.#state = state;
     this.#reindex();
   }
@@ -522,7 +597,7 @@ export class ConsoleSettings {
 
   /** What the console set over `.env` (a missing key follows `.env`). */
   get behaviourOverrides(): BehaviourOverrides {
-    const { redactApi: _legacy, ...overrides } = this.#state.behaviour;
+    const { redactApi: _masking, agentWrites: _writes, agentAccessControl: _access, agentSms: _sms, ...overrides } = this.#state.behaviour;
     return overrides;
   }
 
@@ -603,8 +678,21 @@ export class ConsoleSettings {
     return this.#state.agentTest ? copyAgentTestRecord(this.#state.agentTest) : null;
   }
 
+  /**
+   * `null` ends the test. One an earlier version started had set the old switches over MCP for its own
+   * time: they go back to what they were, as that version would have done, so a return to it finds them so.
+   */
   setAgentTest(record: AgentTestRecord | null): void {
+    const { agentTest, behaviour } = this.#state;
+    if (record === null && agentTest) {
+      const others: StoredBehaviour = { ...behaviour };
+      for (const key of OLD_SWITCH_KEYS) delete others[key];
+      this.#state.behaviour = { ...others, ...ownersOldSwitches(behaviour, agentTest) };
+    }
     this.#state.agentTest = record ? copyAgentTestRecord(record) : null;
+    // What it lends is not settled; what is left of it at its end is the token's own from then on
+    const lending = [...(agentTest?.tokens ?? []), ...(record?.tokens ?? [])];
+    for (const token of this.#state.tokens) if (lending.some((entry) => entry.id === token.id)) settle(token, lentBy(record, token.id), token.mcpWidened ?? []);
     this.#save();
   }
 
@@ -616,6 +704,7 @@ export class ConsoleSettings {
       name,
       scope: scopeForPermissions(permissions),
       permissions: [...permissions],
+      mcpSettled: [...permissions],
       redact,
       hash: sha256Hex(token),
       hint: imported ? IMPORTED_TOKEN_HINT : token.slice(-4),
@@ -653,6 +742,21 @@ export class ConsoleSettings {
     if (!record) return null;
     record.permissions = [...permissions];
     record.scope = scopeForPermissions(permissions);
+    // One its owner unticks is settled for good: ticked again later, it is a choice and not news
+    settle(record, lentBy(this.#state.agentTest, id), permissions.filter((permission) => record.mcpWidened?.includes(permission)));
+    this.#save();
+    return publicToken(record);
+  }
+
+  /** The owner read a notice on a token: said no more, also after a restart. `null` when there is no such token. */
+  acknowledgeTokenNotice(id: string, notice: TokenNotice): PublicTokenRecord | null {
+    const record = this.#state.tokens.find((t) => t.id === id);
+    if (!record) return null;
+    switch (notice) {
+      case "mcp":
+        settle(record, lentBy(this.#state.agentTest, id), []);
+        break;
+    }
     this.#save();
     return publicToken(record);
   }

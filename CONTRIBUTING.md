@@ -30,7 +30,7 @@ The gate also needs Python 3.8+ (`python3`) for the standalone issue-reporting t
 ```bash
 npm ci
 npm run demo        # console at http://127.0.0.1:18484, no .env, no network
-                    # DEMO_MCP_WRITES=true also lists the AI agent tools that change the router (mock router only)
+                    # DEMO_MCP_WRITES=true gives its token every permission: the AI agent tools that change the router too (mock router only)
 npm run check       # the gate, below (needs Chrome or Chromium for the browser tests; set CHROME_PATH if it is elsewhere)
 npm run test:ui     # the browser tests on their own (builds the console first)
 npm run build:docs  # the documentation site, into dist/site

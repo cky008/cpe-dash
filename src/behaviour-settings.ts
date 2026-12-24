@@ -1,8 +1,8 @@
 import { CpeControlValidationError } from "./control-error.ts";
 
 /**
- * Settings the web console can set over `.env`: the AI agents' master switches, self-healing, alerts
- * and SMS behaviour. Each is either set in the console or `null`, which follows `.env`, so nothing
+ * Settings the web console can set over `.env`: agents testing the router, what tokens may send by
+ * SMS, self-healing, alerts and SMS behaviour. Each is either set in the console or `null`, which follows `.env`, so nothing
  * changes on an upgrade until the owner changes it. No dependencies: the daemon, the console and the
  * online demo validate and show them with the same rules (ranges as `src/config.ts` reads `.env`).
  */
@@ -11,13 +11,8 @@ export type AgentSmsAccess = "none" | "read" | "full";
 export type AlertSeverityFloor = "info" | "warning" | "critical";
 
 export interface BehaviourValues {
-  /** MCP tools that change the router (master switch). */
-  agentWrites: boolean;
-  /** MCP access-control writes, on top of `agentWrites`. */
-  agentAccessControl: boolean;
-  /** Agents may turn experimental writes off or back on and test them, on whichever model has them (on top of `agentWrites`). */
+  /** Agents may turn experimental writes off or back on and test them, on whichever model has them (with a token that may change the router). */
   agentExperimental: boolean;
-  agentSms: AgentSmsAccess;
   agentSmsSendPolicy: "known" | "any";
   agentSmsSendLimitPerHour: number;
   /** `0`: off. */
@@ -43,15 +38,16 @@ export type BehaviourOverrides = { [K in BehaviourKey]?: BehaviourValues[K] | nu
  * The overrides as `settings.json` keeps them. `redactApi` was one masking switch for every token; each
  * token has its own now, so nothing sets it any more. It stays in the file: tokens from before take it
  * when the settings load, and an older version reading the file masks as it did.
+ *
+ * `agentWrites`, `agentAccessControl` and `agentSms` were switches over every token's MCP calls; a
+ * token's permissions alone decide now. They stay as they are for a return to an older version, and
+ * tell which tokens can do more through MCP than before (src/mcp-switches.ts).
  */
-export type StoredBehaviour = BehaviourOverrides & { redactApi?: boolean };
+export type StoredBehaviour = BehaviourOverrides & { redactApi?: boolean; agentWrites?: boolean; agentAccessControl?: boolean; agentSms?: AgentSmsAccess };
 
 /** The `.env` key each setting falls back to. */
 export const BEHAVIOUR_ENV: Readonly<Record<BehaviourKey, string>> = {
-  agentWrites: "MCP_ALLOW_MUTATIONS",
-  agentAccessControl: "MCP_ALLOW_ACCESS_CONTROL",
   agentExperimental: "MCP_ALLOW_EXPERIMENTAL",
-  agentSms: "MCP_SMS_ACCESS",
   agentSmsSendPolicy: "MCP_SMS_SEND_POLICY",
   agentSmsSendLimitPerHour: "MCP_SMS_SEND_LIMIT_PER_HOUR",
   lockRollbackAfterMin: "LOCK_ROLLBACK_AFTER_MIN",
@@ -70,10 +66,7 @@ const KEYS = Object.keys(BEHAVIOUR_ENV) as BehaviourKey[];
 
 /** What an empty `.env` gives (the defaults of `src/config.ts`). */
 export const DEFAULT_BEHAVIOUR: Readonly<BehaviourValues> = {
-  agentWrites: false,
-  agentAccessControl: false,
   agentExperimental: false,
-  agentSms: "read",
   agentSmsSendPolicy: "known",
   agentSmsSendLimitPerHour: 10,
   lockRollbackAfterMin: 0,
@@ -98,10 +91,7 @@ export const SINR_THRESHOLD = { min: -20, max: 40 } as const;
 
 /** What `.env` says, from the parsed config (minutes rather than the config's milliseconds). */
 export function behaviourFromConfig(config: {
-  mcpAllowMutations: boolean;
-  mcpAllowAccessControl: boolean;
   mcpAllowExperimental: boolean;
-  mcpSmsAccess: AgentSmsAccess;
   mcpSmsSendPolicy: "known" | "any";
   mcpSmsSendLimitPerHour: number;
   lockRollbackAfterMs: number;
@@ -116,10 +106,7 @@ export function behaviourFromConfig(config: {
   defaultCountryCode: string;
 }): BehaviourValues {
   return {
-    agentWrites: config.mcpAllowMutations,
-    agentAccessControl: config.mcpAllowAccessControl,
     agentExperimental: config.mcpAllowExperimental,
-    agentSms: config.mcpSmsAccess,
     agentSmsSendPolicy: config.mcpSmsSendPolicy,
     agentSmsSendLimitPerHour: config.mcpSmsSendLimitPerHour,
     lockRollbackAfterMin: Math.round(config.lockRollbackAfterMs / 60_000),
@@ -202,15 +189,11 @@ function readCountryCode(raw: unknown): string {
 
 function readValue(key: BehaviourKey, raw: unknown): BehaviourValues[BehaviourKey] {
   switch (key) {
-    case "agentWrites":
-    case "agentAccessControl":
     case "agentExperimental":
     case "lockWanCheck":
     case "alertsEnabled":
     case "smsAutoMarkRead":
       return readBoolean(key, raw);
-    case "agentSms":
-      return readChoice(key, raw, ["none", "read", "full"] as const);
     case "agentSmsSendPolicy":
       return readChoice(key, raw, ["known", "any"] as const);
     case "agentSmsSendLimitPerHour":
@@ -237,6 +220,7 @@ export function readBehaviourPatch(body: Readonly<Record<string, unknown>>): Beh
   const patch: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(body)) {
     if (key === "redactApi") throw new CpeControlValidationError("Masking is set for each token now: POST /api/console/tokens/masking");
+    if (key === "agentWrites" || key === "agentAccessControl" || key === "agentSms") throw new CpeControlValidationError("What a token may do through MCP is its own permissions now: POST /api/console/tokens/permissions");
     if (!(KEYS as ReadonlyArray<string>).includes(key)) throw new CpeControlValidationError(`Unknown setting "${key}"`);
     patch[key] = raw === null ? null : readValue(key as BehaviourKey, raw);
   }
@@ -257,6 +241,12 @@ export function sanitizeBehaviourOverrides(stored: unknown): StoredBehaviour {
       // A value this version cannot honour follows .env instead
     }
   }
-  const { redactApi } = stored as Record<string, unknown>;
-  return { ...(kept as BehaviourOverrides), ...(typeof redactApi === "boolean" ? { redactApi } : {}) };
+  const { redactApi, agentWrites, agentAccessControl, agentSms } = stored as Record<string, unknown>;
+  return {
+    ...(kept as BehaviourOverrides),
+    ...(typeof redactApi === "boolean" ? { redactApi } : {}),
+    ...(typeof agentWrites === "boolean" ? { agentWrites } : {}),
+    ...(typeof agentAccessControl === "boolean" ? { agentAccessControl } : {}),
+    ...(agentSms === "none" || agentSms === "read" || agentSms === "full" ? { agentSms } : {}),
+  };
 }

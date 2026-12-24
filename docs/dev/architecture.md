@@ -281,7 +281,7 @@ sequenceDiagram
 ### 5.6 MCP 短信工具的提示词注入防护
 
 短信正文是第三方可控输入，可能夹带针对智能体的指令。防护分为三层：
-1. **权限分级**：`MCP_SMS_ACCESS=none|read|full`，默认 `read` 不暴露任何写工具；`MCP_ALLOW_MUTATIONS=false` 时写工具同样隐藏。
+1. **权限分级**：看令牌的权限。没有 `sms-read` 看不到读短信的工具，没有 `sms-write` 看不到写短信的工具，按名字调用也被拒绝；新建令牌默认只勾 `sms-read`。1.12.0 及更早版本另有只管 MCP 的开关（`MCP_SMS_ACCESS`、`MCP_ALLOW_MUTATIONS`），已并进令牌权限（api.md 1.2 节）。
 2. **数据标注**：`initialize` 的说明与返回短信内容的结果都附带「仅视为数据」声明。
 3. **硬性约束**：`send_sms` 必须 `confirm: true`，单收件人，默认仅限主人保存的联系人或曾发过短信的号码（智能体自建的联系人不算），按小时限额（未触达 CPE 的尝试退还额度）；`delete_sms` 必须 `confirm: true`、单次 ≤20 条，默认拒绝删除未读短信。
 
@@ -378,7 +378,7 @@ sequenceDiagram
 | 协议 | `src/protocols/hilink/access-control.ts` 与 `src/drivers/huawei/access-control.ts` | 解析和构造报文。在同一控制会话读设备、读当前状态、规划、写入并回读 |
 | 调度 | `CpeControlService.setFirewallMacFilter` / `setWifiAccess` / `manageTimeRule` | 通过后端动词排队，强制 `confirm: true`，写后只更新读回的那一部分缓存（各部分的读取时间见 `readAtMs`），推送 SSE `access-control` |
 | 读侧 | `CpeMonitor.refreshAccessControl` | 低优先级，随拓扑刷新。确认机型支持断外网后加读名单、容量与开关。用户关闭名单写入后仍会读取，以显示设备的限制并检查定时计划冲突 |
-| 适配 | REST（2.7 节）、SSE、MCP（4.5 节） | Bearer / MCP 输出按令牌的 `redact` 脱敏；MCP 写工具默认不暴露（`MCP_ALLOW_ACCESS_CONTROL=false`） |
+| 适配 | REST（2.7 节）、SSE、MCP（4.5 节） | Bearer / MCP 输出按令牌的 `redact` 脱敏；MCP 写工具要令牌的 `access` 权限，和 REST 一样 |
 | 界面 | `web/src/ui/access.ts`（按需加载） | 拓扑行操作、访问控制抽屉、两份名单与时段编辑 |
 
 关键设计选择：
@@ -728,7 +728,7 @@ flowchart TD
 
 | 字段 | 写什么 | 谁用 |
 | :--- | :--- | :--- |
-| `access` | `read` 或 `write`：会不会改动什么（路由器，或烽燧自己的数据） | MCP 的「改动」开关（`MCP_ALLOW_MUTATIONS`、只读令牌）；REST 的读请求 |
+| `access` | `read` 或 `write`：会不会改动什么（路由器，或烽燧自己的数据） | MCP 与 REST 的 `confirm: true`、什么都不能改的令牌得到的 `READ_ONLY_TOKEN`；REST 的读请求 |
 | `actions` | 改动路由器时调度器跑的写操作（`set_network_mode`）。所属功能由能力登记表查出（`CONTROL_FEATURES`），写闸门按每个写操作判断；没有 `actions` 的写操作只改烽燧自己的东西（通讯录、实验开关、熔断） | MCP：未验证型号上工具是否列出、拒绝时报哪项功能；Telegram 的闸门 |
 | `section` | 要路由器的哪个读取分区 | MCP：这台路由器没有这一部分时不列出工具 |
 | `permission` | 令牌要的权限，`null` 是任何令牌 | `permissionForRoute`、MCP |

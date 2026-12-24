@@ -46,7 +46,6 @@ function fixture(cpe: { fetchImpl: typeof fetch; password: string }) {
   const probes: string[] = [];
   const server = new FengSuiMcpServer({
     core,
-    allowMutations: true,
     experimental: {
       allowed: () => allowed,
       change: (request) => switchExperimentalWrite(settings, core.scheduler.device, request, "agent"),

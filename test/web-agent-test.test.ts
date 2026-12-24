@@ -20,8 +20,8 @@ const NOW = new Date(2026, 10, 10, 14, 0).getTime();
 function plan(extra: Partial<AgentTestPlan> = {}): AgentTestPlan {
   return {
     available: true,
-    settings: ["agentExperimental", "agentWrites"],
-    sms: { available: true, settings: ["agentSms", "agentSmsSendPolicy"], sendLimitPerHour: 10, markRead: "router", delete: "message" },
+    settings: ["agentExperimental"],
+    sms: { available: true, settings: ["agentSmsSendPolicy"], sendLimitPerHour: 10, markRead: "router", delete: "message" },
     tokens: [
       { id: "t1", name: "Claude", missing: ["control", "sms-write"], agentUsedAtIso: new Date(NOW - 120_000).toISOString() },
       { id: "t2", name: "Home Assistant", missing: ["sms-write"], agentUsedAtIso: null },
@@ -77,7 +77,7 @@ function view(extra: Partial<AgentTestView> = {}): AgentTestView {
     model: "B535-232",
     startedAtIso: new Date(NOW - 2 * 3_600_000).toISOString(),
     sms: true,
-    settings: ["agentExperimental", "agentWrites", "agentSms", "agentSmsSendPolicy"],
+    settings: ["agentExperimental", "agentSmsSendPolicy"],
     tokens: [{ id: "t1", name: "Claude", permissions: ["control", "sms-write"] }],
     lastActivityAtIso: new Date(NOW - 3_600_000).toISOString(),
     remindedAtIso: null,
@@ -102,11 +102,11 @@ describe("the agent test in the Device tab", () => {
     assert.equal(startTurnsOn(baseOn, "", false), false, "SMS left out: copy only");
     assert.equal(startTurnsOn(baseOn, "t2", false), false, "that token lacks only SMS");
     assert.equal(startTurnsOn(baseOn, "t2", true), true);
-    assert.equal(startTurnsOn(plan({ settings: [], sms: { available: false, settings: ["agentSms"], sendLimitPerHour: 10, markRead: "router", delete: "message" } }), "", true), false, "no SMS here");
+    assert.equal(startTurnsOn(plan({ settings: [], sms: { available: false, settings: ["agentSmsSendPolicy"], sendLimitPerHour: 10, markRead: "router", delete: "message" } }), "", true), false, "no SMS here");
     assert.equal(startTurnsOn(noAgentTestPlan(), "", true), false);
   });
 
-  it("describes every LAN grant on the token, switches, and the test confirmation in both languages", () => {
+  it("describes every LAN grant on the token and in the test confirmation in both languages", () => {
     for (const [tool, permission, chinese, english] of [
       ["set_ip_filter", "access", /IP/, /IP/],
       ["set_domain_filter", "access", /域名/, /domain/i],
@@ -120,13 +120,10 @@ describe("the agent test in the Device tab", () => {
       assert.ok(op);
       assert.equal(operationRecord(op).permission, permission);
       const tokenPlan = plan({ settings: [], tokens: [{ id: "p", name: "QA", missing: [permission], agentUsedAtIso: null }] });
-      const switchPlan = plan({ settings: [permission === "control" ? "agentWrites" : "agentAccessControl"], tokens: [] });
       for (const t of [zh, en]) {
         const named = t === zh ? chinese : english;
         assert.match(t(permission === "control" ? "perm_control" : "perm_access"), named);
-        assert.match(t(permission === "control" ? "agent_writes_note" : "agent_access_note"), named);
         assert.match(agentStartBody(tokenPlan, "p", t).join("\n"), named);
-        assert.match(agentStartBody(switchPlan, "", t).join("\n"), named);
       }
     }
   });
@@ -143,8 +140,8 @@ describe("the agent test in the Device tab", () => {
 
   it("lists in the confirmation what the test sets, the risk and how it ends, with SMS as the option below", () => {
     const body = agentStartBody(plan(), "t1", zh);
-    assert.deepEqual(body.slice(0, 4), ["烽燧会打开下面这些设置，并复制提示词：", "· 允许 AI 智能体测试这台路由器", "· 允许智能体改动路由器", "· 令牌「Claude」：可以改动路由器"]);
-    assert.deepEqual(body.slice(4), [zh("perm_control"), zh("agent_start_risk"), zh("agent_start_end"), zh("agent_start_reconnect")]);
+    assert.deepEqual(body.slice(0, 3), ["烽燧会打开下面这些设置，并复制提示词：", "· 允许 AI 智能体测试这台路由器", "· 令牌「Claude」：可以改动路由器"]);
+    assert.deepEqual(body.slice(3), [zh("perm_control"), zh("agent_start_risk"), zh("agent_start_end"), zh("agent_start_reconnect")]);
     assert.match(body.join("\n"), /3 小时/);
     // The test turns no write on, and says so nowhere; it says the writes were never checked on a real router
     assert.doesNotMatch(body.join("\n") + (smsOption(plan(), zh) ?? ""), /打开实验性|实验性写入：/);
@@ -153,8 +150,8 @@ describe("the agent test in the Device tab", () => {
     assert.doesNotMatch(agentStartBody(plan(), "t1", en).join("\n") + (smsOption(plan(), en) ?? ""), /turns on the experimental|Experimental writes:/);
     assert.equal(agentStartBody(plan(), "t2", zh).some((line) => line.includes("Home Assistant")), false, "it lacks only SMS: the option below covers it");
 
-    const none = agentStartBody(plan({ settings: ["agentWrites"] }), "", en);
-    assert.deepEqual(none.slice(0, 3), ["FengSui turns on the following and copies the prompt:", "· Let agents change the router", en("agent_no_token")]);
+    const none = agentStartBody(plan(), "", en);
+    assert.deepEqual(none.slice(0, 3), ["FengSui turns on the following and copies the prompt:", "· Let AI agents test this router", en("agent_no_token")]);
     assert.equal(agentStartBody(plan({ tokenNeeded: false, tokens: [] }), "", en).includes(en("agent_no_token")), false, "no token is needed");
 
     assert.equal(smsOption(plan(), en), en("agent_sms_check", { limit: 10, steps: "it marks your reply read and deletes both" }));
@@ -172,12 +169,12 @@ describe("the agent test in the Device tab", () => {
     const [started, reminder] = agentTestStatus(view(), NOW, "zh-CN", zh);
     assert.equal(
       started,
-      "2 小时前开始测试。结束测试会恢复：允许 AI 智能体测试这台路由器；允许智能体改动路由器；智能体的短信权限：读写；智能体发短信：任何号码；令牌「Claude」：改动路由器、发短信、删短信。"
+      "2 小时前开始测试。结束测试会恢复：允许 AI 智能体测试这台路由器；令牌发短信：任何号码；令牌「Claude」：改动路由器、发短信、删短信。"
     );
     assert.equal(reminder, "如果到 16:00 还没结束，烽燧会提醒你。");
 
-    const tomorrow = agentTestStatus(view({ settings: ["agentWrites"], tokens: [], remindedAtIso: new Date(NOW).toISOString(), remindAtIso: new Date(NOW + 24 * 3_600_000).toISOString() }), NOW, "en", en);
-    assert.deepEqual(tomorrow, ["Started 2h ago. Ending the test puts back: Let agents change the router.", "You were reminded; if the test is still on at 11-11 14:00, you are reminded again."]);
+    const tomorrow = agentTestStatus(view({ settings: ["agentExperimental"], tokens: [], remindedAtIso: new Date(NOW).toISOString(), remindAtIso: new Date(NOW + 24 * 3_600_000).toISOString() }), NOW, "en", en);
+    assert.deepEqual(tomorrow, ["Started 2h ago. Ending the test puts back: Let AI agents test this router.", "You were reminded; if the test is still on at 11-11 14:00, you are reminded again."]);
     assert.equal(agentTestStatus(view({ passed: true, remindAtIso: null }), NOW, "en", en)[1], "The test's writes all read back as a match: no reminder.");
     assert.equal(agentTestStatus(view({ acknowledged: true, remindAtIso: null }), NOW, "en", en)[1], "You read the reminder: none follows for this test.");
     assert.equal(agentTestStatus(view({ remindAtIso: null }), NOW, "en", en).length, 1);

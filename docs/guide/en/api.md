@@ -7,7 +7,7 @@ order: 16
 
 FengSui's web console runs on this REST API. Scripts, dashboards and home automation can call the same endpoints with a token: read the signal and its history, refresh now, lock bands, send and read SMS, or follow live events.
 
-For AI agents, use [MCP](agents.md) instead: it adds switches, confirmations and tighter limits on top of this API.
+For AI agents, use [MCP](agents.md) instead: it adds tool descriptions and tighter limits on top of this API.
 
 ## Get a token
 
@@ -24,7 +24,7 @@ Every token can read the router's data and have FengSui refresh it now. Anything
 | Send and delete SMS, edit contacts | Send, mark read, delete and restore messages; edit and import contacts |
 
 > [!NOTE]
-> The console's switches such as "Let agents change the router" apply to MCP only. The REST API goes by the token's permissions.
+> A token's permissions are the same through REST and through [MCP](agents.md).
 
 Only a signed-in console can read or change SMS forwarding settings, change console settings or permanently delete messages from Recently deleted. Any token gets `403 CONSOLE_ONLY`. Forwarding does not give agents permission to message a recipient. Tokens see forwarded copies with the text hidden and receive no sent events for those copies. The console's own endpoints (`/api/auth/*`, `/api/setup/*`, `/api/console/*`) are closed to tokens and omitted below.
 

@@ -76,12 +76,6 @@ describe("the behaviour changes asked about first", () => {
   });
 
   it("asks before agents and tokens get more, not before they get less", () => {
-    assert.deepEqual(riskyChange("agentWrites", true, false), { kind: "agent-writes" });
-    assert.equal(riskyChange("agentWrites", false, true), null);
-    assert.deepEqual(riskyChange("agentAccessControl", true, false), { kind: "agent-access" });
-    assert.equal(riskyChange("agentAccessControl", false, true), null);
-    assert.deepEqual(riskyChange("agentSms", "full", "read"), { kind: "agent-sms-full" });
-    assert.equal(riskyChange("agentSms", "read", "full"), null);
     assert.deepEqual(riskyChange("agentSmsSendPolicy", "any", "known"), { kind: "send-any" });
     assert.equal(riskyChange("agentSmsSendPolicy", "known", "any"), null);
     assert.deepEqual(riskyChange("redact", false, true), { kind: "unmask" });

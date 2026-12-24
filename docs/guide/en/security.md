@@ -53,7 +53,7 @@ HTTPS and plain HTTP share the port. Plain HTTP is answered only on the machine 
 
 - **Console password**: Created during initial setup and updated under "FengSui settings → Sign-in". Only its scrypt hash is stored.
 - **Tokens**: Generated under "FengSui settings → Tokens & AI". Every token can read the router's data; what else it may do is up to you: read SMS and codes, change the router, manage devices' internet access, send SMS and edit contacts, changeable at any time. You can set an expiration (1 to 365 days or never expire). Tokens are displayed only once and can be revoked at any time. No token can modify console settings.
-- **Agents, dashboards, or scripts**: Tick only the permissions they really need; for one that only reads data, tick none.
+- **Agents, dashboards, or scripts**: Make a separate token for each and tick only the permissions it really needs; for one that only reads data, tick none. REST and MCP both go by what is ticked. Be sparing with agents above all: SMS texts, USSD answers and device names may carry instructions for them.
 - **Forgot password?**: Run `docker exec cpe-dash node dist/cli.js reset-login` on your NAS to obtain a reset code valid for 15 minutes, or, if you turned it on under "FengSui settings → Security" (it is off by default), send `/reset` in a direct message with your paired Telegram bot. Then click "Forgot password?" on the login page.
 
 ## Signing in without the password

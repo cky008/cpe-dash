@@ -20,7 +20,7 @@ It brings scattered information from the router's own web page onto a single das
 - **Send and receive SMS**: Threaded view, one-click verification code copying, and contacts. Messages are stored encrypted on your hard drive.
 - **Manage connected devices**. On supported routers, block internet access or pause it on a schedule. You can also block Wi-Fi when you confirm. The device list shows which restrictions apply.
 - **Alerts and notifications**: Get notified when the connection drops, signal degrades, the router restarts, or SMS storage is full. Forward notifications to Telegram or your own webhook.
-- **Connect AI agents**: Built-in MCP server allows Claude, Cursor, and other tools to read signals and history; operations that modify the router are disabled by default.
+- **Connect AI agents**: Built-in MCP server allows Claude, Cursor, and other tools to read signals and history; whether they can change the router depends on the permissions you tick for their token.
 
 ## Who it is for
 

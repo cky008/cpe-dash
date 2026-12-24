@@ -41,7 +41,7 @@ FengSui is a web console that runs on your own NAS or computer and lets you see 
 - **SMS** threads, one-click copy for verification codes and contact import. Automatically forward full incoming messages to up to five phone numbers. Messages are stored encrypted on your disk.
 - **Manage connected devices**. On supported routers, block internet access or pause it on a schedule. You can also block Wi-Fi when you confirm. The device list shows which restrictions apply.
 - **Alerts and Telegram**: get told when the WAN drops, the signal weakens, the router restarts or the SMS box fills up. Read and answer SMS in Telegram.
-- **Works with AI agents**: a built-in MCP server lets Claude, Cursor and others read the signal and its history. Actions that change the router are off by default, and you choose what each token may do.
+- **Works with AI agents**: a built-in MCP server lets Claude, Cursor and others read the signal and its history. What each may do, changing the router included, is what you tick for its token, the same through REST and MCP; every change also needs `confirm: true`. Give each agent a token of its own with only the permissions it needs.
 
 It is also built not to get in the way: it steps aside when you sign in to the router's own page, it stops after one wrong password instead of locking the router, and it uses only what ships with Node.js, with no third-party runtime dependencies.
 

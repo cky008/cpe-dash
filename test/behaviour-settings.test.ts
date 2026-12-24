@@ -5,10 +5,7 @@ import { loadConfig } from "../src/config.ts";
 import { CpeControlValidationError } from "../src/control-error.ts";
 
 const ENV: BehaviourValues = {
-  agentWrites: false,
-  agentAccessControl: false,
   agentExperimental: false,
-  agentSms: "read",
   agentSmsSendPolicy: "known",
   agentSmsSendLimitPerHour: 10,
   lockRollbackAfterMin: 0,
@@ -43,11 +40,11 @@ describe("Behaviour settings the console sets over .env", () => {
     const config = loadConfig({
       envPath: "/nonexistent/.env",
       ignoreProcessEnv: true,
-      overrides: { MCP_ALLOW_MUTATIONS: "true", MCP_SMS_ACCESS: "full", LOCK_ROLLBACK_AFTER_MIN: "10", WAN_AUTO_RECONNECT_AFTER_MIN: "3", DEFAULT_COUNTRY_CODE: "353", ALERT_RSRP_THRESHOLD_DBM: "-105", SMS_TRASH_RETENTION_DAYS: "7" },
+      overrides: { MCP_ALLOW_EXPERIMENTAL: "true", MCP_SMS_SEND_POLICY: "any", LOCK_ROLLBACK_AFTER_MIN: "10", WAN_AUTO_RECONNECT_AFTER_MIN: "3", DEFAULT_COUNTRY_CODE: "353", ALERT_RSRP_THRESHOLD_DBM: "-105", SMS_TRASH_RETENTION_DAYS: "7" },
     });
     const env = behaviourFromConfig(config);
-    assert.equal(env.agentWrites, true);
-    assert.equal(env.agentSms, "full");
+    assert.equal(env.agentExperimental, true);
+    assert.equal(env.agentSmsSendPolicy, "any");
     assert.equal(env.lockRollbackAfterMin, 10);
     assert.equal(env.wanReconnectAfterMin, 3);
     assert.equal(env.defaultCountryCode, "+353");
@@ -60,22 +57,19 @@ describe("Behaviour settings the console sets over .env", () => {
   });
 
   it("follows .env where the console set nothing and the console where it did", () => {
-    const resolved = resolveBehaviour(ENV, { agentWrites: true, lockRollbackAfterMin: 10, alertsEnabled: null });
-    assert.equal(resolved.agentWrites, true);
+    const resolved = resolveBehaviour(ENV, { agentExperimental: true, lockRollbackAfterMin: 10, alertsEnabled: null });
+    assert.equal(resolved.agentExperimental, true);
     assert.equal(resolved.lockRollbackAfterMin, 10);
     assert.equal(resolved.alertsEnabled, true, "null follows .env");
-    assert.equal(resolved.agentSms, "read");
-    const report = describeBehaviour(ENV, { agentWrites: true });
-    assert.deepEqual(report.agentWrites, { value: true, source: "console", envValue: false });
-    assert.deepEqual(report.agentSms, { value: "read", source: "env", envValue: "read" });
+    assert.equal(resolved.agentSmsSendPolicy, "known");
+    const report = describeBehaviour(ENV, { agentExperimental: true });
+    assert.deepEqual(report.agentExperimental, { value: true, source: "console", envValue: false });
+    assert.deepEqual(report.agentSmsSendPolicy, { value: "known", source: "env", envValue: "known" });
   });
 
   it("accepts a valid value or null for each setting, and normalises the country code", () => {
     const patch = readBehaviourPatch({
-      agentWrites: true,
-      agentAccessControl: null,
-      agentExperimental: true,
-      agentSms: "full",
+      agentExperimental: null,
       agentSmsSendPolicy: "any",
       agentSmsSendLimitPerHour: 0,
       lockRollbackAfterMin: 3,
@@ -88,7 +82,7 @@ describe("Behaviour settings the console sets over .env", () => {
       smsTrashDays: 0,
       defaultCountryCode: "44",
     });
-    assert.equal(patch.agentAccessControl, null);
+    assert.equal(patch.agentExperimental, null);
     assert.equal(patch.defaultCountryCode, "+44");
     assert.equal(patch.lockRollbackAfterMin, 3);
     assert.equal(readBehaviourPatch({ defaultCountryCode: "" }).defaultCountryCode, "", "empty: from the SIM");
@@ -98,8 +92,10 @@ describe("Behaviour settings the console sets over .env", () => {
 
   it("refuses what .env would refuse or clamp, an unknown setting and an empty patch", () => {
     const refused: ReadonlyArray<Record<string, unknown>> = [
-      { agentWrites: "yes" },
-      { agentSms: "write" },
+      { agentExperimental: "yes" },
+      { agentWrites: true },
+      { agentAccessControl: null },
+      { agentSms: "full" },
       { agentSmsSendPolicy: "all" },
       { agentSmsSendLimitPerHour: -1 },
       { agentSmsSendLimitPerHour: 1.5 },
@@ -125,11 +121,15 @@ describe("Behaviour settings the console sets over .env", () => {
   });
 
   it("keeps only stored values this version can honour, and defaults to an empty .env's values", () => {
-    assert.deepEqual(sanitizeBehaviourOverrides({ agentWrites: "yes", lockRollbackAfterMin: 5, alertsEnabled: null, junk: 1 }), { lockRollbackAfterMin: 5 });
+    assert.deepEqual(sanitizeBehaviourOverrides({ agentExperimental: "yes", agentWrites: "yes", agentSms: "write", lockRollbackAfterMin: 5, alertsEnabled: null, junk: 1 }), { lockRollbackAfterMin: 5 });
     assert.deepEqual(sanitizeBehaviourOverrides("corrupt"), {});
     // The masking switch every token once shared is kept as stored, for the tokens and versions that still go by it
     assert.deepEqual([sanitizeBehaviourOverrides({ redactApi: false }), sanitizeBehaviourOverrides({ redactApi: "no" })], [{ redactApi: false }, {}]);
     assert.throws(() => readBehaviourPatch({ redactApi: true }), /tokens\/masking/);
+    // So are the old switches over MCP, which nothing sets any more
+    const old = { agentWrites: true, agentAccessControl: false, agentSms: "none" };
+    assert.deepEqual(sanitizeBehaviourOverrides(old), old);
+    assert.throws(() => readBehaviourPatch({ agentWrites: true }), /tokens\/permissions/);
     const empty = behaviourFromConfig(loadConfig({ envPath: "/nonexistent/.env", ignoreProcessEnv: true, overrides: { CPE_URL: "http://192.168.8.1" } }));
     assert.deepEqual(empty, DEFAULT_BEHAVIOUR);
   });

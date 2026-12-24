@@ -76,8 +76,8 @@ describe("a token's own masking in settings.json", () => {
         assert.deepEqual(settings.listTokens().map((t) => t.redact), [expected, !expected]);
         assert.deepEqual([settings.resolveBearer(ENV.apiToken)?.redact, settings.resolveBearer(own.token)?.redact], [expected, !expected]);
         // An unrelated change leaves the old switch in the file for an older version, and out of what the console sets
-        settings.setBehaviour({ agentWrites: true });
-        assert.deepEqual(settings.behaviourOverrides, { agentWrites: true });
+        settings.setBehaviour({ agentExperimental: true });
+        assert.deepEqual(settings.behaviourOverrides, { agentExperimental: true });
         await settings.flush();
         const saved = fx.raw();
         assert.deepEqual([saved.format, saved.behaviour["redactApi"], saved.tokens[0]?.["redact"]], [1, stored, expected]);
@@ -191,7 +191,7 @@ describe("an MCP call's own masking", () => {
       controls: { setWifiAccess: async () => ({ changed: true, alsoBlocked: [mac], accessControl }) },
       monitor: { getCachedTopology: () => null },
     } as unknown as FengSuiCore;
-    const tools = new AccessControlMcpTools({ core, allowWrites: true });
+    const tools = new AccessControlMcpTools({ core });
     const run = async (call?: McpCall): Promise<string> => JSON.stringify(await tools.execute("set_device_internet_access", { action: "block", macAddress: mac, confirm: true }, call));
     const [masked, open] = [new McpCall(true), new McpCall(false)];
     const [a, b, unsaid] = await Promise.all([run(masked), run(open), run()]);

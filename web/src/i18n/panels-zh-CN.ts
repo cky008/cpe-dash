@@ -353,7 +353,7 @@ export const guide = {
   desktop_note: "Claude Desktop 不能直接填网址，要装烽燧的扩展：到 GitHub Releases 下载 .mcpb 文件，双击安装，填上面的 MCP 地址和令牌。令牌由 Claude Desktop 存在系统钥匙串里。",
   desktop_link: "下载扩展",
   copy: "复制",
-  notes: "需要 MCP_HTTP_ENABLED=true（默认开启）。智能体所在的机器要能访问这个地址；换用其他主机名访问时，把它加入 ALLOWED_HOSTS。写工具默认关闭（在 .env 设 MCP_ALLOW_MUTATIONS=true 打开），访问控制写工具另需 MCP_ALLOW_ACCESS_CONTROL=true，所有写操作都要求 confirm: true。",
+  notes: "需要 MCP_HTTP_ENABLED=true（默认开启）。智能体所在的机器要能访问这个地址；换用其他主机名访问时，把它加入 ALLOWED_HOSTS。能用哪些工具，只看令牌勾了什么权限；所有写操作都要求 confirm: true。",
 };
 
 export const appearance = {

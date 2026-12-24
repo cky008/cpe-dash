@@ -17,12 +17,13 @@ import type {
   TelegramChatRecord,
   TelegramChatsResponse,
   TokenMaskingResponse,
+  TokenPermissionsResponse,
 } from "./api-contract.ts";
 import type { AuditActor, AuditLog } from "./audit-log.ts";
 import { BEHAVIOUR_ENV, type BehaviourValues, DEFAULT_BEHAVIOUR, describeBehaviour, readBehaviourPatch, resolveBehaviour } from "./behaviour-settings.ts";
 import type { CredentialVerdict } from "./http-auth.ts";
 import { normalizeCpeUrl } from "./config.ts";
-import { describePermissions, readTokenMasking, readTokenPermissions, readTokenRequest, validateNewPassword } from "./console-policy.ts";
+import { describePermissions, readTokenMasking, readTokenNotice, readTokenPermissions, readTokenRequest, validateNewPassword } from "./console-policy.ts";
 import { type ConsoleSettings, PAIRING_CODE_TTL_MS } from "./console-settings.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import { switchExperimentalWrite } from "./experimental-switch.ts";
@@ -251,6 +252,18 @@ export class SettingsHttpRoutes {
         this.#opts.disconnectToken(updated.id);
         audit?.record({ action: "token.permissions", outcome: "applied", detail: `${updated.name}: ${describePermissions(permissions)}`, actor: CONSOLE });
         ctx.sendJson(200, { ok: true, record: updated });
+        return true;
+      }
+      case "/api/console/tokens/notice": {
+        const body = await ctx.readJsonBody();
+        const notice = readTokenNotice(body["notice"]);
+        const read = settings.acknowledgeTokenNotice(text(body, "id", 64) ?? "", notice);
+        if (!read) {
+          ctx.sendJson(404, { ok: false, errorCode: "NOT_FOUND", message: "No such token" });
+          return true;
+        }
+        audit?.record({ action: "token.permissions", outcome: "applied", detail: `${read.name}: read the notice "${notice}"`, actor: CONSOLE });
+        ctx.sendJson(200, { ok: true, record: read } satisfies TokenPermissionsResponse);
         return true;
       }
       case "/api/console/tokens/masking": {

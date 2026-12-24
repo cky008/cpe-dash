@@ -61,19 +61,17 @@ These settings are imported only on the **first startup**. After that, values in
 
 ## AI agents (MCP)
 
-Except for `MCP_HTTP_ENABLED` and `MCP_DAEMON_URL`, the settings in this section can be changed in the console under FengSui settings → Tokens & AI (`MCP_ALLOW_EXPERIMENTAL` under FengSui settings → Device).
+What an agent may do is set by its token's [permissions](agents.md#permissions), not here. `MCP_SMS_SEND_POLICY` and `MCP_SMS_SEND_LIMIT_PER_HOUR` can also be changed in the console under FengSui settings → Tokens & AI, and `MCP_ALLOW_EXPERIMENTAL` under FengSui settings → Device.
 
 | Setting | Default | Description |
 | :--- | :--- | :--- |
 | `MCP_HTTP_ENABLED` | `true` | Whether to expose `POST /mcp` |
-| `MCP_ALLOW_MUTATIONS` | `false` | Whether to allow agents to call tools that modify the router. Read-only by default |
-| `MCP_ALLOW_EXPERIMENTAL` | `false` | Whether AI agents may test this router. They may look, read-only, for the endpoints FengSui does not use yet; where the router has experimental writes (on by default on every model), they may also turn one off or back on, which also requires `MCP_ALLOW_MUTATIONS=true` and a token with the router permission. See [AI agents](agents.md#testing) |
-| `MCP_ALLOW_ACCESS_CONTROL` | `false` | Whether to allow agents to change the Wi-Fi lists, the firewall MAC list (which blocks internet access), access schedules, device nicknames, DHCP reservations, IP filters and domain filters. Also requires `MCP_ALLOW_MUTATIONS=true`. Port forwarding and SIP ALG do not depend on this setting, only on `MCP_ALLOW_MUTATIONS` |
-| `MCP_SMS_ACCESS` | `read` | Agent SMS permissions: `none` (no SMS tools), `read` (read only), or `full` (also send, mark as read, delete and edit contacts; also requires `MCP_ALLOW_MUTATIONS=true`) |
+| `MCP_ALLOW_EXPERIMENTAL` | `false` | Whether AI agents may test this router. They may look, read-only, for the endpoints FengSui does not use yet; where the router has experimental writes (on by default on every model), they may also turn one off or back on, which also requires a token with the router permission. See [AI agents](agents.md#testing) |
 | `MCP_SMS_SEND_POLICY` | `known` | `known`: only allows sending to saved contacts or numbers you have messaged before; `any`: no restrictions. Also applies to `POST /api/sms/send` with an API token |
 | `MCP_SMS_SEND_LIMIT_PER_HOUR` | `10` | Maximum messages an agent can send per hour (`0` disables sending); MCP and API tokens share one budget, each recipient counts once |
 | `MCP_USSD_CODES` | (empty) | The only USSD codes a token or an agent may start a session with, comma-separated (`*100#,*101#`). Empty: any code but supplementary-service codes, those starting with `**`, `*#`, `##` or `#` (call forwarding and the like). Either way a code or answer with seven digits or more in a row, such as a phone number, is refused. The console and Telegram are not limited |
 | `MCP_USSD_LIMIT_PER_HOUR` | `5` | USSD codes and answers a token or an agent may send per hour (`0` stops them) |
+| `MCP_ALLOW_MUTATIONS`, `MCP_ALLOW_ACCESS_CONTROL`, `MCP_SMS_ACCESS` | `false`, `false`, `read` | No longer do anything: what a token may do through MCP is now its own [permissions](agents.md#permissions). When you upgrade from 1.12.0 or earlier, FengSui reads their old values once, to tell you which tokens can do more through MCP than before, and never again. An older version still goes by them if you return to it, so you can leave them in `.env`; a new install does not need them |
 | `MCP_DAEMON_URL` | Derived automatically | `/mcp` URL forwarded by the stdio bridge. Any address over `https://`; plain `http://` only accepts LAN, private and Tailscale addresses |
 | `REDACT_SENSITIVE_IN_API` | `true` | Whether device identifiers (IMEI, IMSI, phone numbers, MAC addresses, WAN addresses, cell identifiers, device names and so on) are masked for the token imported from `.env` and for tokens made before an upgrade. It is used once, at the import or the first start after the upgrade; after that each token has its own switch under FengSui settings → Tokens & AI. Tokens created in the console are masked by default, whatever this says. The web console is unaffected |
 

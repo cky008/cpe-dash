@@ -44,11 +44,12 @@ export interface AppConfig {
   tls: { certFile: string; keyFile: string } | null;
   defaultLocale: SupportedLocale;
   mcpHttpEnabled: boolean;
-  mcpAllowMutations: boolean;
   /**
-   * `MCP_ALLOW_ACCESS_CONTROL` (default `false`): expose the MCP tools that cut devices off (Wi-Fi
-   * block / unblock, MAC filter changes, internet time rules). Reading the state is always available.
+   * `MCP_ALLOW_MUTATIONS`, `MCP_ALLOW_ACCESS_CONTROL` and `MCP_SMS_ACCESS` were switches over every token's
+   * MCP calls. They gate nothing now: they are read once, to tell which tokens can do more through MCP than
+   * before (src/mcp-switches.ts).
    */
+  mcpAllowMutations: boolean;
   mcpAllowAccessControl: boolean;
   /** `MCP_ALLOW_EXPERIMENTAL`: AI agents may turn experimental writes off or back on (they are on by default on every model) and test them. */
   mcpAllowExperimental: boolean;
@@ -130,7 +131,7 @@ export interface AppConfig {
   timeseriesFile: string;
   /** Encrypted year-in-review snapshots, kept until the owner deletes them. */
   yearReportsFile: string;
-  /** `none` hides SMS tools, `read` exposes read-only tools, `full` adds send / read / delete / contacts. */
+  /** See `mcpAllowMutations`. */
   mcpSmsAccess: "none" | "read" | "full";
   /** `known`: MCP may only text contacts or numbers previously messaged; `any`: no recipient restriction. */
   mcpSmsSendPolicy: "known" | "any";

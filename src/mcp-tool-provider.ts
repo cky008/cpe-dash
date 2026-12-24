@@ -4,8 +4,8 @@ import type { McpInputSchema } from "./mcp-schema.ts";
 /**
  * The contract between the MCP protocol engine (`FengSuiMcpServer`) and the domain tool modules
  * plugged into it. Providers never see JSON-RPC: they offer tools and resources, execute calls and
- * throw `McpToolError` for tool-level failures; the server enforces the token permission, the
- * mutation switch, the write gate, the confirmation and the input schemas (from the operation
+ * throw `McpToolError` for tool-level failures; the server enforces the token permission, the write
+ * gate, the confirmation and the input schemas (from the operation
  * registry), and maps errors to tool results.
  */
 
@@ -79,7 +79,7 @@ export interface McpResourceDescriptor {
  * reads; a provider says which of its tools it offers now and runs them.
  */
 export interface McpToolProvider {
-  /** The tools it offers now: its operations' definitions, some only while a switch of its own is on. */
+  /** The tools it offers now: its operations' definitions (agent testing only while its switch is on). */
   getToolDefinitions(): ReadonlyArray<McpToolDefinition>;
   handles(toolName: string): boolean;
   /** Whether this router has what the tool needs beyond its read section (e.g. a setting FengSui implements here); default `true`. */
@@ -90,5 +90,6 @@ export interface McpToolProvider {
   readResource?(uri: string, call?: McpCall): unknown;
   /** The token permission a resource needs (`null`: none); default none. */
   resourcePermission?(uri: string): TokenPermission | null;
-  instructions?(): string;
+  /** What an agent is told on connecting, for a token with these permissions. */
+  instructions?(permissions: ReadonlySet<TokenPermission>): string;
 }

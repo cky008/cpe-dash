@@ -115,7 +115,7 @@ describe("the shared refusal table", () => {
       neighborScanIntervalMs: 120_000,
     });
     try {
-      const server = new FengSuiMcpServer({ core, allowMutations: true });
+      const server = new FengSuiMcpServer({ core });
       let id = 0;
       for (const [err, code] of CASES) {
         core.controls.lockBands = async () => {

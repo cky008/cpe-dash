@@ -1512,28 +1512,28 @@ describe("history settings from the console", () => {
 });
 
 describe("behaviour settings from the console", () => {
-  it("sets AI switches, self-healing, alerts and SMS behaviour over .env from a console session only, and keeps them", async () => {
-    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token", MCP_ALLOW_MUTATIONS: "true", LOCK_ROLLBACK_AFTER_MIN: "10" });
+  it("sets agent testing, self-healing, alerts and SMS behaviour over .env from a console session only, and keeps them", async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token", MCP_ALLOW_EXPERIMENTAL: "true", LOCK_ROLLBACK_AFTER_MIN: "10" });
     try {
       const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: "legacy_full_token" }));
       let summary = (await (await fx.get("/api/console", { cookie })).json()) as ConsoleSettingsResponse;
-      assert.deepEqual(summary.behaviour.agentWrites, { value: true, source: "env", envValue: true });
+      assert.deepEqual(summary.behaviour.agentExperimental, { value: true, source: "env", envValue: true });
       assert.deepEqual(summary.behaviour.lockRollbackAfterMin, { value: 10, source: "env", envValue: 10 });
-      assert.deepEqual(summary.behaviour.agentSms, { value: "read", source: "env", envValue: "read" });
+      assert.deepEqual(summary.behaviour.agentSmsSendPolicy, { value: "known", source: "env", envValue: "known" });
 
-      const changed = await fx.post("/api/console/behaviour", { agentWrites: false, lockRollbackAfterMin: 0, agentSms: "full", defaultCountryCode: "353" }, cookie);
+      const changed = await fx.post("/api/console/behaviour", { agentExperimental: false, lockRollbackAfterMin: 0, agentSmsSendPolicy: "any", defaultCountryCode: "353" }, cookie);
       assert.equal(changed.status, 200);
       summary = (await changed.json()) as ConsoleSettingsResponse;
-      assert.deepEqual(summary.behaviour.agentWrites, { value: false, source: "console", envValue: true });
+      assert.deepEqual(summary.behaviour.agentExperimental, { value: false, source: "console", envValue: true });
       assert.deepEqual(summary.behaviour.lockRollbackAfterMin, { value: 0, source: "console", envValue: 10 });
-      assert.deepEqual(summary.behaviour.agentSms, { value: "full", source: "console", envValue: "read" });
+      assert.deepEqual(summary.behaviour.agentSmsSendPolicy, { value: "any", source: "console", envValue: "known" });
       assert.equal(summary.behaviour.defaultCountryCode.value, "+353");
 
       // A token, even a full one, cannot change them; a refused value changes nothing
       const byToken = await fetch(`${fx.base}/api/console/behaviour`, {
         method: "POST",
         headers: { Authorization: "Bearer legacy_full_token", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
-        body: JSON.stringify({ agentWrites: true }),
+        body: JSON.stringify({ agentExperimental: true }),
       });
       assert.deepEqual([byToken.status, ((await byToken.json()) as { errorCode: string }).errorCode], [403, "CONSOLE_ONLY"]);
       assert.equal((await fx.post("/api/console/behaviour", { lockRollbackAfterMin: 2 }, cookie)).status, 400);
@@ -1541,18 +1541,18 @@ describe("behaviour settings from the console", () => {
       assert.equal((await fx.post("/api/console/behaviour", {}, cookie)).status, 400);
 
       // null goes back to .env
-      summary = (await (await fx.post("/api/console/behaviour", { agentWrites: null }, cookie)).json()) as ConsoleSettingsResponse;
-      assert.deepEqual(summary.behaviour.agentWrites, { value: true, source: "env", envValue: true });
+      summary = (await (await fx.post("/api/console/behaviour", { agentExperimental: null }, cookie)).json()) as ConsoleSettingsResponse;
+      assert.deepEqual(summary.behaviour.agentExperimental, { value: true, source: "env", envValue: true });
 
       const audit = (await (await fx.get("/api/audit", { cookie })).json()) as AuditResponse;
       const changes = audit.entries.filter((e) => e.action === "settings.behaviour").map((e) => e.detail);
-      assert.deepEqual(changes.reverse(), ["MCP_ALLOW_MUTATIONS false, LOCK_ROLLBACK_AFTER_MIN 0, MCP_SMS_ACCESS full, DEFAULT_COUNTRY_CODE +353", "MCP_ALLOW_MUTATIONS from .env"]);
+      assert.deepEqual(changes.reverse(), ["MCP_ALLOW_EXPERIMENTAL false, LOCK_ROLLBACK_AFTER_MIN 0, MCP_SMS_SEND_POLICY any, DEFAULT_COUNTRY_CODE +353", "MCP_ALLOW_EXPERIMENTAL from .env"]);
 
       // Kept encrypted in settings.json, read back as set
       await fx.stack.settings.flush();
       const reloaded = new ConsoleSettings({ filePath: fx.stack.settings.filePath, cipher: StorageCipher.fromSecret("console_data_key") });
       assert.equal(reloaded.load(), true);
-      assert.deepEqual(reloaded.behaviourOverrides, { lockRollbackAfterMin: 0, agentSms: "full", defaultCountryCode: "+353" });
+      assert.deepEqual(reloaded.behaviourOverrides, { lockRollbackAfterMin: 0, agentSmsSendPolicy: "any", defaultCountryCode: "+353" });
     } finally {
       await fx.cleanup();
     }
@@ -1568,18 +1568,17 @@ describe("behaviour settings from the console", () => {
         return ((outcome.body as { result: { tools: Array<{ name: string }> } }).result.tools).map((t) => t.name);
       };
       const status = async () => ((await (await fx.get("/api/session/status", { cookie })).json()) as { selfHeal: { lockRollback: { afterMin: number | null }; reconnect: { afterMin: number | null } } }).selfHeal;
-      assert.equal((await toolNames()).includes("lock_band"), false, ".env leaves agent writes off");
+      assert.equal((await toolNames()).includes("probe_router_endpoints"), false, ".env leaves agent testing off");
       assert.deepEqual([(await status()).lockRollback.afterMin, fx.stack.alertEngine?.enabled], [null, true]);
 
-      await fx.post("/api/console/behaviour", { agentWrites: true, agentAccessControl: true, lockRollbackAfterMin: 10, wanReconnectAfterMin: 3, alertsEnabled: false }, cookie);
-      const tools = await toolNames();
-      assert.ok(tools.includes("lock_band") && tools.includes("set_wifi_mac_filter"), "the master switch opens the write tools at once");
+      await fx.post("/api/console/behaviour", { agentExperimental: true, lockRollbackAfterMin: 10, wanReconnectAfterMin: 3, alertsEnabled: false }, cookie);
+      assert.ok((await toolNames()).includes("probe_router_endpoints"), "the switch opens the test's tools at once");
       const heal = await status();
       assert.deepEqual([heal.lockRollback.afterMin, heal.reconnect.afterMin], [10, 3]);
       assert.equal(fx.stack.alertEngine?.enabled, false);
 
-      await fx.post("/api/console/behaviour", { agentWrites: null, lockRollbackAfterMin: null, wanReconnectAfterMin: null, alertsEnabled: null }, cookie);
-      assert.equal((await toolNames()).includes("lock_band"), false, "back to .env: off");
+      await fx.post("/api/console/behaviour", { agentExperimental: null, lockRollbackAfterMin: null, wanReconnectAfterMin: null, alertsEnabled: null }, cookie);
+      assert.equal((await toolNames()).includes("probe_router_endpoints"), false, "back to .env: off");
       assert.deepEqual([(await status()).lockRollback.afterMin, fx.stack.alertEngine?.enabled], [null, true]);
     } finally {
       await fx.cleanup();
@@ -1626,7 +1625,7 @@ describe("Recently deleted SMS", () => {
 
 describe("token permissions", () => {
   it("lets each token do what its permissions allow over REST and MCP, and an edit applies at once", async () => {
-    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token", MCP_ALLOW_MUTATIONS: "true", MCP_ALLOW_ACCESS_CONTROL: "true" });
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token" });
     try {
       await fx.stack.start();
       const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: "legacy_full_token" }));

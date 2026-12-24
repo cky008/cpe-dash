@@ -140,7 +140,7 @@ function permissionFor(toolName: string): TokenPermission | null {
   return recordOf(toolName)?.permission ?? null;
 }
 
-/** Whether a tool changes anything (the mutation switch and read-only tokens go by it). */
+/** Whether a tool changes anything (what a read-only token is told goes by it). */
 function isMutating(toolName: string): boolean {
   return recordOf(toolName)?.access === "write";
 }
@@ -158,11 +158,6 @@ function mayRead(grant: Grant, provider: McpToolProvider, uri: string): boolean 
 export interface FengSuiMcpServerOptions {
   /** Served by the built-in `CoreMcpTools` provider, which always comes first. */
   core: FengSuiCore;
-  /**
-   * List and run the write tools (the console's master switch, else `MCP_ALLOW_MUTATIONS`; read per call so a
-   * change applies at once); left out, they stay hidden and refused, as by default.
-   */
-  allowMutations?: boolean | (() => boolean);
   /** Further domain providers (e.g. `SmsMcpTools`). */
   toolProviders?: ReadonlyArray<McpToolProvider>;
   /** What WAN self-healing will do next, for `get_cpe_session_status` (default: off). */
@@ -178,8 +173,8 @@ export interface FengSuiMcpServerOptions {
  * Streamable HTTP (`POST /mcp`). Stdio-only agents reach it through `cpe-dash mcp`
  * (`McpStdioBridge`), so every tool call shares the daemon's single CPE session scheduler.
  *
- * This class is the protocol engine (versions, routing headers, confirmation and schema gates, the
- * mutation switch, error mapping); the tools and resources come from `McpToolProvider`s.
+ * This class is the protocol engine (versions, routing headers, token permissions, confirmation
+ * and schema gates, error mapping); the tools and resources come from `McpToolProvider`s.
  */
 /**
  * The router's model as an agent reads it in a tool description or the instructions: what the router
@@ -191,7 +186,6 @@ export function routerModelForAgents(model: string | null | undefined): string {
 }
 
 export class FengSuiMcpServer {
-  readonly #allowMutations: () => boolean;
   /** `CoreMcpTools` followed by the configured domain providers, in listing order. */
   readonly toolProviders: ReadonlyArray<McpToolProvider>;
   /** Attached to `BROWSER_SESSION_YIELDED` tool errors. */
@@ -200,13 +194,7 @@ export class FengSuiMcpServer {
   readonly #scheduler: MutexSessionScheduler;
   readonly #onToolCall: ((toolName: string) => void) | null;
 
-  get allowMutations(): boolean {
-    return this.#allowMutations();
-  }
-
   constructor(options: FengSuiMcpServerOptions) {
-    const allow = options.allowMutations;
-    this.#allowMutations = typeof allow === "function" ? allow : () => allow === true;
     this.toolProviders = [
       new CoreMcpTools(options.core, { selfHealStatus: options.selfHealStatus, experimental: options.experimental }),
       ...(options.toolProviders ?? []),
@@ -218,8 +206,7 @@ export class FengSuiMcpServer {
   }
 
   /**
-   * Tools this caller may see: mutating tools are hidden by `MCP_ALLOW_MUTATIONS=false` and for
-   * read-only tokens; on a router of an unverified model, router writes the gate refuses there (the
+   * Tools this caller may see: those its token's permissions cover; on a router of an unverified model, router writes the gate refuses there (the
    * others show in their experimental form); and tools for what this router turned out not to provide.
    */
   getToolDefinitions(access: boolean | ReadonlyArray<TokenPermission> = false): ReadonlyArray<McpToolDefinition> {
@@ -227,7 +214,7 @@ export class FengSuiMcpServer {
     return this.toolProviders.flatMap((p) =>
       p
         .getToolDefinitions()
-        .filter((tool) => mayUse(grant, tool.name) && (this.allowMutations || !isMutating(tool.name)) && this.#hasWhatItNeeds(tool.name) && (p.isAvailable?.(tool.name) ?? true))
+        .filter((tool) => mayUse(grant, tool.name) && this.#hasWhatItNeeds(tool.name) && (p.isAvailable?.(tool.name) ?? true))
         .flatMap((tool) => {
           const shown = this.#onThisRouter(tool);
           return shown.definition ? [shown.definition] : [];
@@ -408,7 +395,7 @@ export class FengSuiMcpServer {
     }
   }
 
-  #instructions(): string {
+  #instructions(grant: Grant): string {
     const device = this.#scheduler.device;
     const model = routerModelForAgents(device.snapshot().model);
     // Not the ones still to be identified: their tools are not listed either
@@ -442,7 +429,9 @@ export class FengSuiMcpServer {
         unverified = [`FengSui was verified on this router's model (${model}), these writes apart: ${experimental.join(", ")}. They are open as experimental writes: each request is sent once and read back, and its owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change.`];
       }
     }
-    return [...this.toolProviders.flatMap((p) => (p.instructions ? [p.instructions()] : [])), ...unverified].filter(Boolean).join(" ");
+    // Which writes are open is nothing to a token that has no tool for any of them
+    const mayWrite = TOKEN_PERMISSIONS.some((permission) => permission !== "sms-read" && grant.has(permission));
+    return [...this.toolProviders.flatMap((p) => (p.instructions ? [p.instructions(grant)] : [])), ...(mayWrite ? unverified : [])].filter(Boolean).join(" ");
   }
 
   async #dispatchMethod(method: string, params: Record<string, unknown>, modern: boolean, caller: Caller): Promise<unknown> {
@@ -463,7 +452,7 @@ export class FengSuiMcpServer {
             resources: { subscribe: false, listChanged: false },
           },
           serverInfo: { ...SERVER_INFO },
-          instructions: this.#instructions(),
+          instructions: this.#instructions(grant),
         };
       }
 
@@ -478,7 +467,7 @@ export class FengSuiMcpServer {
             tools: { listChanged: false },
             resources: { subscribe: false, listChanged: false },
           },
-          instructions: this.#instructions(),
+          instructions: this.#instructions(grant),
           _meta: { [MCP_META_SERVER_INFO]: { ...SERVER_INFO } },
         };
 
@@ -559,12 +548,6 @@ export class FengSuiMcpServer {
       return isMutating(toolName) && changesNothing
         ? wrapErr("READ_ONLY_TOKEN", "This Bearer token is read-only; mutating tools need a token allowed to make the change (set in the console under FengSui settings → Tokens)")
         : wrapErr("TOKEN_NOT_PERMITTED", `This token may not use ${toolName}: it needs the "${needed}" permission (set in the console under FengSui settings → Tokens)`, { permission: needed });
-    }
-    if (provider && isMutating(toolName) && !this.allowMutations) {
-      return wrapErr(
-        "MUTATIONS_DISABLED",
-        "Mutating MCP tools are disabled by server configuration (MCP_ALLOW_MUTATIONS=false)"
-      );
     }
     // The write gate, before anything else touches the call (the scheduler refuses it as well); the
     // tool's contract is the one this router shows (an experimental write asks for confirm)

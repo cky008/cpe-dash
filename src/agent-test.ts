@@ -7,8 +7,8 @@ import { AGENT_TEST_FEATURES, type AgentTestFeature, type ReadSection, type Writ
 /**
  * Testing the router with an AI agent at one click (FengSui settings → Device, on every model with an
  * experimental write to test). Those writes are on already, unless turned off; what an agent still
- * lacks is the owner's leave: starting the test sets the agent switches and gives the agent's token
- * what it needs, as one informed choice (SMS included unless the owner leaves it out), and ending it
+ * lacks is the owner's leave: starting the test lets agents test this router and gives the agent's
+ * token what it needs, as one informed choice (SMS included unless the owner leaves it out), and ending it
  * puts back exactly what it set that is still as it left it. While something it set stays so, the
  * owner is reminded a few hours after the test's last call, then daily, until a reminder is read or
  * every write the test covers has read back as a match. No dependencies: the daemon, the console and
@@ -16,21 +16,18 @@ import { AGENT_TEST_FEATURES, type AgentTestFeature, type ReadSection, type Writ
  */
 
 /**
- * The console settings the test sets, and to what: agents may test this router and change it; for
- * SMS, agents read and write SMS and may send to a number they are given (the known-only rule would
- * refuse a number the router never texted).
+ * The console settings the test sets, and to what: agents may test this router; for SMS, they may
+ * send to a number they are given (the known-only rule would refuse a number the router never
+ * texted). What else the agent does is up to its token's permissions.
  */
 export const AGENT_TEST_SETTINGS = {
   agentExperimental: true,
-  agentWrites: true,
-  agentAccessControl: true,
-  agentSms: "full",
   agentSmsSendPolicy: "any",
 } as const satisfies Partial<BehaviourValues>;
 export type AgentTestSetting = keyof typeof AGENT_TEST_SETTINGS;
 
-const BASE_SETTINGS = ["agentExperimental", "agentWrites"] as const satisfies ReadonlyArray<AgentTestSetting>;
-const SMS_SETTINGS = ["agentSms", "agentSmsSendPolicy"] as const satisfies ReadonlyArray<AgentTestSetting>;
+const BASE_SETTINGS = ["agentExperimental"] as const satisfies ReadonlyArray<AgentTestSetting>;
+const SMS_SETTINGS = ["agentSmsSendPolicy"] as const satisfies ReadonlyArray<AgentTestSetting>;
 /**
  * The writes the test covers (`agentTest` in the registry: what an agent's tools can write with the
  * test's permissions, the SIM PIN apart) besides SMS, which counts only while the owner keeps it in.
@@ -139,7 +136,11 @@ export const AGENT_TEST_TOOLS: ReadonlySet<string> = new Set([
   ...AGENT_TEST_WRITE_TOOLS.map((entry) => entry.tool),
 ]);
 
-/** A console setting the test set, and the console's value before (`null`: it followed `.env`). */
+/**
+ * A console setting the test set, and the console's value before (`null`: it followed `.env`). A test
+ * started by 1.12.0 or earlier also set the switches over MCP of those versions (`agentWrites`,
+ * `agentAccessControl`, `agentSms`): kept so that ending it puts those back too (src/mcp-switches.ts).
+ */
 export type AgentTestSettingChange =
   | { key: "agentExperimental" | "agentWrites" | "agentAccessControl"; before: boolean | null }
   | { key: "agentSms"; before: AgentSmsAccess | null }
@@ -291,7 +292,7 @@ export function agentTestPlan(input: {
   else if (agent === null && candidates.length === 1) suggested = candidates[0]?.id ?? null;
   return {
     available: true,
-    settings: unset(access ? [...BASE_SETTINGS, "agentAccessControl"] : BASE_SETTINGS),
+    settings: unset(BASE_SETTINGS),
     sms: {
       available: smsOffered,
       settings: smsOffered ? unset(SMS_SETTINGS) : [],
@@ -316,6 +317,11 @@ export interface AgentTestStillOn {
   tokens: Array<{ id: string; name: string; permissions: TokenPermission[] }>;
 }
 
+/** Whether this version sets `key` itself (an old switch over MCP it does not). */
+export function isAgentTestSetting(key: AgentTestSettingChange["key"]): key is AgentTestSetting {
+  return Object.hasOwn(AGENT_TEST_SETTINGS, key);
+}
+
 export function agentTestStillOn(
   record: AgentTestRecord,
   now: {
@@ -325,7 +331,7 @@ export function agentTestStillOn(
   }
 ): AgentTestStillOn {
   return {
-    settings: record.settings.filter(({ key }) => now.overrides[key] === AGENT_TEST_SETTINGS[key]).map(({ key }) => key),
+    settings: record.settings.flatMap(({ key }) => (isAgentTestSetting(key) && now.overrides[key] === AGENT_TEST_SETTINGS[key] ? [key] : [])),
     tokens: record.tokens
       .map(({ id, name, added }) => {
         const has = now.tokens.find((token) => token.id === id)?.permissions ?? [];
@@ -386,7 +392,7 @@ export function agentTestView(record: AgentTestRecord, on: AgentTestStillOn, pas
 }
 
 const PERMISSIONS: ReadonlySet<unknown> = new Set<unknown>([...BASE_PERMISSIONS, "access", ...SMS_PERMISSIONS]);
-const BEFORE: Readonly<Record<AgentTestSetting, ReadonlySet<unknown>>> = {
+const BEFORE: Readonly<Record<AgentTestSettingChange["key"], ReadonlySet<unknown>>> = {
   agentExperimental: new Set([true, false, null]),
   agentWrites: new Set([true, false, null]),
   agentAccessControl: new Set([true, false, null]),
@@ -412,7 +418,7 @@ export function isAgentTestRecord(value: unknown): value is AgentTestRecord {
     (value["earlier"] === undefined || (isRecord(value["earlier"]) && Object.entries(value["earlier"]).every(([key, pass]) => AGENT_TEST_FEATURES.some(feature => feature === key) && typeof pass === "boolean"))) &&
     typeof value["sms"] === "boolean" &&
     Array.isArray(settings) &&
-    settings.every((entry: unknown) => isRecord(entry) && Object.hasOwn(BEFORE, String(entry["key"])) && BEFORE[entry["key"] as AgentTestSetting].has(entry["before"])) &&
+    settings.every((entry: unknown) => isRecord(entry) && Object.hasOwn(BEFORE, String(entry["key"])) && BEFORE[entry["key"] as AgentTestSettingChange["key"]].has(entry["before"])) &&
     Array.isArray(tokens) &&
     tokens.every(
       (entry: unknown) =>

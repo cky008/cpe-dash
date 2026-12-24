@@ -401,7 +401,7 @@ describe("pausing the connection: the entries", () => {
       assert.deepEqual([write.status, write.body["errorCode"], (write.body["pause"] as ConnectionPauseStatus).untilIso], [409, "ROUTER_PAUSED", "2026-11-16T12:30:00.000Z"]);
       assert.match(String(write.body["message"]), /paused/);
       assert.match(String(write.body["messageZh"]), /暂停/);
-      const server = new FengSuiMcpServer({ allowMutations: true, core: fx.core });
+      const server = new FengSuiMcpServer({ core: fx.core });
       const call = async (name: string, args: Record<string, unknown>) =>
         ((await server.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }))) as JsonRpcSuccessResponse).result as {
           isError: boolean;

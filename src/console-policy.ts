@@ -18,7 +18,7 @@ export type TokenScope = "full" | "read";
 /**
  * What a token may do besides reading the router's data, through REST and MCP alike: read SMS and
  * contacts, change the router (locks, switches, reconnect, reboot), manage devices' internet access,
- * and send / delete SMS or edit contacts. Agents' MCP writes still need the console's master switches.
+ * and send / delete SMS or edit contacts. Nothing else widens or narrows this for one of the two.
  */
 export const TOKEN_PERMISSIONS = ["sms-read", "control", "access", "sms-write"] as const;
 export type TokenPermission = (typeof TOKEN_PERMISSIONS)[number];
@@ -66,6 +66,19 @@ export interface TokenRequest {
 export function readTokenMasking(raw: unknown): boolean {
   if (typeof raw !== "boolean") throw new CpeControlValidationError('"redact" must be true (mask device identifiers) or false');
   return raw;
+}
+
+/**
+ * What the console tells about one token, on that token, until its owner has read it or acted on it.
+ * `mcp`: it can do more through MCP than before the upgrade.
+ */
+export const TOKEN_NOTICES = ["mcp"] as const;
+export type TokenNotice = (typeof TOKEN_NOTICES)[number];
+
+export function readTokenNotice(raw: unknown): TokenNotice {
+  const notice = TOKEN_NOTICES.find((known) => known === raw);
+  if (!notice) throw new CpeControlValidationError(`"notice" must be ${TOKEN_NOTICES.map((known) => `"${known}"`).join(" or ")}`);
+  return notice;
 }
 
 export function validateNewPassword(raw: unknown): string {

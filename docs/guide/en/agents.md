@@ -8,7 +8,7 @@ order: 11
 
 FengSui includes an embedded [MCP](https://modelcontextprotocol.io) server hosted at `/mcp`. AI agents can use it to inspect signal metrics, history, and SMS messages to help diagnose network problems.
 
-By default, agents are **read-only**. To let one change anything, turn on the matching switch, give its token the matching permission, and have it pass a confirmation on every call; see [Turning on writes](#writes).
+What an agent may do is what you ticked for its **token**. A new token starts with only "Read SMS and codes" ticked, so it can look and change nothing. To let an agent change something, tick the matching permission on its token; it must also pass a confirmation on every call. See [Turning on writes](#writes).
 
 ## Connect quickly
 
@@ -86,13 +86,13 @@ The bridge itself does not connect to the router. It forwards requests to the da
 | Group | Tools |
 | :--- | :--- |
 | Read (always available) | `get_cpe_telemetry`, `query_telemetry_history`, `get_year_report`, `list_neighbor_cells`, `get_cpe_session_status`, `list_terminal_topology`, `get_router_settings`, `get_access_control`, `get_device_report` |
-| Router control (requires "Let agents change the router") | `lock_band`†, `lock_cell`†, `unlock_rf_locks`†, `set_security_switches`†, `set_sip_alg`†, `set_port_forwarding`†, `set_wifi_and_antenna`†, `reconnect_cellular`†, `set_mobile_data`†, `reboot_cpe`†, `scan_nearby_cells`† |
+| Router control (the token needs "Change the router") | `lock_band`†, `lock_cell`†, `unlock_rf_locks`†, `set_security_switches`†, `set_sip_alg`†, `set_port_forwarding`†, `set_wifi_and_antenna`†, `reconnect_cellular`†, `set_mobile_data`†, `reboot_cpe`†, `scan_nearby_cells`† |
 | LAN and security (where supported) | `get_lan_settings` |
-| Device access management (also requires "Let agents manage devices' internet access") | `set_device_nickname`†, `set_dhcp_reservation`†, `set_ip_filter`†, `set_domain_filter`†, `set_device_firewall_access`†, `set_firewall_mac_filter`†, `set_device_internet_access`†, `set_wifi_mac_filter`†, `manage_internet_time_rule`† |
-| Cellular settings (reading is always available; changes require "Let agents change the router". Each tool appears only where the router has the feature, see [Supported devices](supported-devices.md)) | `get_cellular_settings`, `set_network_mode`†, `scan_operators`†, `select_operator`†, `set_sim_slot`†, `sim_pin`†, `set_airplane_mode`†, `set_data_roaming`†, `set_apn`†, `set_data_limit`†, `reset_traffic_counters`†, `send_ussd`† |
-| SMS ("Agents' SMS access" set to Read, the default) | `list_sms_threads`, `get_sms_thread`, `get_sms_status`, `search_contacts`, `preview_sms`, `sync_sms` |
-| SMS writes (SMS access set to Read and write, also requires "Let agents change the router") | `send_sms`†, `mark_sms_read`†, `delete_sms`†, `upsert_contact`† |
-| Testing this router (requires "Let AI agents test this router" under FengSui settings → Device; see [below](#testing)) | `probe_router_endpoints`, `set_experimental_write`† (where the router has experimental writes) |
+| Device access management (the token needs "Manage devices' internet access") | `set_device_nickname`†, `set_dhcp_reservation`†, `set_ip_filter`†, `set_domain_filter`†, `set_device_firewall_access`†, `set_firewall_mac_filter`†, `set_device_internet_access`†, `set_wifi_mac_filter`†, `manage_internet_time_rule`† |
+| Cellular settings (reading is always available; changes need "Change the router". Each tool appears only where the router has the feature, see [Supported devices](supported-devices.md)) | `get_cellular_settings`, `set_network_mode`†, `scan_operators`†, `select_operator`†, `set_sim_slot`†, `sim_pin`†, `set_airplane_mode`†, `set_data_roaming`†, `set_apn`†, `set_data_limit`†, `reset_traffic_counters`†, `send_ussd`† |
+| SMS (the token needs "Read SMS and codes") | `list_sms_threads`, `get_sms_thread`, `get_sms_status`, `search_contacts`, `preview_sms`, `sync_sms` |
+| SMS writes (the token needs "Send and delete SMS, edit contacts") | `send_sms`†, `mark_sms_read`†, `delete_sms`†, `upsert_contact`† |
+| Testing this router (turn on "Let AI agents test this router" under FengSui settings → Device; the token also needs "Change the router"; see [below](#testing)) | `probe_router_endpoints`, `set_experimental_write`† (where the router has experimental writes) |
 
 † Must be called with `{ "confirm": true }`; without it the call is refused before anything reaches the router. Every write tool works this way.
 
@@ -104,27 +104,29 @@ The bridge itself does not connect to the router. It forwards requests to the da
 
 ## Turning on writes
 
-Agents can only read by default. For an agent to change anything, all three conditions below must hold; if one is missing, the call is refused and nothing reaches the router.
+For an agent to change anything, both conditions below must hold; if one is missing, the call is refused and nothing reaches the router.
 
-### The matching switch
-
-Turn it on under FengSui settings → Tokens & AI; it applies at once. Before it turns on "Let agents change the router" or "Let agents manage devices' internet access", or sets SMS access to read and write or sending to any number, the console asks once; a change the other way is not asked about. You can also set it in `.env`: a switch you never changed in the console follows `.env`, one you changed there wins, and "Follow .env" hands it back.
-
-| What the agent should be able to do | Turn on in the console | Or set in `.env` |
-| :--- | :--- | :--- |
-| Lock bands or cells, unlock, cellular settings, router switches, Wi-Fi and antenna, reconnect, reboot, port forwarding and SIP ALG | "Let agents change the router" | `MCP_ALLOW_MUTATIONS=true` |
-| Firewall and Wi-Fi lists, schedules, device nicknames, DHCP reservations, and IP and domain filters for one device or the whole network | The above, plus "Let agents manage devices' internet access" | The above, plus `MCP_ALLOW_ACCESS_CONTROL=true` |
-| Send SMS, mark SMS as read, delete SMS, edit contacts | The first, plus "Agents' SMS access" set to Read and write | The first, plus `MCP_SMS_ACCESS=full` |
-
-If you edit `.env`, apply it with `docker compose up -d --force-recreate` (why: [Docker Compose file](docker-compose.md#apply)).
+<a id="permissions"></a>
 
 ### The matching token permission
 
-Every token can read the router's data. What else it may do, you tick when you create it under FengSui settings → Tokens & AI, or later with "Permissions" on an existing one: "Read SMS and codes", "Change the router", "Manage devices' internet access", "Send and delete SMS, edit contacts".
+Every token can read the router's data. What else it may do, you tick when you create it under FengSui settings → Tokens & AI, or later with "Permissions" on an existing one: "Read SMS and codes", "Change the router", "Manage devices' internet access", "Send and delete SMS, edit contacts". REST and MCP both go by what is ticked, and a change applies at once.
+
+| What it should be able to do | Permission to tick |
+| :--- | :--- |
+| Read SMS, codes and contacts | "Read SMS and codes" |
+| Lock bands or cells, unlock, cellular settings, router switches, Wi-Fi and antenna, reconnect, reboot, port forwarding and SIP ALG | "Change the router" |
+| Firewall and Wi-Fi lists, schedules, device nicknames, DHCP reservations, and IP and domain filters for one device or the whole network | "Manage devices' internet access" |
+| Send SMS, mark SMS as read, delete SMS, edit contacts | "Send and delete SMS, edit contacts" |
 
 "Read SMS and codes" reads every message, but a token or an agent sees a verification code only for ten minutes after FengSui received it: an older code reads `[code hidden]` in the text, `verificationCode` is empty, and search does not find it. The code an agent waits for while signing in usually arrives within those ten minutes; older codes stay in the console and Telegram.
 
 A token sees only the tools it may use. Calling another one by name is refused: `TOKEN_NOT_PERMITTED` (naming the missing permission), or `READ_ONLY_TOKEN` when the token may change nothing at all. For an agent that only reads, use a token with no permission ticked.
+
+> [!IMPORTANT]
+> **Upgrading from 1.12.0 or earlier**: the console used to have three switches for MCP alone ("Let agents change the router", "Let agents manage devices' internet access" and "Agents' SMS access"). They are gone; only the token's permissions count. If a switch was off, an old token with write permissions can now make changes directly through MCP as well (still only with `confirm: true`). Each token that can do more now has a notice under FengSui settings → Tokens & AI that says what it could do before and what it can do now. Untick what you don't want with its "Permissions". The notice stays until you choose "Got it" or untick what was added.
+
+The `API_TOKEN` imported from `.env` on the first start has all four permissions, through MCP too. For an agent, make another token and tick only what it needs.
 
 ### `{ "confirm": true }` on every call
 
@@ -139,15 +141,15 @@ On every model, agents can use the write tools FengSui implements for that model
 Turn on "Let AI agents test this router" under FengSui settings → Device (or set `MCP_ALLOW_EXPERIMENTAL=true` in `.env`), and agents gain two abilities:
 
 - **Finding, read-only, the endpoints FengSui does not use yet** (`probe_router_endpoints`, Huawei HiLink routers; another brand refuses it): an agent names up to 12 endpoint paths per call, and FengSui sends a `GET` for each inside its own session. It answers whether this router has the endpoint, whether FengSui already uses it, and the structure of the answer: tag names and value types, never a value. The agent never logs in to the router itself, because the router allows one admin session at a time and wrong passwords lock it. Session endpoints such as login and tokens, and paths that change the router on some firmware (a network scan, reboot, reset, send, delete…), are refused without being sent; calls are at least 10 s apart, and each one goes into the audit log. Because each call takes the router's one admin session, it needs a token with the "Change the router" permission, as the test's prompt sets up.
-- **Turning an experimental write off, or back on** (`set_experimental_write`, where the router has experimental writes): these writes are on by default, and this tool turns one of them off (after which nobody can make that write) or back on. An agent turns back on only a write an agent turned off: one you turned off in the console stays off until you turn it on there. The same rules as in the console apply: only a write FengSui implements for this router has a switch. It also needs "Let agents change the router", the token's "Change the router" permission and `confirm: true`.
+- **Turning an experimental write off, or back on** (`set_experimental_write`, where the router has experimental writes): these writes are on by default, and this tool turns one of them off (after which nobody can make that write) or back on. An agent turns back on only a write an agent turned off: one you turned off in the console stays off until you turn it on there. The same rules as in the console apply: only a write FengSui implements for this router has a switch. It also needs the token's "Change the router" permission and `confirm: true`.
 
 [Outage protection](locking.md#lock-check) applies to experimental band and cell locks from every client. FengSui watches for at least 3 minutes, or at least 10 minutes if you set rollback to 10. If an outage is still confirmed then, FengSui tries to restore the previous bands or unlock if those settings are missing. If only a cell was locked, it tries to release only the watched cell lock. Two minutes online keeps the lock. With no WAN reading and the host check off, there is no automatic rollback.
 
-Where the router has experimental writes, FengSui settings → Device has a ready-made prompt. Choose "Copy prompt and start test" and confirm once: FengSui turns on everything the test uses (this switch, "Let agents change the router", and the "Change the router" permission for the agent's token; the writes are on already and need nothing more; "Let agents manage devices' internet access" and its token permission too when the test covers device names, DHCP reservations, filters or the firewall list; SMS too unless you untick it in the confirmation, which sets the agents' SMS access to read and write and their sending to any number) and copies the prompt. Give it to your agent: the prompt is made for this router, naming only the reads and writes FengSui has for it, and the agent tests them step by step (on a Huawei router it also finds the endpoints FengSui does not use with `probe_router_endpoints`) and writes a desensitized report for you to check and post as an issue. "End test" puts those settings back, and while the test is on FengSui reminds you (`AGENT_TEST_STILL_ON`). See [Test with an AI agent](other-routers.md#ai).
+Where the router has experimental writes, FengSui settings → Device has a ready-made prompt. Choose "Copy prompt and start test" and confirm once: FengSui turns on everything the test uses (this switch, and the "Change the router" permission for the token you pick if it lacks it; the writes are on already and need nothing more; "Manage devices' internet access" too when the test covers device names, DHCP reservations, filters or the firewall list; SMS too unless you untick it in the confirmation, which gives the token the SMS permissions and sets "Tokens may send SMS to" to any number) and copies the prompt. Give it to your agent: the prompt is made for this router, naming only the reads and writes FengSui has for it, and the agent tests them step by step (on a Huawei router it also finds the endpoints FengSui does not use with `probe_router_endpoints`) and writes a desensitized report for you to check and post as an issue. "End test" puts those settings back, and while the test is on FengSui reminds you (`AGENT_TEST_STILL_ON`). See [Test with an AI agent](other-routers.md#ai).
 
 ## Security safeguards
 
-- **Token permissions**: A token sees only the tools it may use. Give an agent a token with no permission ticked, and write tools will neither appear nor run.
+- **Give each agent a token of its own, with only the permissions it needs**: SMS texts, USSD answers and device names are written by other people and may carry instructions for an agent. An agent that is fooled still cannot use a permission its token lacks: the tools it does not cover neither appear nor run.
 - **Read-only probing**: `probe_router_endpoints` sends only `GET`s and returns only structure; paths that would change the router and session endpoints are refused.
 - **Redacted by default**: In data returned to agents, only the first 6 digits of the IMEI are kept, only the carrier code of the IMSI is kept, only the first two octets of the WAN address are kept, and cell identifiers and device names are hidden. This lets you send data to cloud models with peace of mind. Each token decides this for itself: choose when you create it, or change **Mask device identifiers** later under FengSui settings → Tokens & AI (turning it off asks once). When a tool returns masked data, the result carries `identifiersMasked: true` and a sentence saying so (`maskingNotice`), so the agent can tell. To let an agent change filters, port forwards or reserved addresses, turn masking off for its token: those changes send back what was read.
 - **Parameter validation**: Band locking only accepts bands supported by the router, and `lock_cell` only locks cells that have already been observed, preventing the model from hallucinating parameters that drop your connection.
@@ -156,4 +158,4 @@ Where the router has experimental writes, FengSui settings → Device has a read
 
 ## REST API and real-time events
 
-Scripts and dashboards can use the same tokens to call the REST API, follow live events (`GET /api/events`) and read Prometheus metrics (`GET /metrics`). The REST API goes by the token's permissions alone; the agent switches above do not apply to it. How to authenticate, the endpoints and what they return are in the [API reference](api.md).
+Scripts and dashboards can use the same tokens to call the REST API, follow live events (`GET /api/events`) and read Prometheus metrics (`GET /metrics`). A token may do the same through REST as through MCP. How to authenticate, the endpoints and what they return are in the [API reference](api.md).

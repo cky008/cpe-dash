@@ -270,7 +270,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("isSupportedProtocolVersion checks supported protocol versions and trim variations", () => {
     const fx = createMockSchedulerFixture();
     try {
-      const server = new FengSuiMcpServer({ allowMutations: true, core: fx.core });
+      const server = new FengSuiMcpServer({ core: fx.core });
       assert.equal(server.isSupportedProtocolVersion(undefined), true);
       assert.equal(server.isSupportedProtocolVersion(""), true);
       assert.equal(server.isSupportedProtocolVersion("2025-06-18"), true);
@@ -290,7 +290,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("handleRawJsonMessage handles parse errors, invalid envelopes, batches, notifications, and unknown methods", async () => {
     const fx = createMockSchedulerFixture();
     try {
-      const server = new FengSuiMcpServer({ allowMutations: true, core: fx.core });
+      const server = new FengSuiMcpServer({ core: fx.core });
 
       // Invalid JSON syntax (-32700)
       const parseErr = (await server.handleRawJsonMessage("{ not valid json")) as JsonRpcErrorResponse;
@@ -399,10 +399,10 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
     }
   });
 
-  it("tools/list switches between allowMutations: true (16 tools) and allowMutations: false (8 tools)", async () => {
+  it("tools/list goes by what the caller may do: 16 tools for everything, 8 for reading", async () => {
     const fx = createMockSchedulerFixture();
     try {
-      const serverRw = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const serverRw = new FengSuiMcpServer({ core: fx.core });
       const toolsRw = serverRw.getToolDefinitions();
       assert.equal(toolsRw.length, 16);
 
@@ -412,8 +412,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
       const listRwPayload = listRw.result as { tools: Array<{ name: string }> };
       assert.equal(listRwPayload.tools.length, 16);
 
-      const serverRo = new FengSuiMcpServer({ core: fx.core, allowMutations: false });
-      const toolsRo = serverRo.getToolDefinitions();
+      const toolsRo = serverRw.getToolDefinitions([]);
       assert.equal(toolsRo.length, 8);
       const toolNames = new Set(toolsRo.map((t) => t.name));
       assert.ok(toolNames.has("get_cpe_telemetry"));
@@ -426,21 +425,23 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
       assert.ok(!toolNames.has("lock_band"));
       assert.ok(!toolNames.has("reboot_cpe"));
 
-      // Invoking a mutating tool on read-only server returns MUTATIONS_DISABLED
-      const mutRes = (await serverRo.handleRawJsonMessage(
+      // Calling a tool by name that the token may not use is refused
+      const mutRes = (await serverRw.handleHttpMessage(
         JSON.stringify({
           jsonrpc: "2.0",
           id: 21,
           method: "tools/call",
           params: { name: "lock_band", arguments: { lteBands: ["B1"], confirm: true } },
-        })
-      )) as JsonRpcSuccessResponse;
+        }),
+        {},
+        { permissions: [] }
+      )).body as JsonRpcSuccessResponse;
       const mutPayload = mutRes.result as {
         isError: boolean;
         structuredContent: { errorCode: string };
       };
       assert.equal(mutPayload.isError, true);
-      assert.equal(mutPayload.structuredContent.errorCode, "MUTATIONS_DISABLED");
+      assert.equal(mutPayload.structuredContent.errorCode, "READ_ONLY_TOKEN");
     } finally {
       fx.cleanup();
     }
@@ -449,7 +450,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("resources/list and resources/read serve telemetry, session, locks, and reject unknown URIs", async () => {
     const fx = createMockSchedulerFixture();
     try {
-      const server = new FengSuiMcpServer({ allowMutations: true, core: fx.core });
+      const server = new FengSuiMcpServer({ core: fx.core });
 
       // Pre-warm cache
       await fx.core.monitor.refreshTelemetry();
@@ -520,7 +521,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("handles internal exception in resources/read producing code -32603", async () => {
     const fx = createMockSchedulerFixture({ throwOnGetCachedTelemetry: true });
     try {
-      const server = new FengSuiMcpServer({ allowMutations: true, core: fx.core });
+      const server = new FengSuiMcpServer({ core: fx.core });
       const res = (await server.handleRawJsonMessage(
         JSON.stringify({
           jsonrpc: "2.0",
@@ -539,7 +540,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("executes every read-only tool: get_cpe_telemetry, query_telemetry_history, list_neighbor_cells, get_cpe_session_status, list_terminal_topology, get_router_settings", async () => {
     const fx = createMockSchedulerFixture();
     try {
-      const server = new FengSuiMcpServer({ allowMutations: true, core: fx.core });
+      const server = new FengSuiMcpServer({ core: fx.core });
 
       // 1. get_cpe_telemetry (refresh: true vs refresh: false)
       const telFresh = (await server.handleRawJsonMessage(
@@ -706,7 +707,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
       },
     });
     try {
-      const server = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const server = new FengSuiMcpServer({ core: fx.core });
 
       // 1. lock_band valid (lteBands + nrBands) and 'all'
       const lb1 = (await server.handleRawJsonMessage(
@@ -1087,7 +1088,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
       loginStateXml: "<response><State>0</State><lockstatus>0</lockstatus><remainwaittime>0</remainwaittime></response>",
     });
     try {
-      const server = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const server = new FengSuiMcpServer({ core: fx.core });
       const res = (await server.handleRawJsonMessage(
         JSON.stringify({
           jsonrpc: "2.0",
@@ -1113,7 +1114,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("handles generic CPE execution error in executeToolCall", async () => {
     const fx = createMockSchedulerFixture();
     try {
-      const server = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const server = new FengSuiMcpServer({ core: fx.core });
       // Force scheduler.lockBands to throw a generic Error
       fx.core.controls.lockBands = async () => {
         throw new Error("Modem baseband hardware fault");
@@ -1163,7 +1164,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("never tells an agent to retry a write the stop cut short in its session", async () => {
     const fx = createMockSchedulerFixture();
     try {
-      const server = new FengSuiMcpServer({ core: fx.core, allowMutations: true });
+      const server = new FengSuiMcpServer({ core: fx.core });
       const call = async (id: number) => {
         const res = (await server.handleRawJsonMessage(
           JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "lock_band", arguments: { lteBands: ["B1"], confirm: true } } })
@@ -1197,7 +1198,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
   it("rejects every invalid multi-write argument before the first write (zero sessions, no partial apply)", async () => {
     const fx = createMockSchedulerFixture();
     try {
-      const server = new FengSuiMcpServer({ allowMutations: true, core: fx.core });
+      const server = new FengSuiMcpServer({ core: fx.core });
 
       // 7. Opus acceptance checks: unlock_rf_locks destructiveHint + pre-session validation on multi-write tools
       const unlockTool = server.getToolDefinitions().find((t) => t.name === "unlock_rf_locks");

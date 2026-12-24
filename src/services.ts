@@ -241,8 +241,8 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
     });
   };
 
-  // AI master switches, self-healing, alerts and SMS behaviour: the console's choice, else `.env`. Every part
-  // reads them per use, so a change in Settings applies at once (see applyBehaviour below)
+  // Agent tests, what tokens may send by SMS, self-healing, alerts and SMS behaviour: the console's choice, else
+  // `.env`. Every part reads them per use, so a change in Settings applies at once (see applyBehaviour below)
   let envBehaviour: BehaviourValues = behaviourFromConfig(config);
   let behaviour: BehaviourValues = resolveBehaviour(envBehaviour, settings.behaviourOverrides);
 

@@ -5,6 +5,7 @@ import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { WRITE_FEATURES, type WriteFeature } from "../src/features.ts";
 import { DeviceAccess } from "../src/device-access.ts";
 import { VERIFIED_FEATURES } from "../src/firmware.ts";
+import type { TokenPermission } from "../src/console-policy.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
 import { AccessControlMcpTools } from "../src/mcp-access-tools.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
@@ -68,10 +69,9 @@ function fixture(cpe: { fetchImpl: typeof fetch; password: string }) {
   contacts.upsert({ phone: "+353830000001", name: "Friend" });
   const server = new FengSuiMcpServer({
     core,
-    allowMutations: true,
     toolProviders: [
-      new AccessControlMcpTools({ core, allowWrites: true }),
-      new SmsMcpTools({ sms, access: "full", sendPolicy: "known", sendLimitPerHour: 10 }),
+      new AccessControlMcpTools({ core }),
+      new SmsMcpTools({ sms, sendPolicy: "known", sendLimitPerHour: 10 }),
     ],
   });
   let id = 0;
@@ -83,6 +83,9 @@ function fixture(cpe: { fetchImpl: typeof fetch; password: string }) {
     core,
     sms,
     rpc,
+    /** The connection instructions a token with these permissions gets. */
+    instructionsFor: async (permissions: ReadonlyArray<TokenPermission>): Promise<string> =>
+      (((await server.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: ++id, method: "initialize", params: { protocolVersion: "2025-06-18" } }), {}, { permissions })).body as JsonRpcSuccessResponse).result as { instructions: string }).instructions,
     tools,
     call,
     /** Leave only these writes on: every other one is turned off for this model, as its owner would in FengSui settings → Device. */
@@ -107,7 +110,7 @@ describe("MCP and experimental writes", () => {
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
       const instructions = async (): Promise<string> => (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
-      const testing = new FengSuiMcpServer({ core: fx.core, allowMutations: true, experimental: { allowed: () => true, change: () => assert.fail("listing cannot change a switch") } });
+      const testing = new FengSuiMcpServer({ core: fx.core, experimental: { allowed: () => true, change: () => assert.fail("listing cannot change a switch") } });
       // Its reports confirm what it was tested with: each of those write tools says it was verified by users
       let tools = await fx.tools();
       const toggle = testing.getToolDefinitions(false).find(tool => tool.name === "set_experimental_write");
@@ -207,6 +210,9 @@ describe("MCP and experimental writes", () => {
       assert.ok(listed.some((t) => t.name === "upsert_contact"));
       const instructions = (await fx.rpc("initialize", { protocolVersion: "2025-06-18" }))["instructions"] as string;
       assert.match(instructions, /open as experimental writes \(smsWrite, bandLock, reboot, reconnect, mobileData, networkMode, operatorSelect, roaming\)[\s\S]*its owner can turn each off[\s\S]*confirm: true/);
+      // A token that may write nothing is not told of them, nor of a tool it does not have
+      for (const permissions of [[], ["sms-read"]] as const) assert.doesNotMatch(await fx.instructionsFor(permissions), /experimental writes|bandLock|send_sms/);
+      assert.match(await fx.instructionsFor(["control"]), /open as experimental writes/);
       // A write FengSui has no implementation of for this model: hidden, and refused by name as such
       const refusal = await fx.call("lock_cell", { rat: "LTE", band: "B1", arfcn: 300, pci: 211, confirm: true });
       assert.deepEqual([refusal["errorCode"], refusal["model"], refusal["feature"]], ["DEVICE_UNVERIFIED_READ_ONLY", MODEL, "cellLock"]);
