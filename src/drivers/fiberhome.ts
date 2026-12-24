@@ -1,23 +1,26 @@
 import crypto from "node:crypto";
 import { CpeControlValidationError } from "../control-error.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../session-errors.ts";
+import type { NetworkMode } from "../cellular.ts";
 import { SectionUnavailableError } from "../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../device-access.ts";
 import type { TemperatureSensor } from "../router-status.ts";
 import type { SmsWireMessage } from "../sms/types.ts";
-import { bandsToList, checkCellLock, checkLockBands, listToBands } from "./bands.ts";
-import { neighbourOf, ratOfChannel } from "./cells.ts";
+import { ALL_LTE_BANDS, bandsToList, checkCellLock, checkLockBands, listToBands } from "./bands.ts";
+import { neighbourOf, ratOf, ratOfChannel } from "./cells.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, signedInElsewhere, wrongPassword } from "./login.ts";
 import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleCellLocks, settleRestart, settleUnlock } from "./readback.ts";
 import { countListed, dateOfParts, settleSmsListing, storedIndices, wireMessage } from "./sms.ts";
 import { cellHasData } from "./snapshot.ts";
-import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
+import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, jsonAnswer, parseJsonText } from "../protocols/transport.ts";
+import { type FormReadBack, type FormsResult, formsInOrder, sendInForms, tookForm } from "./write-forms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverSmsSendOptions, DriverSmsSendOutcome, DriverTelemetry } from "./types.ts";
 import {
   arfcnOf,
   bandOf,
+  channelBandwidthOf,
   counterOf,
   fieldOf,
   identityOf,
@@ -45,8 +48,10 @@ import {
  * sessionid}` to `/api/tmp/FHTOOLAPIS`, each with a fresh `sessionid` from `FHNCAPIS` and the page
  * the router expects as `Referer` (`/login.html` for the login calls, `/main.html` for the others,
  * `/html/content.html` for GETs). `app_get_base_info` reads everything at once: the serving cell is
- * element 0 of the `*_NBR` lists, nearby cells the rest. A band lock and a cell lock cannot both be
- * on: a write that would leave both is refused. The LG6151M locks cells through a list of its own.
+ * element 0 of the `*_NBR` lists, nearby cells the rest (under EN-DC the answer's own PCIs say which).
+ * A band lock and a cell lock cannot both be on: a write that would leave both is refused. A cell lock
+ * is kept in one of three places by firmware (`CELL_FORMS`): the LG6151M has the list; on another model
+ * the places it answers for are read first, and the forms for them go out in turn.
  *
  * SMS is on the web page's own endpoint, `/api/tmp/FHAPIS`, whose requests and answers are AES-128-CBC
  * (the key is the first 16 characters of the request's `sessionid`, the IV fixed, hexadecimal on the
@@ -154,16 +159,21 @@ export function parseFiberhomeSms(answer: unknown): FiberhomeConversation[] {
 
 /**
  * What a send may carry on this router. Its firmware hands the text to a command line between double
- * quotes, so the characters a shell acts on there are refused, and only printable ASCII is sent (the
- * one encoding on record for the call is 8-bit). The check is FengSui's: the router makes none.
+ * quotes, so the characters a shell acts on there are refused, and control characters with them. Any
+ * other text goes out: `smsEncodingOf` names its encoding. The check is FengSui's: the router makes none.
  */
 export function checkFiberhomeSmsText(content: string): void {
-  if (!/^[\x20-\x7e]+$/.test(content)) {
-    throw new CpeControlValidationError("This router's SMS interface is on record for plain English text only (letters, digits and common punctuation): nothing was sent");
+  if (content.length === 0 || /[\p{Cc}\p{Cs}]/u.test(content)) {
+    throw new CpeControlValidationError("This router's SMS interface takes text on one line, without control characters: nothing was sent");
   }
   if (/[`$"\\]/.test(content)) {
     throw new CpeControlValidationError("This router passes an SMS to a command line, so FengSui does not send text with a backquote, a dollar sign, a double quote or a backslash to it: nothing was sent");
   }
+}
+
+/** The encoding `send_msg` names for a text: the text itself goes out as it is either way. */
+function smsEncodingOf(content: string): "GSM_8BIT" | "GSM_UCS2" {
+  return /^[\x20-\x7e]*$/.test(content) ? "GSM_8BIT" : "GSM_UCS2";
 }
 
 /** A conversation's sender as the delete command may be handed it (the router puts it into a command line as well). */
@@ -337,7 +347,11 @@ const PRO_NODES: Readonly<Record<string, string>> = {
   RSRQ: "X_FH_MobileNetwork.RadioSignalParameter.RSRQ",
   BAND: "X_FH_MobileNetwork.RadioSignalParameter.BAND",
   PCI: "X_FH_MobileNetwork.RadioSignalParameter.PCI",
+  NR_Band: "X_FH_MobileNetwork.RadioSignalParameter.NR_Band",
+  NR_PCI: "X_FH_MobileNetwork.RadioSignalParameter.NR_PCI",
   SSB_RSRP: "X_FH_MobileNetwork.RadioSignalParameter.SSB_RSRP",
+  SSB_RSRQ: "X_FH_MobileNetwork.RadioSignalParameter.SSB_RSRQ",
+  SSB_SINR: "X_FH_MobileNetwork.RadioSignalParameter.SSB_SINR",
   CarrierName: "X_FH_MobileNetwork.SIM.1.CarrierName",
   Modem5GTemperature: "X_FH_MobileNetwork.Temperature.Modem5GTemperature",
   Modem4GTemperature: "X_FH_MobileNetwork.Temperature.Modem4GTemperature",
@@ -352,22 +366,74 @@ function milliCelsius(value: unknown): number | null {
 }
 
 /**
- * A Pro reading in FengSui's shape. The nodes name one serving cell: with an SSB RSRP (the 5G NR
- * synchronisation block, TS 38.215) it is the NR one, else the LTE one. The mode, the channel and
- * secondary carriers are not among the nodes on record, so they stay empty.
+ * The secondary carriers of the web page's own table, one row per slot: only a row the router calls
+ * active counts (one that went idle keeps the band and channel it had, an empty slot answers `-`).
  */
-export function parseFiberhomeProTelemetry(raw: Record<string, unknown>): DriverTelemetry {
+const SCC_QUERY = {
+  url: "X_FH_MobileNetwork.NetworkInfo.SCCInfos.",
+  num: 8,
+  node: { sccType: "sccType", sccState: "sccState", sccBand: "sccBand", sccPci: "sccPci", sccArfcn: "sccArfcn", sccDlBandWidth: "sccDlBandWidth" },
+};
+
+/** The rows of a `get_xml_childnode_value` answer; `null` when it is not one. */
+function childRows(answer: unknown): Record<string, unknown>[] | null {
+  const rows = isPlainObject(answer) ? (answer["data"] ?? []) : answer;
+  return Array.isArray(rows) && rows.length <= 32 && rows.every(isPlainObject) ? rows : null;
+}
+
+export function parseFiberhomeCarriers(answer: unknown, serving: { lte: DriverCell | null; nr: DriverCell | null }): DriverCarrier[] {
+  const out: DriverCarrier[] = [];
+  for (const row of childRows(answer) ?? []) {
+    // "actived" is the router's own spelling on some firmware
+    if (!/^activ(?:at)?ed$/i.test(textOf(row["sccState"]) ?? "")) continue;
+    const rat = ratOf(row["sccType"]) ?? ratOfChannel(arfcnOf(row["sccArfcn"], "NR"));
+    if (rat === null) continue;
+    const arfcn = arfcnOf(row["sccArfcn"], rat);
+    const pci = pciOf(row["sccPci"], rat);
+    const band = bandOf(row["sccBand"]);
+    if (band === null && arfcn === null) continue;
+    // A serving cell the table lists as well is not a second carrier
+    const own = rat === "LTE" ? serving.lte : serving.nr;
+    if (own && arfcn !== null && own.arfcn === arfcn && own.pci === pci) continue;
+    out.push({ rat, band, arfcn, pci, bandwidthMhz: channelBandwidthOf(row["sccDlBandWidth"], rat), rsrpDbm: null, rsrqDb: null, rssiDbm: null, sinrDb: null });
+  }
+  return out;
+}
+
+/**
+ * A Pro reading in FengSui's shape. The 5G cell has nodes of its own (`NR_*`, `SSB_*`: the
+ * synchronisation block, TS 38.215) and the plain ones are the LTE cell's: on 5G alone `BAND` is empty
+ * while the others may keep an old LTE cell, so next to a 5G cell an LTE one needs its band and its
+ * RSRP. A `BAND` only 5G has says the plain nodes are the 5G cell's on that firmware. The mode and the
+ * serving channels are not read here, so they stay empty.
+ */
+export function parseFiberhomeProTelemetry(raw: Record<string, unknown>, scc: unknown = null): DriverTelemetry {
   const ssb = rsrpOf(raw["SSB_RSRP"]);
-  const cell: DriverCell = {
+  const band = bandOf(raw["BAND"]);
+  const plain5g = ssb !== null && band !== null && !ALL_LTE_BANDS.includes(band);
+  const nr: DriverCell | null =
+    ssb === null
+      ? null
+      : {
+          ...emptyCell(),
+          band: bandOf(raw["NR_Band"]) ?? (plain5g ? band : null),
+          pci: pciOf(raw["NR_PCI"], "NR") ?? (plain5g ? pciOf(raw["PCI"], "NR") : null),
+          rsrpDbm: ssb,
+          rsrqDb: rsrqOf(raw["SSB_RSRQ"]) ?? (plain5g ? rsrqOf(raw["RSRQ"]) : null),
+          sinrDb: fiberSinr(raw["SSB_SINR"]) ?? (plain5g ? fiberSinr(raw["SINR"]) : null),
+          rssiDbm: plain5g ? rssiOf(raw["RSSI"]) : null,
+        };
+  const lteRsrp = rsrpOf(raw["RSRP"]);
+  const plain: DriverCell = {
     ...emptyCell(),
-    band: bandOf(raw["BAND"]),
-    pci: pciOf(raw["PCI"], ssb !== null ? "NR" : "LTE"),
-    rsrpDbm: ssb ?? rsrpOf(raw["RSRP"]),
+    band,
+    pci: pciOf(raw["PCI"], "LTE"),
+    rsrpDbm: lteRsrp,
     rsrqDb: rsrqOf(raw["RSRQ"]),
     sinrDb: fiberSinr(raw["SINR"]),
     rssiDbm: rssiOf(raw["RSSI"]),
   };
-  const has = cellHasData(cell);
+  const lte = (nr === null || (!plain5g && band !== null && lteRsrp !== null)) && cellHasData(plain) ? plain : null;
   const temps = [milliCelsius(raw["Modem5GTemperature"]), milliCelsius(raw["Modem4GTemperature"])].filter((t): t is number => t !== null);
   const sensors: TemperatureSensor[] = [];
   const t5 = milliCelsius(raw["Modem5GTemperature"]);
@@ -383,9 +449,9 @@ export function parseFiberhomeProTelemetry(raw: Record<string, unknown>): Driver
     operatorName: labelOf(raw["CarrierName"]),
     plmn: null,
     mode: null,
-    lte: has && ssb === null ? cell : null,
-    nr: has && ssb !== null ? cell : null,
-    carriers: [],
+    lte,
+    nr,
+    carriers: parseFiberhomeCarriers(scc, { lte, nr }),
     wan: { connected: null, ipv4: null, ipv6: null, uptimeSec: null },
     traffic:
       monthDown === null && monthUp === null
@@ -440,7 +506,9 @@ class FiberhomeProSession implements DriverSessionHandle {
   }
 
   async telemetry(): Promise<DriverTelemetry> {
-    return parseFiberhomeProTelemetry(await this.#nodes());
+    const raw = await this.#nodes();
+    // A firmware without the table keeps the other readings
+    return parseFiberhomeProTelemetry(raw, await this.#call("get_xml_childnode_value", SCC_QUERY).catch(() => null));
   }
 
   async neighbours(): Promise<DriverNeighbour[]> {
@@ -535,6 +603,22 @@ async function freshSession(http: LanHttp): Promise<string> {
   return sid;
 }
 
+/** What an ended session answers: the word alone, or an object whose `timeout` is set. */
+function endedSession(text: string, answer: unknown): boolean {
+  if (text.trim() === "timeout") return true;
+  const flag = isPlainObject(answer) && Object.hasOwn(answer, "timeout") ? answer["timeout"] : null;
+  return flag === true || flag === "true" || flag === 1 || flag === "1";
+}
+
+/** A reading of the app's by GET; an ended session is named as such, like a call's. */
+async function toolGet(http: LanHttp, method: string): Promise<unknown> {
+  const res = await http.request({ method: "GET", path: TOOL, query: [["ajaxmethod", method]], referer: GET_REFERER });
+  if (endedSession(res.text, null)) throw new CpeApiError("timeout", `${method}: the router ended the session`);
+  const answer = jsonAnswer(res, method);
+  if (endedSession("", answer)) throw new CpeApiError("timeout", `${method}: the router ended the session`);
+  return answer;
+}
+
 /** One call, with a fresh `sessionid` and the page the router expects for it. */
 async function tool(http: LanHttp, method: string, dataObj: Record<string, unknown> | null, sid?: string): Promise<Record<string, unknown>> {
   const sessionid = sid ?? (await freshSession(http));
@@ -604,8 +688,16 @@ export function parseFiberhomeTelemetry(raw: Record<string, unknown>): { telemet
   const rsrqs = nbrList(raw, "RSRQ_NBR");
   const sinrs = nbrList(raw, "SINR_NBR");
   const nrBand = bandOf(raw["NR_Band"]);
-  // Element 0 is the serving cell; under EN-DC the NR leg is the first later element on the NR band
-  const nrLeg = mode === "NSA" ? bands.findIndex((b, i) => i > 0 && bandOf(b) === nrBand && ratOfChannel(arfcnOf(freqs[i], "NR")) === "NR") : -1;
+  // Element 0 is the serving cell; under EN-DC the row with the PCI the answer names for each radio,
+  // and where that names no single row, element 0 and the first later element on the NR band
+  const nrPci = pciOf(raw["NR_PCI"], "NR");
+  const rowOf = (rat: DriverRat, band: number | null, pci: number | null): number => {
+    const rows = pci === null ? [] : freqs.flatMap((f, i) => (ratOfChannel(arfcnOf(f, "NR")) === rat && pciOf(pcis[i], rat) === pci && (band === null || bandOf(bands[i]) === band) ? [i] : []));
+    return rows.length === 1 ? (rows[0] ?? -1) : -1;
+  };
+  const lteRow = mode === "NSA" ? Math.max(rowOf("LTE", bandOf(raw["BAND"]), pciOf(raw["PCI"], "LTE")), 0) : 0;
+  const nrNamed = mode === "NSA" ? rowOf("NR", nrBand, nrPci) : -1;
+  const nrLeg = nrNamed >= 0 ? nrNamed : mode === "NSA" ? bands.findIndex((b, i) => i !== lteRow && bandOf(b) === nrBand && ratOfChannel(arfcnOf(freqs[i], "NR")) === "NR") : -1;
   // The serving cell's link readings (notes library A §4); the transmit powers belong to the NR cell under SA, else to the LTE one
   const primary: Pick<DriverCell, "bandwidthMhz" | "ulBandwidthMhz" | "dlMcs" | "ulMcs" | "cqi" | "mimoLayers" | "puschTxDbm" | "pucchTxDbm"> = {
     bandwidthMhz: mhzOf(raw["DlBandWidth"]),
@@ -625,8 +717,8 @@ export function parseFiberhomeTelemetry(raw: Record<string, unknown>): { telemet
       ...emptyCell(),
       ...primary,
       band: bandOf(raw["BAND"]),
-      arfcn: arfcnOf(freqs[0], "LTE"),
-      pci: pciOf(pcis[0], "LTE"),
+      arfcn: arfcnOf(freqs[lteRow], "LTE"),
+      pci: pciOf(pcis[lteRow], "LTE"),
       cellId: cellGlobalId(raw["ECGI"], plmn),
       tac: identityOf(raw["TAC"], "auto"),
       rsrpDbm: rsrpOf(raw["RSRP"]),
@@ -636,24 +728,25 @@ export function parseFiberhomeTelemetry(raw: Record<string, unknown>): { telemet
       transmissionMode: tm !== null && tm > 0 ? `TM${tm}` : null,
     };
   }
-  if (mode === "SA" || nrLeg > 0) {
+  // The NR leg of EN-DC has readings of its own, so it shows without a row in the lists too
+  if (mode === "SA" || mode === "NSA") {
     const i = mode === "SA" ? 0 : nrLeg;
     nr = {
       ...emptyCell(),
       ...(mode === "SA" ? primary : {}),
       band: nrBand,
       arfcn: arfcnOf(freqs[i], "NR"),
-      pci: pciOf(pcis[i], "NR"),
+      pci: pciOf(pcis[i], "NR") ?? nrPci,
       cellId: mode === "SA" ? cellGlobalId(raw["NCGI"], plmn) : null,
       tac: mode === "SA" ? identityOf(raw["TAC"], "auto") : null,
       rsrpDbm: rsrpOf(raw["SSB_RSRP"]),
-      rsrqDb: rsrqOf(rsrqs[i]),
+      rsrqDb: rsrqOf(rsrqs[i]) ?? rsrqOf(raw["SSB_RSRQ"]),
       sinrDb: fiberSinr(raw["SSB_SINR"]),
     };
   }
   const neighbours: DriverNeighbour[] = [];
-  for (let i = 1; i < freqs.length; i++) {
-    if (i === nrLeg) continue;
+  for (let i = 0; i < freqs.length; i++) {
+    if (i === lteRow || i === nrLeg) continue;
     const rat: DriverRat | null = mode === "SA" ? "NR" : mode === "LTE" ? "LTE" : ratOfChannel(arfcnOf(freqs[i], "NR"));
     const cell = rat ? neighbourOf(rat, { band: bands[i], arfcn: freqs[i], pci: pcis[i], rsrp: rsrps[i], rsrq: rsrqs[i], sinr: textOf(sinrs[i]) === "-30" || textOf(sinrs[i]) === "-20" ? undefined : sinrs[i] }, 10) : null;
     if (cell) neighbours.push(cell);
@@ -684,13 +777,19 @@ export function parseFiberhomeTelemetry(raw: Record<string, unknown>): { telemet
       monthSeconds: null,
       todayBytes: todayOf(counterOf(raw["todayRxBytes"]), counterOf(raw["todayTxBytes"])),
     },
-    temperatureC: temperatureOf(raw["Temperature"]),
+    temperatureC: degreesOf(raw["Temperature"]),
     signalBars: null,
     rrcConnected: textOf(raw["RRCStatus"]) === "1" ? true : textOf(raw["RRCStatus"]) === "0" ? false : null,
     qci: qciOf(raw["QCI"]),
     ulMimoLayers: smallIntOf(raw["UlMimo"], 8),
   };
   return { telemetry, neighbours };
+}
+
+/** The first series' temperature: degrees, on some firmware thousandths of one (no router runs at 1000 °C). */
+function degreesOf(value: unknown): number | null {
+  const raw = numberOf(value);
+  return raw !== null && Math.abs(raw) >= 1000 ? temperatureOf(raw / 1000) : temperatureOf(value);
 }
 
 /** A QoS class: QCI 1–9 and 65–86 (TS 23.203), or a 5QI up to 255 (TS 23.501); `0` is the notes' "none". */
@@ -704,6 +803,11 @@ export function fiberhomeModeOf(network: Record<string, unknown>): DriverNetwork
   const nm = textOf(network["networkMode"]);
   const endc = textOf(network["ENDC"]);
   return nm === "0" ? "lte" : nm === "2" ? "nr_sa" : nm === "3" && endc === "2" ? "nr_nsa" : nm === "3" && endc === "3" ? "auto" : null;
+}
+
+/** The mode as the cellular settings show it: also 3G alone (`networkMode` `4`), which FengSui reads and does not set. */
+function cellularModeOf(network: Record<string, unknown>): NetworkMode | null {
+  return textOf(network["networkMode"]) === "4" ? "wcdma" : fiberhomeModeOf(network);
 }
 
 /** `app_get_airplane`: `airplaneOn` `1` the radio is off (airplane mode), `0` on (notes library A, table 3). */
@@ -727,57 +831,126 @@ function bandListOf(value: unknown): number[] | "all" | null {
   return listToBands(value);
 }
 
-export function parseFiberhomeLockState(bandLock: Record<string, unknown>, cellLock: Record<string, unknown>, network: Record<string, unknown>, listModel: boolean): DriverLockState {
+/** The places a firmware may keep a cell lock in, each written its own way; tried in this order. */
+const CELL_FORMS = ["nodes", "list", "single"] as const;
+type CellForm = (typeof CELL_FORMS)[number];
+
+/** The nodes the router's own page keeps the lock in: a switch, and a table of cells. */
+const LOCK_ENABLE = "X_FH_MobileNetwork.LockCellList.LockEnable";
+const LOCK_CELLS = "X_FH_MobileNetwork.LockCellList.LockCell.";
+
+/** One cell of a lock as a router stores it (`act`: which radio, empty where it does not say). */
+interface StoredCell {
+  act: string;
+  arfcn: string;
+  pci: string;
+  /** The row's number in the page's table, which a delete names. */
+  row: number | null;
+}
+
+/** A place's lock: its switch (`null`: the answer does not say) and its cells, on or off. */
+interface CellPlace {
+  enabled: boolean | null;
+  cells: StoredCell[];
+}
+
+const switchOf = (value: unknown): boolean | null => (textOf(value) === "1" ? true : textOf(value) === "0" ? false : null);
+
+function storedCell(row: Record<string, unknown>): StoredCell {
+  return { act: textOf(row["act"]) ?? "", arfcn: textOf(row["arfcn"]) ?? "", pci: textOf(row["pci"]) ?? "", row: intOf(row["child_node_idx"]) };
+}
+
+function listPlace(answer: Record<string, unknown>): CellPlace {
+  const rows = answer["lock_cell"];
+  return { enabled: switchOf(answer["enable"]), cells: Array.isArray(rows) && rows.length <= 32 && rows.every(isPlainObject) ? rows.map(storedCell) : [] };
+}
+
+function singlePlace(answer: Record<string, unknown>): CellPlace {
+  const act = textOf(answer["LockAct"]);
+  const enabled = switchOf(answer["LockCellEnable"]);
+  const cell = { act: act ?? "", arfcn: textOf(answer["LockArfcn"]) ?? "", pci: textOf(answer["LockPci"]) ?? "", row: null };
+  // A lock that is on and names its cell but not its radio is read as a list's row without one is
+  const unnamed = act === null && enabled === true && cell.arfcn !== "" && cell.arfcn !== "0";
+  return { enabled, cells: act === "1" || act === "2" || unnamed ? [cell] : [] };
+}
+
+/** The same cells in the same order: a radio only one of the two names is not a difference. */
+function sameStoredCells(a: ReadonlyArray<StoredCell>, b: ReadonlyArray<StoredCell>): boolean {
+  const numbers = (cell: StoredCell): string => `${intOf(cell.arfcn) ?? cell.arfcn}/${intOf(cell.pci) ?? cell.pci}`;
+  return a.length === b.length && a.every((cell, i) => {
+    const other = b[i];
+    return other !== undefined && numbers(cell) === numbers(other) && (cell.act === "" || other.act === "" || cell.act === other.act);
+  });
+}
+
+const samePlace = (a: CellPlace, b: CellPlace): boolean => a.enabled === b.enabled && sameStoredCells(a.cells, b.cells);
+
+/** `act`: `1` an LTE cell, `2` a 5G one. */
+const actOf = (rat: DriverRat): string => (rat === "LTE" ? "1" : "2");
+const ratOfAct = (act: string): DriverRat | null => (act === "1" ? "LTE" : act === "2" ? "NR" : null);
+
+/** What a place locks on each radio; `null` where its answer does not say. */
+function cellStatesOf(place: CellPlace): { lteCell: CellLockState | null; nrCell: CellLockState | null } {
+  if (place.enabled === false) return { lteCell: { locked: false }, nrCell: { locked: false } };
+  const first = place.cells[0];
+  if (place.enabled === null || !first) return { lteCell: null, nrCell: null };
+  // By the router's own word where every cell has it (a list may then hold both radios), else by the first channel
+  const named = place.cells.every((cell) => ratOfAct(cell.act) !== null);
+  const channelRat = (cell: StoredCell): DriverRat | null => ratOfAct(cell.act) ?? ratOfChannel(arfcnOf(cell.arfcn, "NR"));
+  const lead = channelRat(first);
+  // An active list with no identifiable radio cannot confirm that either side is unlocked. Do not
+  // silently drop malformed candidates.
+  if (!named && (lead === null || !place.cells.every((cell) => channelRat(cell) === lead || (cell.act === "" && intOf(cell.arfcn) === null)))) return { lteCell: null, nrCell: null };
+  const side = (rat: DriverRat): CellLockState => {
+    const [head, ...rest] = place.cells.filter((cell) => (named ? ratOfAct(cell.act) : lead) === rat).map((cell) => ({ arfcn: intOf(cell.arfcn), pci: pciOf(cell.pci, rat) }));
+    return head ? { locked: true, arfcn: head.arfcn, pci: head.pci, band: null, ...(rest.length > 0 ? { others: rest } : {}) } : { locked: false };
+  };
+  return { lteCell: side("LTE"), nrCell: side("NR") };
+}
+
+/** The lock over every place a router has: the one that holds cells, else unlocked where any says so. */
+function heldPlace(places: ReadonlyMap<CellForm, CellPlace>): CellForm | null {
+  return CELL_FORMS.find((form) => places.get(form)?.enabled === true && (places.get(form)?.cells.length ?? 0) > 0) ?? null;
+}
+
+function lockStateOf(bandLock: Record<string, unknown>, place: CellPlace, network: Record<string, unknown>): DriverLockState {
   const enabled = textOf(bandLock["lockBandEnable"]);
-  let lteCell: CellLockState | null = null;
-  let nrCell: CellLockState | null = null;
-  if (listModel) {
-    const on = textOf(cellLock["enable"]);
-    const rows = cellLock["lock_cell"];
-    const listed = Array.isArray(rows) && rows.length <= 32 && rows.every(isPlainObject) ? rows : [];
-    const first = listed[0];
-    if (on === "0") lteCell = nrCell = { locked: false };
-    else if (on === "1" && first) {
-      const arfcn = intOf(first["arfcn"]);
-      const rat = ratOfChannel(arfcnOf(arfcn, "NR"));
-      // The further cells of a lock on several (the list names channel and PCI, the RAT goes by the first)
-      const others = listed.slice(1).map((cell) => ({ arfcn: intOf(cell["arfcn"]), pci: pciOf(cell["pci"], rat ?? "NR") }));
-      const locked: CellLockState = { locked: true, arfcn, pci: pciOf(first["pci"], rat ?? "NR"), band: null, ...(others.length > 0 ? { others } : {}) };
-      // An active list with no identifiable radio cannot confirm that either
-      // side is unlocked. Do not silently drop malformed candidates.
-      if (rat && others.every(c => c.arfcn === null || ratOfChannel(c.arfcn) === rat)) {
-        lteCell = rat === "LTE" ? locked : { locked: false };
-        nrCell = rat === "NR" ? locked : { locked: false };
-      }
-    }
-  } else {
-    const on = textOf(cellLock["LockCellEnable"]);
-    const act = textOf(cellLock["LockAct"]);
-    if (on === "0") lteCell = nrCell = { locked: false };
-    else if (on === "1" && (act === "1" || act === "2")) {
-      const rat = act === "1" ? "LTE" : "NR";
-      const locked: CellLockState = { locked: true, arfcn: intOf(cellLock["LockArfcn"]), pci: pciOf(cellLock["LockPci"], rat), band: null };
-      lteCell = rat === "LTE" ? locked : { locked: false };
-      nrCell = rat === "NR" ? locked : { locked: false };
-    }
-  }
-  const networkMode = fiberhomeModeOf(network);
   return {
     lteBands: enabled === "0" ? "all" : enabled === "1" ? bandListOf(bandLock["LTELockBAND"]) : null,
     nrBands: enabled === "0" ? "all" : enabled === "1" ? bandListOf(bandLock["NRLockBAND"]) : null,
-    lteCell,
-    nrCell,
-    networkMode,
+    ...cellStatesOf(place),
+    networkMode: fiberhomeModeOf(network),
     supportedLte: null,
     supportedNr: null,
   };
 }
+
+export function parseFiberhomeLockState(bandLock: Record<string, unknown>, cellLock: Record<string, unknown>, network: Record<string, unknown>, listModel: boolean): DriverLockState {
+  return lockStateOf(bandLock, listModel ? listPlace(cellLock) : singlePlace(cellLock), network);
+}
+
+/** A node write's answer: `success` or `result`; anything that says neither is left to the read-back. */
+function checkNodeWrite(answer: unknown, method: string): void {
+  if (!isPlainObject(answer)) return;
+  const success = answer["success"];
+  const result = textOf(answer["result"]);
+  if (success !== false && success !== "false" && success !== "0" && success !== 0 && (result === null || result === "0") && !Object.hasOwn(answer, "ERRORSTATUS")) return;
+  throw new CpeApiError(result !== null && result !== "0" && /^-?\d{1,8}$/.test(result) ? result : "refused", `${method}: the router refused the write`);
+}
+
+/** The command that puts a cell into each place, as the write's record names it. */
+const CELL_COMMANDS: Readonly<Record<CellForm, string>> = { nodes: "add_set_xmlnode", list: "app_set_cell_list", single: "app_set_lockcell" };
+
+/** The router's own page waits this long before it shows a cell lock it has just written. */
+const CELL_LOCK_SHOWS_MS = 800;
 
 class FiberhomeSession implements DriverSessionHandle {
   readonly singleCellSlot = true;
   readonly family = FAMILY;
   readonly #http: LanHttp;
   #base: Record<string, unknown> | null = null;
+  /** The places this router keeps a cell lock in, as last read; found by the session's first reading of the locks. */
+  #places: Map<CellForm, CellPlace> | null = null;
   #open = true;
 
   constructor(http: LanHttp) {
@@ -794,13 +967,13 @@ class FiberhomeSession implements DriverSessionHandle {
 
   async #baseInfo(): Promise<Record<string, unknown>> {
     this.#guard();
-    const answer = await this.#http.getJson(TOOL, { query: [["ajaxmethod", "app_get_base_info"]], referer: GET_REFERER });
+    const answer = await toolGet(this.#http, "app_get_base_info");
     if (!isPlainObject(answer)) throw new CpeAnswerFormatError("app_get_base_info: not an object");
     this.#base = answer;
     return answer;
   }
 
-  /** The LG6151M locks cells through a list; every other model through one cell. */
+  /** The LG6151M locks cells through a list; another model is asked which places it has. */
   async #listModel(): Promise<boolean> {
     const base = this.#base ?? (await this.#baseInfo());
     return textOf(base["modelName"]) === "LG6151M";
@@ -814,11 +987,12 @@ class FiberhomeSession implements DriverSessionHandle {
   async telemetry(): Promise<DriverTelemetry> {
     const read = parseFiberhomeTelemetry(await this.#baseInfo()).telemetry;
     // Airplane mode and the connection ride on the same session; a firmware without a call keeps the other readings
-    const airplane = await this.#http.getJson(TOOL, { query: [["ajaxmethod", "app_get_airplane"]], referer: GET_REFERER }).catch(() => null);
+    const airplane = await toolGet(this.#http, "app_get_airplane").catch(() => null);
     const header = await this.#http.getJson(WEB, { query: [["ajaxmethod", "get_header_info"]], referer: GET_REFERER }).catch(() => null);
     const airplaneMode = fiberhomeAirplaneOf(airplane);
     const connected = fiberhomeConnectedOf(header);
-    const t = connected === null ? read : { ...read, wan: { ...read.wan, connected } };
+    const carriers = parseFiberhomeCarriers(await web(this.#http, "get_xml_childnode_value", SCC_QUERY).catch(() => null), read);
+    const t = { ...read, carriers, ...(connected === null ? {} : { wan: { ...read.wan, connected } }) };
     return airplaneMode === null ? t : { ...t, status: { airplaneMode } };
   }
 
@@ -830,9 +1004,48 @@ class FiberhomeSession implements DriverSessionHandle {
     this.#guard();
     const listModel = await this.#listModel();
     const bandLock = await tool(this.#http, "app_get_lockband", null);
-    const cellLock = await tool(this.#http, listModel ? "app_get_cell_list" : "app_get_lockcell", null);
+    const places = this.#places ? await this.#knownPlaces(this.#places) : await this.#findPlaces(listModel);
+    this.#places = places;
     const network = await tool(this.#http, "app_get_network_info", null);
-    return parseFiberhomeLockState(bandLock, cellLock, network, listModel);
+    // Unlocked where any place says so; an empty list left switched on locks nothing and says nothing
+    const held = heldPlace(places) ?? [...places.keys()].find((form) => places.get(form)?.enabled === false) ?? [...places.keys()][0];
+    return lockStateOf(bandLock, (held && places.get(held)) ?? { enabled: null, cells: [] }, network);
+  }
+
+  async #readPlace(form: CellForm): Promise<CellPlace> {
+    if (form === "list") return listPlace(await tool(this.#http, "app_get_cell_list", null));
+    if (form === "single") return singlePlace(await tool(this.#http, "app_get_lockcell", null));
+    const enabled = switchOf(fieldOf(await web(this.#http, "get_value_by_xmlnode", { LockEnable: LOCK_ENABLE }), "LockEnable"));
+    const rows = childRows(await web(this.#http, "get_xml_childnode_value", { url: LOCK_CELLS, node: { act: "act", arfcn: "arfcn", pci: "pci" } }));
+    if (rows === null) throw new CpeAnswerFormatError("get_xml_childnode_value: not a table of cells");
+    return { enabled, cells: rows.map(storedCell) };
+  }
+
+  /** The places that answer with a lock's switch. A model with none of them is read as the single cell, as its answer stands. */
+  async #findPlaces(listModel: boolean): Promise<Map<CellForm, CellPlace>> {
+    if (listModel) return new Map([["list", await this.#readPlace("list")]]);
+    const found = new Map<CellForm, CellPlace>();
+    let single: { place: CellPlace } | { error: unknown };
+    try {
+      single = { place: await this.#readPlace("single") };
+    } catch (error) {
+      single = { error };
+    }
+    if ("place" in single && single.place.enabled !== null) found.set("single", single.place);
+    for (const form of ["list", "nodes"] as const) {
+      const place = await this.#readPlace(form).catch(() => null);
+      if (place && place.enabled !== null) found.set(form, place);
+    }
+    if (found.size > 0) return found;
+    if ("error" in single) throw single.error;
+    return new Map([["single", single.place]]);
+  }
+
+  /** The same places once more: one that no longer answers fails the reading, so a read-back never goes by the others alone. */
+  async #knownPlaces(known: ReadonlyMap<CellForm, CellPlace>): Promise<Map<CellForm, CellPlace>> {
+    const read = new Map<CellForm, CellPlace>();
+    for (const form of known.keys()) read.set(form, await this.#readPlace(form));
+    return read;
   }
 
   /** A write; the router answers with a status object whose success it does not mark, so it is read back. */
@@ -866,9 +1079,85 @@ class FiberhomeSession implements DriverSessionHandle {
     const t = checkCellLock(target);
     const before = await this.lockState();
     if (before.lteBands !== "all" || before.nrBands !== "all") throw new CpeControlValidationError("This router cannot lock a cell while bands are locked: unlock the bands first");
-    if (await this.#listModel()) await this.#write(check, "app_set_cell_list", { enable: "1", lock_cell: [{ arfcn: String(t.arfcn), pci: String(t.pci) }] });
-    else await this.#write(check, "app_set_lockcell", { LockCellEnable: "1", LockAct: t.rat === "LTE" ? "1" : "2", LockArfcn: String(t.arfcn), LockPci: String(t.pci) });
+    const cell: StoredCell = { act: actOf(t.rat), arfcn: String(t.arfcn), pci: String(t.pci), row: null };
+    const places = this.#places ?? new Map<CellForm, CellPlace>();
+    // A lock that is on says which place this router uses; a place it did not answer for is not written
+    // blind, since nothing could be put back there
+    const held = heldPlace(places);
+    const forms = held ? [held] : CELL_FORMS.filter((form) => places.has(form));
+    const [only] = forms;
+    // The list and the single cell are one request each. The page's table takes several, and what the
+    // first of them took away is put back where a later one fails
+    if (forms.length <= 1 && only !== "nodes") await this.#putCells(check, only ?? "single", { enabled: true, cells: [cell] });
+    else {
+      const sent = await this.#cellLockInForms(check, cell, forms, places);
+      if (sent.took === null) return settleCellLock(check, t, null);
+      // Not taken: the run's own last reading says so, with no time spent on reading every place again
+      if (!sent.took) return settleCellLock(check, t, { ...before, ...cellStatesOf(sent.state) });
+    }
     settleCellLock(check, t, await this.lockState().catch(() => null));
+  }
+
+  /** The cell lock's written forms in turn, each read back in its own place. */
+  async #cellLockInForms(check: WriteCheck, cell: StoredCell, names: ReadonlyArray<CellForm>, places: ReadonlyMap<CellForm, CellPlace>): Promise<FormsResult<CellPlace, CellForm>> {
+    const forms = names.map((name) => {
+      const before = places.get(name) ?? { enabled: null, cells: [] };
+      const own: FormReadBack<CellPlace> = {
+        read: async () => await this.#readPlace(name).catch(() => null),
+        unchanged: (place) => samePlace(place, before),
+        unclear: (place) => place.enabled === null || (place.enabled && place.cells.some((c) => c.arfcn === "" || c.pci === "")),
+        restore: async () => await this.#putCells(check, name, before),
+      };
+      return {
+        name,
+        endpoint: `${FAMILY}:${CELL_COMMANDS[name]}`,
+        send: async () => await this.#putCells(check, name, { enabled: true, cells: [cell] }),
+        took: (place: CellPlace) => samePlace(place, { enabled: true, cells: [cell] }),
+        own,
+      };
+    });
+    const [first] = forms;
+    if (!first) throw new Error("A cell lock needs a place to write it to");
+    return await sendInForms<CellPlace, CellForm>({
+      ...first.own,
+      endpoint: first.endpoint,
+      check,
+      forms: formsInOrder(check, "cell-lock", forms),
+      onForm: tookForm(check, "cell-lock"),
+      settle: { reads: 2, pause: () => this.#http.sleep(CELL_LOCK_SHOWS_MS) },
+    });
+  }
+
+  /** Put a lock into one of the places, as that place is written. */
+  async #putCells(check: WriteCheck, form: CellForm, wanted: CellPlace): Promise<void> {
+    const on = wanted.enabled ? "1" : "0";
+    if (form === "list") return await this.#write(check, "app_set_cell_list", { enable: on, lock_cell: wanted.cells.map(({ act, arfcn, pci }) => ({ ...(act === "" ? {} : { act }), arfcn, pci })) });
+    if (form === "single") {
+      const cell = wanted.cells[0];
+      return await this.#write(check, "app_set_lockcell", { LockCellEnable: on, LockAct: cell?.act ?? "1", LockArfcn: cell?.arfcn ?? "0", LockPci: cell?.pci ?? "" });
+    }
+    // The page's own order: the switch off, the old cells out from the last, the new ones in, the switch on
+    const now = await this.#readPlace("nodes");
+    const rows = now.cells.map((cell) => cell.row).filter((row): row is number => row !== null);
+    if (rows.length !== now.cells.length) throw new CpeAnswerFormatError("get_xml_childnode_value: a cell without its number");
+    if (now.enabled !== false) await this.#switchNodes(check, false);
+    for (const row of rows.sort((a, b) => b - a)) await this.#writeNode(check, "del_xmlnode", { url: LOCK_CELLS, index: row });
+    for (const { act, arfcn, pci } of wanted.cells) await this.#writeNode(check, "add_set_xmlnode", { url: LOCK_CELLS, setNode: { url: { act: "act", arfcn: "arfcn", pci: "pci" }, value: { act, arfcn, pci } } });
+    if (!wanted.enabled) return;
+    // The switch over a table that did not take the cells would leave a lock on nothing
+    if ((await this.#readPlace("nodes")).cells.length !== wanted.cells.length) throw new CpeAnswerFormatError("add_set_xmlnode: the cell is not in the table");
+    await this.#switchNodes(check, true);
+  }
+
+  async #switchNodes(check: WriteCheck, on: boolean): Promise<void> {
+    await this.#writeNode(check, "set_value_by_xmlnode", { url: { LockEnable: LOCK_ENABLE }, value: { LockEnable: on ? "1" : "0" } });
+  }
+
+  /** A write of the web page's own endpoint. */
+  async #writeNode(check: WriteCheck, method: string, dataObj: Record<string, unknown>): Promise<void> {
+    this.#guard();
+    noteSent(check, FAMILY, method);
+    checkNodeWrite(await web(this.#http, method, dataObj), method);
   }
 
   /** Several cells at once: the LG6151M's cell list (`app_set_cell_list`); a model with the single lock refuses before sending. */
@@ -877,33 +1166,46 @@ class FiberhomeSession implements DriverSessionHandle {
     if (!(await this.#listModel())) throw new CpeControlValidationError("This model locks one cell at a time");
     const before = await this.lockState();
     if (before.lteBands !== "all" || before.nrBands !== "all") throw new CpeControlValidationError("This router cannot lock a cell while bands are locked: unlock the bands first");
-    await this.#write(check, "app_set_cell_list", { enable: "1", lock_cell: checked.map((cell) => ({ arfcn: String(cell.arfcn), pci: String(cell.pci) })) });
+    await this.#write(check, "app_set_cell_list", { enable: "1", lock_cell: checked.map((cell) => ({ act: actOf(cell.rat), arfcn: String(cell.arfcn), pci: String(cell.pci) })) });
     settleCellLocks(check, checked, await this.lockState().catch(() => null));
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     const before = await this.lockState();
     const list = await this.#listModel();
-    restore?.recheck(before, list ? undefined : "single-radio");
+    const places = this.#places ?? new Map<CellForm, CellPlace>();
+    // Only the single cell is taken off one radio at a time
+    const held = heldPlace(places);
+    restore?.recheck(before, list || (held !== null && held !== "single") ? undefined : "single-radio");
     const cells = restore?.cells;
     if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
       await this.#write(check, "app_set_lockband", { lockBandEnable: "0", LTELockBAND: "", NRLockBAND: "" });
       acceptedLockStep(check, "lteBands", "nrBands");
     }
-    if (list) {
-      if ((!cells || cells.includes("LTE")) && before.lteCell?.locked !== false || (!cells || cells.includes("NR")) && before.nrCell?.locked !== false) {
-        await this.#write(check, "app_set_cell_list", { enable: "0", lock_cell: [] });
-        acceptedLockStep(check, "lteCell", "nrCell");
+    let wrote = false;
+    for (const form of CELL_FORMS.filter((name) => places.has(name))) {
+      // A firmware may show one lock in several places: taken off in one, it is off in the next
+      const place = wrote ? await this.#readPlace(form).catch(() => places.get(form)) : places.get(form);
+      if (!place || place.enabled === false) continue;
+      const now = cellStatesOf(place);
+      const lte = (!cells || cells.includes("LTE")) && now.lteCell?.locked !== false;
+      const nr = (!cells || cells.includes("NR")) && now.nrCell?.locked !== false;
+      if (!lte && !nr) continue;
+      wrote = true;
+      if (form === "single") {
+        if (lte) {
+          await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "1", LockArfcn: "0", LockPci: "" });
+          acceptedLockStep(check, "lteCell");
+        }
+        if (nr) {
+          await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "2", LockArfcn: "0", LockPci: "" });
+          acceptedLockStep(check, "nrCell");
+        }
+        continue;
       }
-    } else {
-      if ((!cells || cells.includes("LTE")) && before.lteCell?.locked !== false) {
-        await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "1", LockArfcn: "0", LockPci: "" });
-        acceptedLockStep(check, "lteCell");
-      }
-      if ((!cells || cells.includes("NR")) && before.nrCell?.locked !== false) {
-        await this.#write(check, "app_set_lockcell", { LockCellEnable: "0", LockAct: "2", LockArfcn: "0", LockPci: "" });
-        acceptedLockStep(check, "nrCell");
-      }
+      if (form === "list") await this.#putCells(check, "list", { enabled: false, cells: [] });
+      else await this.#switchNodes(check, false);
+      acceptedLockStep(check, "lteCell", "nrCell");
     }
     const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
     if (resetMode) await this.#write(check, "app_set_network_info", { ...MODES.auto });
@@ -918,7 +1220,7 @@ class FiberhomeSession implements DriverSessionHandle {
   readonly cellular: DriverCellular = {
     read: async () => {
       this.#guard();
-      return { networkMode: fiberhomeModeOf(await tool(this.#http, "app_get_network_info", null)) };
+      return { networkMode: cellularModeOf(await tool(this.#http, "app_get_network_info", null)) };
     },
     setNetworkMode: async (mode, check) => {
       const pair = Object.hasOwn(MODES, mode) ? MODES[mode as DriverNetworkMode] : undefined;
@@ -929,7 +1231,7 @@ class FiberhomeSession implements DriverSessionHandle {
     },
     setAirplaneMode: async (enabled, check) => {
       await this.#write(check, "app_set_airplane", { airplaneOn: enabled ? "1" : "0" });
-      const after = fiberhomeAirplaneOf(await this.#http.getJson(TOOL, { query: [["ajaxmethod", "app_get_airplane"]], referer: GET_REFERER }).catch(() => null));
+      const after = fiberhomeAirplaneOf(await toolGet(this.#http, "app_get_airplane").catch(() => null));
       settleCheck(check, after === null ? null : after === enabled);
     },
   };
@@ -963,7 +1265,7 @@ class FiberhomeSession implements DriverSessionHandle {
     const before = new Set((await this.#smsConversations()).flatMap((c) => c.messages).filter(same).map((m) => m.index));
     this.#guard();
     noteSent(check, FAMILY, "send_msg");
-    await web(this.#http, "send_msg", { recv_number: phone, encode_schema: "GSM_8BIT", content });
+    await web(this.#http, "send_msg", { recv_number: phone, encode_schema: smsEncodingOf(content), content });
     options.onAccepted();
     const after = await this.#smsConversations().catch(() => null);
     const stored = after?.flatMap((c) => c.messages).some((m) => same(m) && !before.has(m.index)) === true;
@@ -1051,14 +1353,19 @@ export const fiberhomeProtocol: DriverProtocol = {
     const answer = await tool(http, "app_do_login", { username: credentials.username || "admin", password: credentials.password });
     const result = textOf(answer["login_result"]);
     if (result === "0") return new FiberhomeSession(http);
-    if (result === "1") throw wrongPassword("the router refused the password");
+    if (result === "1") {
+      // Someone is signed in elsewhere: asked once more, without the password, before standing back for them
+      const status = await tool(http, "app_get_login_status", null).catch(() => null);
+      if (textOf(status?.["login_status"]) === "1") throw signedInElsewhere("another administrator is signed in");
+      throw loginUnplaced("the router says someone else is signed in, and its status names no one");
+    }
     if (result === "2") {
       const minutes = numberOf(answer["remaintime"]);
       throw loginLocked("the router has locked its login", minutes !== null && minutes >= 0 ? Math.round(minutes * 60) : null);
     }
-    if (result === "3") throw signedInElsewhere("another administrator is signed in");
-    // The router's policy keeps this administrator out: no other password would get in either
-    if (result === "4") throw loginUnplaced("the router forbids this administrator to sign in");
+    // This administrator is disabled: no other password would get in either
+    if (result === "3") throw loginUnplaced("the router does not let this administrator sign in");
+    if (result === "4") throw wrongPassword("the router refused the user name or password");
     throw loginUnplaced(`login answered ${result ?? "no result"}`);
   },
 };

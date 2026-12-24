@@ -138,6 +138,18 @@ order: 23
 
 感谢 [xxtg666/FiberHome-LG6851F-SMS-Forward](https://github.com/xxtg666/FiberHome-LG6851F-SMS-Forward)：烽燧为烽火 Pro 系列的信号与短信做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
+感谢 [ERDF59/Cmodem-APP](https://github.com/ERDF59/Cmodem-APP)：烽燧为烽火路由器的登录应答、锁小区与短信编码做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager)：烽燧为烽火路由器的锁小区与辅载波做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan)：烽燧为烽火路由器的辅载波与网络制式做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [msojocs/fiberhome-LG6121F-inspection](https://github.com/msojocs/fiberhome-LG6121F-inspection)：烽燧为烽火路由器的路由器各项设置的名字做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 viacairn 在 GitHub 上公开的 LG6851F 客户端：烽燧为烽火路由器的Pro 系列的 5G 读数、锁小区与短信编码做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 Hdyos123 在 GitHub 上公开的 LG6121F 客户端：烽燧为烽火路由器的短信编码做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
 ## 鲲鹏无限
 
 感谢 [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer)：烽燧为鲲鹏无限的已连接设备做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。

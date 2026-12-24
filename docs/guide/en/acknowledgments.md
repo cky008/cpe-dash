@@ -138,6 +138,18 @@ Thanks to [kukume/fiberhome-cpe](https://github.com/kukume/fiberhome-cpe): FengS
 
 Thanks to [xxtg666/FiberHome-LG6851F-SMS-Forward](https://github.com/xxtg666/FiberHome-LG6851F-SMS-Forward): FengSui consulted the interface notes it collects when adding signal readings and SMS for FiberHome's Pro series. FengSui contains none of its code and does not depend on it.
 
+Thanks to [ERDF59/Cmodem-APP](https://github.com/ERDF59/Cmodem-APP): FengSui consulted the interface notes it collects when adding login answers, cell locks and the SMS encoding for FiberHome routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager): FengSui consulted the interface notes it collects when adding cell locks and secondary carriers for FiberHome routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan): FengSui consulted the interface notes it collects when adding secondary carriers and the network mode for FiberHome routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [msojocs/fiberhome-LG6121F-inspection](https://github.com/msojocs/fiberhome-LG6121F-inspection): FengSui consulted the interface notes it collects when adding the names of the router's settings for FiberHome routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to viacairn's public LG6851F client on GitHub: FengSui consulted the interface notes it collects when adding the Pro series' 5G readings, cell locks and the SMS encoding for FiberHome routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to Hdyos123's public LG6121F client on GitHub: FengSui consulted the interface notes it collects when adding the SMS encoding for FiberHome routers. FengSui contains none of its code and does not depend on it.
+
 ## NRadio
 
 Thanks to [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer): FengSui consulted the interface notes it collects when adding connected devices for NRadio. FengSui contains none of its code and does not depend on it.

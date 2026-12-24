@@ -131,7 +131,7 @@ function fiberhomeRouter(opts: { sms?: Conversations; web?: "open" | "forbidden"
     if (body.sessionid !== current) return { text: "timeout" };
     if (body.ajaxmethod === "app_get_login_status") return { json: { login_status: "0", lockstatus: "0", remaintime: "0" } };
     if (body.ajaxmethod === "app_do_login") {
-      if (body.dataObj?.["password"] !== PASSWORD) return { json: { login_result: "1" } };
+      if (body.dataObj?.["password"] !== PASSWORD) return { json: { login_result: "4" } };
       loggedIn = true;
       return { json: { login_result: "0" } };
     }
@@ -189,10 +189,10 @@ describe("fiberhome SMS: the encrypted web endpoint", () => {
     assert.deepEqual(parseFiberhomeSms("nothing"), []);
   });
 
-  it("refuses to hand the router text its command line would act on, or text outside plain ASCII", () => {
-    for (const text of ["On my way", "Code: 482913 (valid 5 min) - don't share!", "a|b;c&d <e> 'f' #g ~h *i"]) checkFiberhomeSmsText(text);
+  it("refuses to hand the router text its command line would act on, or control characters", () => {
+    for (const text of ["On my way", "Code: 482913 (valid 5 min) - don't share!", "a|b;c&d <e> 'f' #g ~h *i", "你好", "café", "emoji \u{1F600}"]) checkFiberhomeSmsText(text);
     for (const text of ["x`id`", "cost $5", 'say "hi"', "back\\slash", "$(reboot)"]) assert.throws(() => checkFiberhomeSmsText(text), /command line/, text);
-    for (const text of ["你好", "café", "line\nbreak", "tab\there", "emoji \u{1F600}"]) assert.throws(() => checkFiberhomeSmsText(text), /plain English text only/, text);
+    for (const text of ["", "line\nbreak", "tab\there", "half \ud83d"]) assert.throws(() => checkFiberhomeSmsText(text), /on one line/, text);
   });
 });
 
@@ -255,7 +255,7 @@ describe("fiberhome SMS: the driver", () => {
     const options = sendOptions();
     const check = newCheck();
     await assert.rejects(client.withSession((s) => smsWritesOf(s).send(FRIEND, "x`reboot`", check, options)), CpeControlValidationError);
-    await assert.rejects(client.withSession((s) => smsWritesOf(s).send(FRIEND, "你好", check, options)), CpeControlValidationError);
+    await assert.rejects(client.withSession((s) => smsWritesOf(s).send(FRIEND, "你好`reboot`", check, options)), CpeControlValidationError);
     assert.deepEqual([state.calls.length, options.accepted, check.endpoints], [0, 0, []]);
   });
 
@@ -341,7 +341,7 @@ describe("fiberhome SMS: through the SMS service", () => {
     try {
       const outcome = await fx.service.send({ phones: [FRIEND], content: "On my way", source: "web" });
       assert.deepEqual([outcome.result.ok, outcome.result.timedOutWaitingStatus], [true, false]);
-      await assert.rejects(fx.service.send({ phones: [FRIEND], content: "马上到", source: "web" }), CpeControlValidationError);
+      await assert.rejects(fx.service.send({ phones: [FRIEND], content: "马上到 $5", source: "web" }), CpeControlValidationError);
       assert.equal(fx.router.state.calls.filter((c) => c.method === "send_msg").length, 1);
     } finally {
       await fx.cleanup();
@@ -499,6 +499,7 @@ describe("fiberhome Pro: the driver", () => {
       "/fh_api/tmp/FHNCAPIS get_device_info",
       "/fh_api/sign/DO_WEB_LOGIN DO_WEB_LOGIN",
       "/fh_api/tmp/FHAPIS get_value_by_xmlnode",
+      "/fh_api/tmp/FHAPIS get_xml_childnode_value",
       "/fh_api/sign/DO_WEB_LOGOUT DO_WEB_LOGOUT",
     ]);
     assert.equal(state.logouts, 1);

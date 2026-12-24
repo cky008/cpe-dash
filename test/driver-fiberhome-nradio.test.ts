@@ -22,8 +22,8 @@ describe("fiberhome: session", () => {
     const { mock, client } = fiberhomeRouter();
     const t = await client.withSession((s) => s.telemetry());
     assert.equal(t?.model, "LG6121F");
-    // Login, the base info, airplane mode and the page's header (same session), logout
-    assert.deepEqual(mock.trail, ["GET /api/tmp/FHNCAPIS", "POST /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHNCAPIS", "POST /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHAPIS", "GET /api/tmp/FHNCAPIS", "POST /api/tmp/FHTOOLAPIS"]);
+    // Login, the base info, airplane mode, the page's header and its table of carriers (same session), logout
+    assert.deepEqual(mock.trail, ["GET /api/tmp/FHNCAPIS", "POST /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHNCAPIS", "POST /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHTOOLAPIS", "GET /api/tmp/FHAPIS", "GET /api/tmp/FHNCAPIS", "POST /api/tmp/FHAPIS", "GET /api/tmp/FHNCAPIS", "POST /api/tmp/FHTOOLAPIS"]);
     assert.equal(mock.requests[5]?.query.get("ajaxmethod"), "app_get_airplane");
     assert.equal(mock.requests[6]?.query.get("ajaxmethod"), "get_header_info");
     assert.equal(mock.requests[4]?.headers["referer"], "http://192.168.8.1/html/content.html");
@@ -49,20 +49,18 @@ describe("fiberhome: session", () => {
     assert.equal((await busy.client.withSessionDetailed((s) => s.telemetry())).status, "yielded");
     const lockedBefore = fiberhomeRouter({ status: { login_status: "0", lockstatus: "1", remaintime: "120" } });
     await assert.rejects(lockedBefore.client.withSession((s) => s.telemetry()), (err: unknown) => err instanceof CpeApiError && err.code === "108007" && err.waitTime === 120);
-    const wrong = fiberhomeRouter({ login: { login_result: "1" } });
+    const wrong = fiberhomeRouter({ login: { login_result: "4" } });
     await assert.rejects(wrong.client.withSession((s) => s.telemetry()), (err: unknown) => err instanceof CpeApiError && err.code === "108006");
     const locked = fiberhomeRouter({ login: { login_result: "2", remaintime: "3" } });
     await assert.rejects(locked.client.withSession((s) => s.telemetry()), (err: unknown) => err instanceof CpeApiError && err.code === "108007" && err.waitTime === 180);
-    const elsewhere = fiberhomeRouter({ login: { login_result: "3" } });
-    assert.equal((await elsewhere.client.withSessionDetailed((s) => s.telemetry())).status, "yielded");
-    const forbidden = fiberhomeRouter({ login: { login_result: "4" } });
+    const forbidden = fiberhomeRouter({ login: { login_result: "3" } });
     await assert.rejects(forbidden.client.withSession((s) => s.telemetry()), (err: unknown) => err instanceof CpeApiError && err.latchesBreaker);
   });
 
   it("reports a session the router ended and answers it cannot read", async () => {
     const { mock, client } = fiberhomeRouter();
     mock.handler = ((inner) => (req) => (req.method === "GET" && req.path === "/api/tmp/FHTOOLAPIS" ? { text: "timeout" } : inner(req)))(mock.handler);
-    await assert.rejects(client.withSession((s) => s.telemetry()), CpeAnswerFormatError);
+    await assert.rejects(client.withSession((s) => s.telemetry()), (err: unknown) => err instanceof CpeApiError && err.code === "timeout");
     const noSid = new LanRouterMock(() => ({ json: {} }));
     const c2 = new DriverCpeClient({ protocol: fiberhomeProtocol, cpeUrl: "http://192.168.8.1", cpePassword: PASSWORD, fetchImpl: noSid.fetchImpl });
     await assert.rejects(c2.withSession((s) => s.telemetry()), /no session id/);
@@ -174,7 +172,7 @@ describe("fiberhome: writes", () => {
         write
       )
     );
-    assert.deepEqual(list.writes, [{ method: "app_set_cell_list", data: { enable: "1", lock_cell: [{ arfcn: "650000", pci: "211" }, { arfcn: "650000", pci: "142" }] } }]);
+    assert.deepEqual(list.writes, [{ method: "app_set_cell_list", data: { enable: "1", lock_cell: [{ act: "2", arfcn: "650000", pci: "211" }, { act: "2", arfcn: "650000", pci: "142" }] } }]);
     assert.equal(write.readback, "match", "both cells read back");
     const single = fiberhomeRouter({ model: "LG6121F" });
     await assert.rejects(single.client.withSession((s) => fullSession(s).setCellLocks([{ rat: "LTE", band: 3, arfcn: 1850, pci: 211, scsKhz: null }], newCheck())), /one cell at a time/);

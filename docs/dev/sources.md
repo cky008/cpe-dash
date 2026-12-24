@@ -1573,3 +1573,47 @@ RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），�
 - 真实型号和固件版本：烽燧里仍叫「Pinsu」。
 
 **还不清楚的**：R200、R200C、R100 的读数是不是在 `data` 里；它们有没有上面这些键；锁小区之后 `mnet_cell_lock_info` 的原始应答。
+
+## 42. 烽火：登录应答、5G 读数、锁小区的三种写法、短信编码与辅载波（2026-12-24）
+
+本节都依据公开资料，未在真机上验证。
+
+只取事实（接口名、节点名、取值、应答格式），没有复制代码或测试数据。
+
+| 项目 | 接口与字段 | 公开资料怎么说 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 登录应答 | `app_do_login` 的 `login_result` | `0` 成功，`1` 别处有人登录，`2` 已锁，`3` 这个管理员被停用，`4` 用户名或密码不对。`1` 之后烽燧再问一次 `app_get_login_status`（不带密码），`login_status` 是 `1` 才让位，否则停下 | ERDF59；同样的含义在网页登录上另见 viacairn |
+| Pro 系列的 5G 小区 | `RadioSignalParameter` 下的 `NR_Band`、`NR_PCI`、`SSB_RSRP`、`SSB_RSRQ`、`SSB_SINR` | 5G 小区有自己的节点；`BAND`、`PCI`、`RSRP` 这些是 4G 的，只连 5G 时 `BAND` 是空的，`PCI` 可能是旧值 | viacairn（LG6851F `RP0112`）；节点名另见 ronglongliu、0dayfa、msojocs |
+| 温度 | `Temperature` | 有的固件给千分之一度。绝对值到 1000 就除以 1000 | LG6121F 网页对 `Modem5GTemperature` 就是除以 1000（msojocs）；`Temperature` 自己没有可引用的公开出处，按数值判断 |
+| 锁小区的行 | `act`、`arfcn`、`pci`，都是文字 | `act`：`1` 是 4G，`2` 是 5G | ERDF59（`app_get_cell_list`）、0dayfa（网页节点） |
+| 短信编码 | `send_msg` 的 `encode_schema` | 不是纯 ASCII 的正文写 `GSM_UCS2`，正文原样放在 `content` 里，不转十六进制 | viacairn；Hdyos123；ERDF59。后两个从码位 1000 起才换，烽燧照 viacairn，非 ASCII 就换 |
+| 会话结束 | GET 的应答 `{"timeout": true}` | 值可能是 `true` 或 `"true"` | ERDF59 |
+| 仅 3G | `networkMode` 为 `4` | 只读出来显示，烽燧不写它 | ronglongliu、ERDF59 |
+| 辅载波 | `get_xml_childnode_value` 读 `X_FH_MobileNetwork.NetworkInfo.SCCInfos.`：`sccType`、`sccState`、`sccBand`、`sccPci`、`sccArfcn`、`sccDlBandWidth` | 状态是 `activated`（有的固件拼成 `actived`）才算在用；停用的行还留着旧的频段；空位是 `-` | 0dayfa、ronglongliu、viacairn；节点名见 msojocs |
+| 5G 的 RSRQ | `SSB_RSRQ` | 列表里没有时才用它。不用 `RSRQ`：只连 5G 时那可能是旧的 4G 读数 | viacairn |
+| 双连接时哪一行是服务小区 | `PCI`、`NR_PCI` 对 `PCI_NBR` | 能对上唯一一行就用那一行，对不上照旧按位置 | viacairn |
+
+**锁小区的三种写法**。先读路由器有哪几处，读不到的那处不写。已经有锁的那处只写那一处；LG6151M 只写列表。其余按下表的顺序，一次一种，每种回读自己那一处；800 毫秒后没看到再读一次。
+
+| 写法 | 发什么 | 出处 |
+| :--- | :--- | :--- |
+| `nodes` | 网页节点 `X_FH_MobileNetwork.LockCellList.`：原来开着就先关 `LockEnable`，用 `del_xmlnode` 从后往前删旧行，`add_set_xmlnode` 加一行，读到这一行后再把 `LockEnable` 写成 `1` | 0dayfa、viacairn、ERDF59（先关、删、加、再开的顺序和 800 毫秒）；节点名在 msojocs 收的 LG6121F 网页文件里 |
+| `list` | `app_set_cell_list`：`enable` 和 `lock_cell` 的行 | 读法 `app_get_cell_list` 见 ERDF59；写法没有可引用的公开出处，沿用烽燧原来给 LG6151M 的写法 |
+| `single` | `app_set_lockcell`：`LockCellEnable`、`LockAct`、`LockArfcn`、`LockPci` | 没有找到公开出处，是烽燧原来的写法，排最后 |
+
+写入记录里：`applied` 是回读看到只锁着这一个小区；`refused` 是路由器回了错误；`no_effect` 是路由器应了，设置没变；`differs` 是设置变成了别的；`restore` 是把写之前的设置写回去。
+
+| 项目 | 提交 | 许可证 |
+| :--- | :--- | :--- |
+| [ERDF59/Cmodem-APP](https://github.com/ERDF59/Cmodem-APP) | `e1089a69ec` | 没有写明 |
+| viacairn 的 LG6851F 客户端 | `df2fb091b4` | Apache-2.0 |
+| [0dayfa/FiberHome-Manager](https://github.com/0dayfa/FiberHome-Manager) | `a6d805c04b` | 自拟条款，限个人和学习使用 |
+| [ronglongliu/cpe-control-lan](https://github.com/ronglongliu/cpe-control-lan) | `7ca2ef757f` | MIT |
+| [msojocs/fiberhome-LG6121F-inspection](https://github.com/msojocs/fiberhome-LG6121F-inspection) | `755c730d64` | 没有写明 |
+| Hdyos123 的 LG6121F 客户端 | `cca1e8a61d` | 没有写明 |
+
+这几个项目可能互相参考过，说法一致不等于各自独立验证过。
+
+**没做的**：Pro 系列的锁频、锁小区、网络制式、飞行模式和发短信（新的写入，另做）；签约速率（AMBR，单位 kbit/s），烽燧还没有放它的地方。
+
+**还不清楚的**：三处锁小区在同一台路由器上是不是同一份设置；LG6151M 的 `/fh_api/` 固件该走哪种登录。
