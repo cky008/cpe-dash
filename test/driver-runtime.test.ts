@@ -7005,11 +7005,15 @@ describe("write gate: another form of a family's interface", () => {
     const access = new DeviceAccess({ family: "fiberhome" });
     access.see("LG6851F", "RP0301");
     assert.equal(access.variant, "pro");
-    assert.deepEqual(features.map((f) => access.writeState(f)), ["not_implemented", "not_implemented", "not_implemented", "enabled"]);
+    assert.deepEqual(features.map((f) => access.writeState(f)), ["enabled", "enabled", "not_implemented", "enabled"]);
     assert.deepEqual([access.readState("neighbors").state, access.readState("sms").state], ["unavailable", "unknown"]);
     assert.equal(access.skips("neighbors"), true);
-    // Taking a lock off needs one of the locks: none here
-    assert.equal(access.actionAccess("unlock_rf_locks"), "unavailable");
+    // Taking a lock off needs one of the locks: the Pro series has one, TP-Link's Deco line none
+    assert.equal(access.actionAccess("unlock_rf_locks"), "experimental");
+    const deco = new DeviceAccess({ family: "tplink" });
+    deco.noteVariant("Deco X50-5G", "deco");
+    deco.see("Deco X50-5G", "1.0");
+    assert.equal(deco.actionAccess("unlock_rf_locks"), "unavailable");
     // The driver found the family's own form on it after all: the family's writes
     access.noteVariant("LG6851F", null);
     assert.equal(access.variant, null);

@@ -10,7 +10,7 @@ import { ALL_LTE_BANDS, bandsToList, checkCellLock, checkLockBands, listToBands 
 import { neighbourOf, ratOf, ratOfChannel } from "./cells.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, signedInElsewhere, wrongPassword } from "./login.ts";
-import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleCellLocks, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, noteSent, sameBands, settleBandLock, settleCellLock, settleCellLocks, settleRestart, settleUnlock } from "./readback.ts";
 import { countListed, dateOfParts, settleSmsListing, storedIndices, wireMessage } from "./sms.ts";
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
@@ -67,11 +67,12 @@ import {
  * random characters before the hexadecimal, an answer with six characters before it. The token is
  * the one `is_encrypt` hands out under the series' fixed RSA key (`FIBERHOME_PRO_RSA_KEY`), else the
  * one on record (`FIBERHOME_PRO_TOKEN`); the key is tried on a login-free call before any password
- * goes out, and a firmware whose key neither opens gets no password at all. On record for
- * it: the signal, temperature and traffic nodes, SMS listing and marking read; nothing about locks,
- * reboot, or sending and deleting SMS. Its identification says `variant: "pro"`, so the write gate
- * goes by the Pro series' facts (`ROUTER_FAMILY_FACTS.fiberhome.variants`) and offers none of those;
- * its session refuses them as well, should one reach it.
+ * goes out, and a firmware whose key neither opens gets no password at all. FengSui reads its signal,
+ * temperature and traffic nodes, lists SMS and marks it read, and writes the locks, the network mode and airplane mode by the
+ * nodes its own page writes (`PRO_SETTINGS`), read back by the same nodes. Its identification says
+ * `variant: "pro"`, so the write gate goes by the Pro series' facts
+ * (`ROUTER_FAMILY_FACTS.fiberhome.variants`) and offers nothing else; its session refuses the rest as
+ * well, should it get there.
  */
 
 const FAMILY = "fiberhome" as const;
@@ -357,7 +358,32 @@ const PRO_NODES: Readonly<Record<string, string>> = {
   Modem4GTemperature: "X_FH_MobileNetwork.Temperature.Modem4GTemperature",
   MonthTxBytes: "X_FH_MobileNetwork.TrafficStats.MonthTxBytes",
   MonthRxBytes: "X_FH_MobileNetwork.TrafficStats.MonthRxBytes",
+  airplaneOn: "X_FH_MobileNetwork.NetworkSettings.airplan_on",
+  // WAN device 1 is the cellular connection, 2 the Ethernet port
+  ConnectionStatus: "WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ConnectionStatus",
+  CurrentWANDevice: "DeviceInfo.X_FH_CurrentWANDevice",
 };
+
+/** TR-098's words for a connection that is not up (`ConnectionStatus`); any other word says nothing. */
+const PRO_WAN_DOWN: ReadonlySet<string> = new Set(["Unconfigured", "Connecting", "Authenticating", "PendingDisconnect", "Disconnecting", "Disconneting", "Disconnected"]);
+
+/** Whether the cellular connection is up; `null` where the cable carries the traffic, so its word is not about being online. */
+function proConnectedOf(raw: Record<string, unknown>): boolean | null {
+  const status = textOf(raw["ConnectionStatus"]);
+  if (status === "Connected") return true;
+  if (status === null || !PRO_WAN_DOWN.has(status) || textOf(raw["CurrentWANDevice"])?.includes("WANDevice.2.")) return null;
+  return false;
+}
+
+/** The nodes the Pro page keeps the locks and the network mode in, by the name `lockStateOf` reads each. */
+const PRO_SETTINGS = {
+  LockEnable: "X_FH_MobileNetwork.LockCellList.LockEnable",
+  lockBandEnable: "X_FH_MobileNetwork.NetworkSettings.LockBandEnable",
+  LTELockBAND: "X_FH_MobileNetwork.NetworkSettings.LTELockBAND",
+  NRLockBAND: "X_FH_MobileNetwork.NetworkSettings.NRLockBAND",
+  networkMode: "X_FH_MobileNetwork.NetworkSettings.NetworkMode",
+  ENDC: "X_FH_MobileNetwork.NetworkSettings.ENDC",
+} as const;
 
 /** A temperature the Pro nodes give in thousandths of a degree. */
 function milliCelsius(value: unknown): number | null {
@@ -442,7 +468,9 @@ export function parseFiberhomeProTelemetry(raw: Record<string, unknown>, scc: un
   if (t5 !== null) sensors.push({ kind: "modem_5g", name: null, celsius: t5 });
   const monthDown = counterOf(raw["MonthRxBytes"]);
   const monthUp = counterOf(raw["MonthTxBytes"]);
+  const airplaneMode = fiberhomeAirplaneOf(raw);
   return {
+    ...(airplaneMode === null ? {} : { status: { airplaneMode } }),
     model: labelOf(raw["ModelName"]),
     softwareVersion: labelOf(raw["SoftwareVersion"]),
     hardwareVersion: labelOf(raw["HardwareVersion"]),
@@ -452,7 +480,7 @@ export function parseFiberhomeProTelemetry(raw: Record<string, unknown>, scc: un
     lte,
     nr,
     carriers: parseFiberhomeCarriers(scc, { lte, nr }),
-    wan: { connected: null, ipv4: null, ipv6: null, uptimeSec: null },
+    wan: { connected: proConnectedOf(raw), ipv4: null, ipv6: null, uptimeSec: null },
     traffic:
       monthDown === null && monthUp === null
         ? null
@@ -463,12 +491,13 @@ export function parseFiberhomeProTelemetry(raw: Record<string, unknown>, scc: un
   };
 }
 
-/** What the Pro series has no record of: refused in its session, before anything is sent. */
-function proNotOnRecord(what: string): CpeControlValidationError {
-  return new CpeControlValidationError(`This FiberHome Pro router's interface has no record of how to ${what}, so FengSui does not do it here; nothing was sent`);
+/** What FengSui has not built for the Pro series: refused in its session, before anything is sent. */
+function proNotBuilt(what: string): CpeControlValidationError {
+  return new CpeControlValidationError(`FengSui cannot ${what} a FiberHome Pro router yet; nothing was sent`);
 }
 
 class FiberhomeProSession implements DriverSessionHandle {
+  readonly singleCellSlot = true;
   readonly family = FAMILY;
   readonly #http: LanHttp;
   readonly #cipher: ProCipher;
@@ -516,24 +545,137 @@ class FiberhomeProSession implements DriverSessionHandle {
     throw new SectionUnavailableError("The nearby-cell list", null);
   }
 
+  /** The settings the locks and the mode are kept in, one request; the names the first series' own answers use. */
+  async #settings(): Promise<Record<string, unknown>> {
+    const answer = await this.#call("get_value_by_xmlnode", { ...PRO_SETTINGS });
+    if (!isPlainObject(answer)) throw new CpeAnswerFormatError("get_value_by_xmlnode: not an object");
+    return answer;
+  }
+
   async lockState(): Promise<DriverLockState> {
-    throw proNotOnRecord("read its locks");
+    const settings = await this.#settings();
+    const enabled = switchOf(settings["LockEnable"]);
+    // Cells left in the table with its switch off lock nothing
+    return lockStateOf(settings, { enabled, cells: enabled === true ? await readCellRows((method, data) => this.#call(method, data)) : [] }, settings);
   }
 
-  async setBandLock(): Promise<void> {
-    throw proNotOnRecord("lock bands");
+  /** A write of the page's own endpoint: once, its answer checked for a refusal; whether it took is the read-back's to say. */
+  async #write(check: WriteCheck, method: string, dataObj: Record<string, unknown>): Promise<void> {
+    this.#guard();
+    noteSent(check, FAMILY, method);
+    checkNodeWrite(await this.#call(method, dataObj), method);
   }
 
-  async setCellLock(): Promise<void> {
-    throw proNotOnRecord("lock a cell");
+  /** Read back after a write, a second time where the setting does not show yet; nothing is sent again. */
+  async #readBack<T>(read: () => Promise<T | null>, shows: (state: T) => boolean): Promise<T | null> {
+    const first = await read().catch(() => null);
+    if (first !== null && shows(first)) return first;
+    await this.#http.sleep(NODE_SHOWS_MS);
+    return await read().catch(() => null);
   }
 
-  async unlockAll(): Promise<void> {
-    throw proNotOnRecord("take its locks off");
+  /** The page's band lock: a switch and a list for each radio, written together. */
+  async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
+    const before = await this.lockState();
+    target.restore?.recheck(before);
+    const { lte, nr } = bandsToLock(target, before);
+    if (!target.keepLte || target.nr !== null) {
+      if (lte === "all" && nr === "all") await this.#bandsOff(check);
+      else {
+        await this.#write(check, "set_value_by_xmlnode", {
+          url: { enable: PRO_SETTINGS.lockBandEnable, band4: PRO_SETTINGS.LTELockBAND, band5: PRO_SETTINGS.NRLockBAND },
+          value: { enable: "1", band4: lte === "all" ? "" : bandsToList(lte, ","), band5: nr === "all" ? "" : bandsToList(nr, ",") },
+        });
+      }
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
+    if (target.networkMode !== null) await this.#writeMode(check, target.networkMode);
+    const wanted = { lte, nr: target.nr === null ? null : nr, networkMode: target.networkMode };
+    const shows = (state: DriverLockState): boolean =>
+      sameBands(lte, state.lteBands) === true && (wanted.nr === null || sameBands(wanted.nr, state.nrBands) === true) && (wanted.networkMode === null || state.networkMode === wanted.networkMode);
+    settleBandLock(check, wanted, await this.#readBack(() => this.lockState(), shows));
+  }
+
+  /** The mode and how 5G attaches, together as the page writes them: one alone would leave the other as it was. */
+  async #writeMode(check: WriteCheck, mode: DriverNetworkMode): Promise<void> {
+    const { networkMode, ENDC } = MODES[mode];
+    await this.#write(check, "set_value_by_xmlnode", { url: { NetworkMode: PRO_SETTINGS.networkMode, ENDC: PRO_SETTINGS.ENDC }, value: { NetworkMode: networkMode, ENDC } });
+  }
+
+  /** The cellular settings the page keeps as nodes, each read back by its node. */
+  readonly cellular: DriverCellular = {
+    read: async () => ({ networkMode: cellularModeOf(await this.#settings()) }),
+    setNetworkMode: async (mode, check) => {
+      if (!Object.hasOwn(MODES, mode)) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
+      await this.#writeMode(check, mode as DriverNetworkMode);
+      const after = await this.#readBack(() => this.#settings(), (settings) => fiberhomeModeOf(settings) === mode);
+      settleCheck(check, after === null ? null : fiberhomeModeOf(after) === mode);
+    },
+    setAirplaneMode: async (enabled, check) => {
+      await this.#write(check, "set_single_by_xmlnode", { url: PRO_NODES["airplaneOn"], value: enabled ? "1" : "0" });
+      const read = async (): Promise<boolean | null> => fiberhomeAirplaneOf(await this.#call("get_value_by_xmlnode", { airplaneOn: PRO_NODES["airplaneOn"] }));
+      const after = await this.#readBack(read, (on) => on === enabled);
+      settleCheck(check, after === null ? null : after === enabled);
+    },
+  };
+
+  /** The switch alone, as the page does it: the lists stay for the next lock. */
+  async #bandsOff(check: WriteCheck): Promise<void> {
+    await this.#write(check, "set_value_by_xmlnode", { url: { enable: PRO_SETTINGS.lockBandEnable }, value: { enable: "0" } });
+  }
+
+  /** The page's table of cells and its switch, as they stand (a table left behind by a lock that is off included). */
+  async #cellPlace(): Promise<CellPlace> {
+    const enabled = switchOf(fieldOf(await this.#call("get_value_by_xmlnode", { LockEnable: LOCK_ENABLE }), "LockEnable"));
+    return { enabled, cells: await readCellRows((method, data) => this.#call(method, data)) };
+  }
+
+  /**
+   * The page's table of cells. The records write a row's numbers as text or as numbers, so both forms go
+   * out in turn. An answer says nothing about whether the lock took: only the read-back does.
+   */
+  async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
+    const t = checkCellLock(target);
+    const before = await this.lockState();
+    if (before.lteBands !== "all" || before.nrBands !== "all") throw new CpeControlValidationError("This router cannot lock a cell while bands are locked: unlock the bands first");
+    const stood = await this.#cellPlace();
+    const wanted: CellPlace = { enabled: true, cells: [{ act: actOf(t.rat), arfcn: String(t.arfcn), pci: String(t.pci), row: null }] };
+    const put = (place: CellPlace, form?: RowForm): Promise<void> => putCellRows(() => this.#cellPlace(), (method, data) => this.#write(check, method, data), place, form);
+    const sent = await sendInForms<CellPlace, RowForm>({
+      endpoint: `${FAMILY}:add_set_xmlnode`,
+      check,
+      forms: formsInOrder(check, "pro-cell-lock", (["text", "number"] as const).map((name) => ({ name, send: () => put(wanted, name), took: (place: CellPlace) => samePlace(place, wanted) }))),
+      onForm: tookForm(check, "pro-cell-lock"),
+      read: () => this.#cellPlace().catch(() => null),
+      unchanged: (place) => samePlace(place, stood),
+      unclear: (place) => place.enabled === null || (place.enabled && place.cells.some((cell) => cell.arfcn === "" || cell.pci === "")),
+      restore: () => put(stood),
+      settle: { reads: 2, pause: () => this.#http.sleep(NODE_SHOWS_MS) },
+    });
+    settleCellLock(check, t, sent.took === null ? null : { ...before, ...cellStatesOf(sent.state) });
+  }
+
+  async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
+    const before = await this.lockState();
+    restore?.recheck(before);
+    const cells = restore?.cells;
+    if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
+      await this.#bandsOff(check);
+      acceptedLockStep(check, "lteBands", "nrBands");
+    }
+    // One switch for the cells of both radios
+    if ((["LTE", "NR"] as const).some((rat) => (!cells || cells.includes(rat)) && (rat === "LTE" ? before.lteCell : before.nrCell)?.locked !== false)) {
+      await this.#write(check, "set_value_by_xmlnode", cellSwitch(false));
+      acceptedLockStep(check, "lteCell", "nrCell");
+    }
+    const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
+    if (resetMode) await this.#writeMode(check, "auto");
+    const off = (state: DriverLockState): boolean => (cells !== undefined || (state.lteBands === "all" && state.nrBands === "all" && (!resetMode || state.networkMode === "auto"))) && state.lteCell?.locked === false && state.nrCell?.locked === false;
+    settleUnlock(check, await this.#readBack(() => this.lockState(), off), { nr: true, mode: resetMode, cells });
   }
 
   async reboot(): Promise<void> {
-    throw proNotOnRecord("reboot it");
+    throw proNotBuilt("reboot");
   }
 
   /** SMS as the Pro page reads it: the listing and marking read are on record; sending and deleting are not. */
@@ -860,6 +1002,37 @@ function storedCell(row: Record<string, unknown>): StoredCell {
   return { act: textOf(row["act"]) ?? "", arfcn: textOf(row["arfcn"]) ?? "", pci: textOf(row["pci"]) ?? "", row: intOf(row["child_node_idx"]) };
 }
 
+/** The rows of the page's table of cells, asked through a session's own call of the page's endpoint. */
+async function readCellRows(call: (method: string, dataObj: Record<string, unknown>) => Promise<unknown>): Promise<StoredCell[]> {
+  const rows = childRows(await call("get_xml_childnode_value", { url: LOCK_CELLS, node: { act: "act", arfcn: "arfcn", pci: "pci" } }));
+  if (rows === null) throw new CpeAnswerFormatError("get_xml_childnode_value: not a table of cells");
+  return rows.map(storedCell);
+}
+
+/** The switch of the page's table of cells, as `set_value_by_xmlnode` takes it. */
+const cellSwitch = (on: boolean): Record<string, unknown> => ({ url: { LockEnable: LOCK_ENABLE }, value: { LockEnable: on ? "1" : "0" } });
+
+/** How a request writes the numbers of a table's row: as text, or as numbers (the channel and the PCI). */
+type RowForm = "text" | "number";
+
+/**
+ * Put a lock into the page's table of cells, in the page's own order: the switch off, the old cells out
+ * from the last, the new ones in, the switch on.
+ */
+async function putCellRows(read: () => Promise<CellPlace>, write: (method: string, dataObj: Record<string, unknown>) => Promise<void>, wanted: CellPlace, form: RowForm = "text"): Promise<void> {
+  const now = await read();
+  const rows = now.cells.map((cell) => cell.row).filter((row): row is number => row !== null);
+  if (rows.length !== now.cells.length) throw new CpeAnswerFormatError("get_xml_childnode_value: a cell without its number");
+  if (now.enabled !== false) await write("set_value_by_xmlnode", cellSwitch(false));
+  for (const row of rows.sort((a, b) => b - a)) await write("del_xmlnode", { url: LOCK_CELLS, index: row });
+  const written = (text: string): string | number => (form === "number" ? (intOf(text) ?? text) : text);
+  for (const { act, arfcn, pci } of wanted.cells) await write("add_set_xmlnode", { url: LOCK_CELLS, setNode: { url: { act: "act", arfcn: "arfcn", pci: "pci" }, value: { act, arfcn: written(arfcn), pci: written(pci) } } });
+  if (!wanted.enabled) return;
+  // The switch over a table that did not take the cells would leave a lock on nothing
+  if ((await read()).cells.length !== wanted.cells.length) throw new CpeAnswerFormatError("add_set_xmlnode: the cell is not in the table");
+  await write("set_value_by_xmlnode", cellSwitch(true));
+}
+
 function listPlace(answer: Record<string, unknown>): CellPlace {
   const rows = answer["lock_cell"];
   return { enabled: switchOf(answer["enable"]), cells: Array.isArray(rows) && rows.length <= 32 && rows.every(isPlainObject) ? rows.map(storedCell) : [] };
@@ -929,6 +1102,15 @@ export function parseFiberhomeLockState(bandLock: Record<string, unknown>, cellL
   return lockStateOf(bandLock, listModel ? listPlace(cellLock) : singlePlace(cellLock), network);
 }
 
+/** The bands of both radios a lock writes, checked before anything is sent: both series take them in one request. */
+function bandsToLock(target: DriverBandLockTarget, before: DriverLockState): { lte: number[] | "all"; nr: number[] | "all" } {
+  if (before.lteCell?.locked === true || before.nrCell?.locked === true) throw new CpeControlValidationError("This router cannot lock bands while a cell is locked: unlock the cell first");
+  const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
+  const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, null);
+  if (nr === null) throw new CpeControlValidationError("The router did not say which NR bands are locked: choose the NR bands too");
+  return { lte, nr };
+}
+
 /** A node write's answer: `success` or `result`; anything that says neither is left to the read-back. */
 function checkNodeWrite(answer: unknown, method: string): void {
   if (!isPlainObject(answer)) return;
@@ -941,8 +1123,8 @@ function checkNodeWrite(answer: unknown, method: string): void {
 /** The command that puts a cell into each place, as the write's record names it. */
 const CELL_COMMANDS: Readonly<Record<CellForm, string>> = { nodes: "add_set_xmlnode", list: "app_set_cell_list", single: "app_set_lockcell" };
 
-/** The router's own page waits this long before it shows a cell lock it has just written. */
-const CELL_LOCK_SHOWS_MS = 800;
+/** The router's own page waits this long before it shows a cell lock it has just written; a Pro router may lag as much with any node. */
+const NODE_SHOWS_MS = 800;
 
 class FiberhomeSession implements DriverSessionHandle {
   readonly singleCellSlot = true;
@@ -1016,9 +1198,7 @@ class FiberhomeSession implements DriverSessionHandle {
     if (form === "list") return listPlace(await tool(this.#http, "app_get_cell_list", null));
     if (form === "single") return singlePlace(await tool(this.#http, "app_get_lockcell", null));
     const enabled = switchOf(fieldOf(await web(this.#http, "get_value_by_xmlnode", { LockEnable: LOCK_ENABLE }), "LockEnable"));
-    const rows = childRows(await web(this.#http, "get_xml_childnode_value", { url: LOCK_CELLS, node: { act: "act", arfcn: "arfcn", pci: "pci" } }));
-    if (rows === null) throw new CpeAnswerFormatError("get_xml_childnode_value: not a table of cells");
-    return { enabled, cells: rows.map(storedCell) };
+    return { enabled, cells: await readCellRows((method, data) => web(this.#http, method, data)) };
   }
 
   /** The places that answer with a lock's switch. A model with none of them is read as the single cell, as its answer stands. */
@@ -1058,10 +1238,7 @@ class FiberhomeSession implements DriverSessionHandle {
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     const before = await this.lockState();
     target.restore?.recheck(before);
-    if (before.lteCell?.locked === true || before.nrCell?.locked === true) throw new CpeControlValidationError("This router cannot lock bands while a cell is locked: unlock the cell first");
-    const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
-    const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, null);
-    if (nr === null) throw new CpeControlValidationError("The router did not say which NR bands are locked: choose the NR bands too");
+    const { lte, nr } = bandsToLock(target, before);
     const none = lte === "all" && nr === "all";
     if (!target.keepLte || target.nr !== null) {
       await this.#write(check, "app_set_lockband", {
@@ -1124,7 +1301,7 @@ class FiberhomeSession implements DriverSessionHandle {
       check,
       forms: formsInOrder(check, "cell-lock", forms),
       onForm: tookForm(check, "cell-lock"),
-      settle: { reads: 2, pause: () => this.#http.sleep(CELL_LOCK_SHOWS_MS) },
+      settle: { reads: 2, pause: () => this.#http.sleep(NODE_SHOWS_MS) },
     });
   }
 
@@ -1136,21 +1313,11 @@ class FiberhomeSession implements DriverSessionHandle {
       const cell = wanted.cells[0];
       return await this.#write(check, "app_set_lockcell", { LockCellEnable: on, LockAct: cell?.act ?? "1", LockArfcn: cell?.arfcn ?? "0", LockPci: cell?.pci ?? "" });
     }
-    // The page's own order: the switch off, the old cells out from the last, the new ones in, the switch on
-    const now = await this.#readPlace("nodes");
-    const rows = now.cells.map((cell) => cell.row).filter((row): row is number => row !== null);
-    if (rows.length !== now.cells.length) throw new CpeAnswerFormatError("get_xml_childnode_value: a cell without its number");
-    if (now.enabled !== false) await this.#switchNodes(check, false);
-    for (const row of rows.sort((a, b) => b - a)) await this.#writeNode(check, "del_xmlnode", { url: LOCK_CELLS, index: row });
-    for (const { act, arfcn, pci } of wanted.cells) await this.#writeNode(check, "add_set_xmlnode", { url: LOCK_CELLS, setNode: { url: { act: "act", arfcn: "arfcn", pci: "pci" }, value: { act, arfcn, pci } } });
-    if (!wanted.enabled) return;
-    // The switch over a table that did not take the cells would leave a lock on nothing
-    if ((await this.#readPlace("nodes")).cells.length !== wanted.cells.length) throw new CpeAnswerFormatError("add_set_xmlnode: the cell is not in the table");
-    await this.#switchNodes(check, true);
+    await putCellRows(() => this.#readPlace("nodes"), (method, data) => this.#writeNode(check, method, data), wanted);
   }
 
   async #switchNodes(check: WriteCheck, on: boolean): Promise<void> {
-    await this.#writeNode(check, "set_value_by_xmlnode", { url: { LockEnable: LOCK_ENABLE }, value: { LockEnable: on ? "1" : "0" } });
+    await this.#writeNode(check, "set_value_by_xmlnode", cellSwitch(on));
   }
 
   /** A write of the web page's own endpoint. */

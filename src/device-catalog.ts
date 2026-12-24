@@ -705,8 +705,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     family: "fiberhome",
     variant: "pro",
     features: [],
-    zh: "这是烽火的 Pro 系列：同一套网页接口换了路径（`/fh_api/`）和加密密钥，连接时烽燧会自己认出来。烽燧在它上面读信号（4G 和 5G 的服务小区、辅载波）、本月流量和短信，能把短信标为已读；附近的基站、锁频段、锁小区和重启在它的接口资料里没有，烽燧在这里不做",
-    en: "FiberHome's Pro series: the same web interface under another path (`/fh_api/`) with another encryption key, which FengSui recognises when it connects. FengSui reads its signal (the 4G and 5G serving cells and the secondary carriers), this month's traffic and SMS there, and can mark messages read; nearby cells, band lock, cell lock and reboot are not in its interface notes, so FengSui does not do them here",
+    zh: "这是烽火的 Pro 系列：同一套网页接口换了路径（`/fh_api/`）和加密密钥，连接时烽燧会自己认出来。烽燧在它上面读信号（4G 和 5G 的服务小区、辅载波）、本月流量和短信，能把短信标为已读，也能锁频段、锁小区、改网络制式和开关飞行模式。这四项依据公开资料，未在真机上验证。附近的基站和重启，烽燧在它上面还没有做",
+    en: "FiberHome's Pro series: the same web interface under another path (`/fh_api/`) with another encryption key, which FengSui recognises when it connects. FengSui reads its signal (the 4G and 5G serving cells and the secondary carriers), this month's traffic and SMS there, can mark messages read, can lock bands and a cell, and can change the network mode and airplane mode. These four writes follow public records and have not been verified on a real router. Nearby cells and reboot are not built for it yet",
   },
   {
     family: "fiberhome",

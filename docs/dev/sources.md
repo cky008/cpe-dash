@@ -821,7 +821,7 @@ final-4 只读审核（`audits.md` 第 21 节）之后的修复里新用到的�
 查过没找到的：
 
 - **品速**：资料 A（`pinsu-protocol-spec.md` 第 134–276 行）的 `mgdb` 键与动作里没有拨号或联网状态；资料 B 的 `http.cgi` 写法（`cmd 2` 有 `wan_ip`）不是烽燧的品速驱动用的接口（18.11）；公开项目里查到的 `mixingh/r200` 是刷入 shell 工具的程序，没有接口资料。所以品速上回退与重拨不起作用：型号清单里记一条说明（生成到「支持的设备」与「烽燧设置 → 设备」），控制抽屉的锁频段、锁小区与蜂窝设置的确认框按这台路由器最近一次读数里有没有联网状态写明「不会自动改回」（不分品牌，读不到新增请求的个别固件同样适用）。
-- **烽火 Pro 系列**：它的 TR-069 节点（`get_value_by_xmlnode`）里查不到联网状态；这种写法只有短信写入，没有会断网的写入，所以不影响回退。
+- **烽火 Pro 系列**：它的 TR-069 节点（`get_value_by_xmlnode`）里查不到联网状态；这种写法只有短信写入，没有会断网的写入，所以不影响回退。（后来查到了联网状态的节点，也有了会断网的写入，见第 51 节。）
 
 ### 21.2 中兴 goform 第 2 类（MC888 / MC8830）的 NR 锁小区回读（F4-005）
 
@@ -1613,7 +1613,7 @@ RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），�
 
 这几个项目可能互相参考过，说法一致不等于各自独立验证过。
 
-**没做的**：Pro 系列的锁频、锁小区、网络制式、飞行模式和发短信（新的写入，另做）；签约速率（AMBR，单位 kbit/s），烽燧还没有放它的地方。
+**没做的**：Pro 系列的发短信；签约速率（AMBR，单位 kbit/s），烽燧还没有放它的地方。Pro 系列的锁频、锁小区、网络制式和飞行模式后来做了，见第 51 节。
 
 **还不清楚的**：三处锁小区在同一台路由器上是不是同一份设置；LG6151M 的 `/fh_api/` 固件该走哪种登录。
 
@@ -2018,3 +2018,34 @@ MC8020 的 PCI 和小区号仍按十六进制读。按十六进制超出范围�
 **没做的**：`device_hardware_version` 也有记录，这次没有读。
 
 **还不清楚的**：R200、R200C、R100 报不报告这两个键，有没有移动数据开关；关和开之间不等 2.5 秒在真机上够不够。
+
+## 51. 烽火 Pro 系列：锁频段、锁小区、网络制式、飞行模式与联网状态（2026-12-24）
+
+依据公开资料，未在真机上验证。只取节点名、字段名、取值和应答格式，没有复制代码或测试数据。**没有一份公开资料给出这些写入在某台路由器上写前写后的对比。**
+
+节点都在 `/fh_api/tmp/FHAPIS` 上读写。下面 `NS` 是 `X_FH_MobileNetwork.NetworkSettings`，`LC` 是 `X_FH_MobileNetwork.LockCellList`。
+
+| 项目 | 接口与写法 | 回读 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 锁频段 | `set_value_by_xmlnode` 一次写三个节点：`NS.LockBandEnable`、`NS.LTELockBAND`、`NS.NRLockBAND`；频段是逗号分隔的十进制数字，不带字母。解锁只把开关写成 `0`，列表留着 | `get_value_by_xmlnode` 读这三个节点 | viacairn 的 LG6851F 客户端（固件 `RP0112`）、0dayfa/FiberHome-Manager、ronglongliu/cpe-control-lan（LG6121F `RP0108`，写入它自己没测） |
+| 锁小区 | `LC.LockEnable` 写 `0`，`del_xmlnode` 从后往前删旧行，`add_set_xmlnode` 往 `LC.LockCell.` 加一行（`act`、`arfcn`、`pci`），再把 `LC.LockEnable` 写 `1`。行里的数字有两种写法：都写成文字，或者频点和 PCI 写成数字 | `get_value_by_xmlnode` 读开关，`get_xml_childnode_value` 读行 | 文字：viacairn。数字：0dayfa（它说是照路由器页面自己的调用写的） |
+| 网络制式 | `set_value_by_xmlnode` 一次写 `NS.NetworkMode` 和 `NS.ENDC` 两个节点，取值和第一代一样（自动 3/3、仅 SA 2/1、NSA 3/2、仅 4G 0/1） | `get_value_by_xmlnode` 读这两个节点 | 0dayfa；ronglongliu 在 LG6121F 上列的取值相同 |
+| 飞行模式 | `set_single_by_xmlnode` 写 `NS.airplan_on`（路由器原本的拼法），`1` 开、`0` 关 | `get_value_by_xmlnode` 读这个节点；每次轮询也读它 | viacairn、0dayfa；ronglongliu（LG6121F，写入它自己没测） |
+| 联网状态 | `WANDevice.1.WANConnectionDevice.1.WANIPConnection.1.ConnectionStatus`（蜂窝那一路）和 `DeviceInfo.X_FH_CurrentWANDevice`（现在走哪一路） | 跟着轮询读 | `ConnectionStatus`：viacairn（节点名前面带 `InternetGatewayDevice.`）、0dayfa（不带，烽燧用这一种）。`X_FH_CurrentWANDevice`：viacairn。这台路由器上公开记录里只见过 `Connected` 和 `Unconfigured` 两个词，其余的词取自 [Broadband Forum TR-098](https://www.broadband-forum.org/pdfs/tr-098-1-2-0.pdf) 对 `ConnectionStatus` 的定义 |
+
+项目的地址、提交号和许可证见第 42 节的表（同一批项目，同一批提交）。
+
+烽燧的做法：
+
+- **锁小区两种写法依次发，回读为准。** 公开记录在「文字还是数字」上各执一词，也没有哪一份写明路由器对它不认的写法会怎样应答，所以应答不当依据：先发文字的，读回表里没有这个小区再发数字的；两种都没生效，把原来的表写回去一次，照实报不一致。哪种生效了会记住，下次先发。加完行、开开关之前先读一次表：表里没有这一行就不开开关，免得锁在一张空表上。锁一个小区会换掉路由器表里原有的全部小区。
+- **频段和小区不能同时锁。** 页面自己是这样的，烽燧在发出之前就拒绝，和第一代一样。
+- **锁频段一次请求写完两种网络的列表。** 没选的那一种，按锁之前读到的原样发回去。
+- **网络制式两个节点一起写。** 只写一个，另一个会停在原来的值上。写之前在同一会话里读到的制式交给断网回退用。
+- **飞行模式不自动改回。** 打开飞行模式是主人有意断网。
+- **联网状态只认 TR-098 的那几个词。** `Connected` 是已联网；`Unconfigured`、`Connecting`、`Authenticating`、`PendingDisconnect`、`Disconnecting`（连同标准里拼错的 `Disconneting`）、`Disconnected` 是没联网；别的词、读不到、或者现在走网线那一路时算未知。
+
+**没做的**：发短信和删除短信；重启（公开记录里的 `do_cmd_web` 写法针对的是 LG6121F）；附近的基站；仅 3G 的制式；往表里加第二个候选小区（表本身放得下多行）；签约速率（AMBR）：烽燧的快照里还没有放它的地方。只用 `set_single_by_xmlnode` 逐个节点写频段的那种写法（Hdyos123 的 LG6121F 客户端）没有排进来：它针对的是另一个型号。
+
+**已知的限制**：改制式之前路由器停在「仅 3G」或「5G 优先加 SA」上时，烽燧写不回这两种，所以断网后不会自动改回。
+
+**还不清楚的**：LG6851F 以外的 Pro 机型节点名是否相同；联网状态的节点要不要带 `InternetGatewayDevice.` 前缀（要的话读数是空的，断网回退不会动手）；锁之后要不要等更久才显示（现在是 800 毫秒后再读一次）；`ENDC` 在各固件上的取值是否一致。

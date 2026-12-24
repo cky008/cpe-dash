@@ -8,7 +8,6 @@ import type { WriteCheck } from "../src/device-access.ts";
 import { DriverCpeClient } from "../src/drivers/client.ts";
 import {
   FIBERHOME_PRO_RSA_KEY,
-  FIBERHOME_PRO_TOKEN,
   FIBERHOME_PRO_VARIANT,
   checkFiberhomeSmsText,
   fiberhomeDecrypt,
@@ -27,6 +26,8 @@ import { ROUTER_FAMILY_FACTS } from "../src/router-family.ts";
 import { DeviceReadOnlyError } from "../src/scheduler.ts";
 import { DriverLoginMethodError } from "../src/drivers/login.ts";
 import type { DriverSession, DriverSmsSendOptions } from "../src/drivers/types.ts";
+import { type Conversations, FRIEND, fiberhomeProRouter, smsSeed } from "./helpers/fiberhome-pro-router.ts";
+import { FIBERHOME_PASSWORD } from "./helpers/fiberhome-router.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
 import { createBrandSmsFixture, smsOf, smsWritesOf } from "./helpers/sms-brand-fixture.ts";
 
@@ -35,8 +36,7 @@ import { createBrandSmsFixture, smsOf, smsWritesOf } from "./helpers/sms-brand-f
  * own login opened. Mock routers only; reserved test numbers, invented senders.
  */
 
-const PASSWORD = "test-password";
-const FRIEND = "+353830000001";
+const PASSWORD = FIBERHOME_PASSWORD;
 
 function newCheck(): WriteCheck {
   return { endpoints: [], readback: "none", reason: null };
@@ -54,32 +54,11 @@ function sendOptions(): DriverSmsSendOptions & { accepted: number } {
   return options;
 }
 
-interface StoredMessage {
-  node: number;
-  sent: boolean;
-  opened: boolean;
-  text: string;
-  time: string;
-}
-
-type Conversations = Record<string, StoredMessage[]>;
-
-function seed(): Conversations {
-  return {
-    DemoBank: [{ node: 1, sent: false, opened: true, text: "Your code is 482913", time: "2026-11-09 08:00:00" }],
-    [FRIEND]: [
-      { node: 2, sent: false, opened: false, text: "晚上七点吃饭？", time: "2026-11-10 18:00:00" },
-      { node: 1, sent: true, opened: true, text: "Sure", time: "2026-11-10 18:05:00" },
-      { node: 3, sent: false, opened: false, text: "长短信".repeat(60), time: "2026-11-10 18:06:00" },
-    ],
-  };
-}
-
 function fiberhomeRouter(opts: { sms?: Conversations; web?: "open" | "forbidden" | "plain"; storesSent?: boolean } = {}) {
   let counter = 0;
   let current = "";
   let loggedIn = false;
-  const state = { sms: opts.sms ?? seed(), calls: [] as Array<{ method: string; data: Record<string, unknown> | null }>, logouts: 0, nextSentNode: 50 };
+  const state = { sms: opts.sms ?? smsSeed(), calls: [] as Array<{ method: string; data: Record<string, unknown> | null }>, logouts: 0, nextSentNode: 50 };
   const smsData = (): Record<string, unknown> => {
     const out: Record<string, unknown> = {};
     let session = 0;
@@ -362,94 +341,6 @@ describe("fiberhome SMS: through the SMS service", () => {
   });
 });
 
-/** A FiberHome Pro router: `/fh_api/`, the web login, TR-069 nodes, encrypted or plain as `is_encrypt` says. */
-function fiberhomeProRouter(opts: { encrypt?: boolean; token?: string; seal?: boolean | string; login?: Record<string, unknown>; sms?: Conversations } = {}) {
-  let counter = 0;
-  let current = "";
-  let loggedIn = false;
-  const encrypting = opts.encrypt !== false;
-  const token = opts.token ?? FIBERHOME_PRO_TOKEN;
-  const state = { sms: opts.sms ?? seed(), calls: [] as Array<{ path: string; method: string; data: Record<string, unknown> | null }>, logouts: 0, bodies: [] as string[] };
-  const smsData = (): Record<string, unknown> => {
-    const out: Record<string, unknown> = {};
-    let session = 0;
-    for (const [phone, messages] of Object.entries(state.sms)) {
-      const conversation: Record<string, unknown> = { session_phone: phone };
-      messages.forEach((m, i) => {
-        conversation[`msg${i}`] = { msg_content: m.text, time: m.time, childnode: String(m.node), isOpened: m.opened ? "1" : "0", rcvorsend: m.sent ? "send" : "recv" };
-      });
-      out[`session${session++}`] = conversation;
-    }
-    return out;
-  };
-  const nodes: Record<string, string> = {
-    ModelName: "LG6851F",
-    SoftwareVersion: "RP0301",
-    HardwareVersion: "WKE2.094.476A01",
-    RSRP: "-90",
-    RSSI: "-60",
-    SINR: "21",
-    RSRQ: "-11",
-    BAND: "78",
-    PCI: "142",
-    SSB_RSRP: "-79",
-    CarrierName: "Three",
-    Modem5GTemperature: "46500",
-    Modem4GTemperature: "41000",
-    MonthTxBytes: "5368709120",
-    MonthRxBytes: "85899345920",
-  };
-  const mock = new LanRouterMock((req) => {
-    // The first series' path is not on this router
-    if (req.path.startsWith("/api/")) return { status: 404, text: "" };
-    if (req.method === "GET" && req.path === "/fh_api/tmp/FHNCAPIS") {
-      // `data`: the token under the series' RSA key, as the router hands it out (`seal`), or something that is not one
-      const data = opts.seal ? crypto.publicEncrypt({ key: crypto.createPublicKey(FIBERHOME_PRO_RSA_KEY), padding: crypto.constants.RSA_PKCS1_PADDING }, Buffer.from(opts.seal === true ? token : opts.seal)).toString("base64") : "c2VhbGVkLXRva2Vu";
-      if (req.query.get("ajaxmethod") === "is_encrypt") return { json: encrypting ? { enable: "1", data } : { enable: "0" } };
-      current = `sid${String(++counter).padStart(29, "0")}`;
-      return { json: { sessionid: current } };
-    }
-    state.bodies.push(req.body);
-    // The router's own key for this session (its page's token, which a mock is free to vary)
-    const key = encrypting ? fiberhomeProKey(current, token) : null;
-    const plain = encrypting ? fiberhomeProDecrypt(req.body, key) : req.body;
-    if (plain === null || (encrypting && req.body.startsWith("{"))) return { text: "error" };
-    const body = JSON.parse(plain) as { dataObj: Record<string, unknown> | null; ajaxmethod: string; sessionid: string };
-    if (body.sessionid !== current) return { text: "error" };
-    state.calls.push({ path: req.path, method: body.ajaxmethod, data: body.dataObj });
-    const reply = (payload: unknown) => ({ text: key ? `ab12cd${fiberhomeProEncrypt(JSON.stringify(payload), key).slice(6)}` : JSON.stringify(payload) });
-    if (req.path === "/fh_api/tmp/FHNCAPIS" && body.ajaxmethod === "get_device_info") return reply({ model_name: "LG6851F" });
-    if (req.path === "/fh_api/sign/DO_WEB_LOGIN") {
-      if (opts.login) return reply(opts.login);
-      if (body.dataObj?.["password"] !== PASSWORD) return reply({ result: 4 });
-      loggedIn = true;
-      return reply({ result: 0 });
-    }
-    if (req.path === "/fh_api/sign/DO_WEB_LOGOUT") {
-      loggedIn = false;
-      state.logouts += 1;
-      return reply({ result: 0 });
-    }
-    if (!loggedIn) return reply({ result: "timeout" });
-    if (body.ajaxmethod === "get_value_by_xmlnode") {
-      const asked = body.dataObj ?? {};
-      return reply(Object.fromEntries(Object.keys(asked).map((name) => [name, nodes[name] ?? ""])));
-    }
-    if (body.ajaxmethod === "get_sms_data") return reply(smsData());
-    if (body.ajaxmethod === "set_value_by_xmlnode") {
-      const urls = (body.dataObj?.["url"] ?? {}) as Record<string, string>;
-      for (const path of Object.values(urls)) {
-        const node = Number(/SMS_RecvMsg\.(\d+)\.isOpened$/.exec(path)?.[1]);
-        for (const messages of Object.values(state.sms)) for (const m of messages) if (!m.sent && m.node === node) m.opened = true;
-      }
-      return reply({ result: 0 });
-    }
-    return reply({});
-  });
-  const client = new DriverCpeClient({ protocol: fiberhomeProtocol, cpeUrl: "http://192.168.8.1", cpeUsername: "admin", cpePassword: PASSWORD, fetchImpl: mock.fetchImpl, requestTimeoutMs: 2000 });
-  return { mock, state, client };
-}
-
 describe("fiberhome Pro: the key and the wire", () => {
   it("works the key out of the session id and the token, as the page does", () => {
     const sid = "0123456789abcdefghijklmnopqrstuv";
@@ -569,7 +460,7 @@ describe("fiberhome Pro: the driver", () => {
 
   it("refuses in its session what its interface has no record of, sending nothing", async () => {
     const { client, state } = fiberhomeProRouter();
-    const runs: Array<(s: DriverSession) => Promise<unknown>> = [(s: DriverSession) => s.lockState(), (s: DriverSession) => s.setBandLock({ lte: [1], nr: null, networkMode: null }, newCheck()), (s: DriverSession) => s.reboot(newCheck()), (s: DriverSession) => s.neighbours()];
+    const runs: Array<(s: DriverSession) => Promise<unknown>> = [(s: DriverSession) => s.reboot(newCheck()), (s: DriverSession) => s.neighbours()];
     for (const run of runs) {
       await assert.rejects(client.withSession(run));
     }
@@ -602,16 +493,14 @@ describe("fiberhome Pro: the gate", () => {
       // The driver's name for the series is the family's, and the model it is on record with
       assert.ok(ROUTER_FAMILY_FACTS.fiberhome.variants?.[FIBERHOME_PRO_VARIANT]?.models.includes("LG6851F"));
       const device = fx.core.scheduler.getStatus().device;
-      assert.deepEqual([device.features.bandLock, device.features.cellLock, device.features.reboot, device.features.smsWrite], ["not_implemented", "not_implemented", "not_implemented", "enabled"]);
+      assert.deepEqual([device.features.bandLock, device.features.reboot, device.features.simSlot, device.features.smsWrite], ["enabled", "not_implemented", "not_implemented", "enabled"]);
       assert.equal(device.reads.neighbors.state, "unavailable");
       // Refused as not implemented here, with no session: nothing reaches the router
       const requests = router.mock.requests.length;
-      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3] }), (err: unknown) => err instanceof DeviceReadOnlyError && err.errorCode === "DEVICE_UNVERIFIED_READ_ONLY" && err.feature === "bandLock");
-      await assert.rejects(fx.core.controls.unlockAllLocks(), DeviceReadOnlyError);
-      await assert.rejects(fx.core.controls.rebootRouter({ confirm: true }), DeviceReadOnlyError);
+      await assert.rejects(fx.core.controls.rebootRouter({ confirm: true }), (err: unknown) => err instanceof DeviceReadOnlyError && err.errorCode === "DEVICE_UNVERIFIED_READ_ONLY" && err.feature === "reboot");
       assert.equal(router.mock.requests.length, requests);
       // The row of FengSui settings → Device follows the same form
-      assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: fx.core.scheduler.device.variant }).modules[4]?.mark, "");
+      assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: fx.core.scheduler.device.variant }).modules[4]?.mark, "?");
       // The variant is kept with the stored identification: the next run starts from it
       fx.core.scheduler.device.forget();
       assert.equal(fx.core.scheduler.device.variant, "pro");
@@ -627,7 +516,7 @@ describe("fiberhome Pro: the gate", () => {
       // A first-series model name stored by mistake: the session's own identification says Pro
       fx.core.scheduler.device.remember("LG6121F", "1.0");
       fx.core.scheduler.device.noteVariant("LG6121F", null);
-      await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3] }), DeviceReadOnlyError);
+      await assert.rejects(fx.core.controls.rebootRouter({ confirm: true }), DeviceReadOnlyError);
       assert.equal(fx.core.scheduler.device.variant, "pro");
       assert.ok(!router.state.calls.some((c) => c.method !== "DO_WEB_LOGIN" && c.method !== "DO_WEB_LOGOUT" && c.method !== "get_device_info" && c.method !== "get_value_by_xmlnode"), "nothing but the login and the identification");
     } finally {

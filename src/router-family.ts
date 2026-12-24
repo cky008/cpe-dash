@@ -301,8 +301,8 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     selectableModes: ["auto", "nr_sa", "nr_nsa", "lte"],
     // LG6151M's cell list (`app_set_cell_list`): one or more cells, 4G or 5G
     multiCellLock: ["LTE", "NR"],
-    // The Pro series (`/fh_api/`): its notes have the signal nodes, the SMS listing and marking a message read, nothing else
-    variants: { pro: { models: ["LG6851F"], reads: ["telemetry", "smsRead"], writes: ["smsWrite"] } },
+    // The Pro series (`/fh_api/`): the nodes its own page reads and writes, SMS listed and marked read
+    variants: { pro: { models: ["LG6851F"], reads: ["telemetry", "smsRead", "airplaneMode"], writes: ["bandLock", "cellLock", "smsWrite", "networkMode", "airplaneSwitch"] } },
   },
   nradio: {
     defaultUsername: "root",

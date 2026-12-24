@@ -326,8 +326,8 @@ describe("the supported devices guide page", () => {
 
   it("marks a model speaking another form of its brand's interface by what that form has, and gives it that form's facts alone", () => {
     const en = supportedDevicesSection("en");
-    // The Pro series: signal (△: the key on record), SMS read ? and marking read △; what its notes lack stays empty
-    assert.deepEqual(marksOf(en, "fiberhome", "LG6851F"), ["△", "", "", "?/△", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
+    // The Pro series: signal (△: the key on record), SMS read ? and marking read △, the locks and airplane mode from public records ?, the network mode without operator choice △; the rest stays empty
+    assert.deepEqual(marksOf(en, "fiberhome", "LG6851F"), ["△", "", "", "?/△", "?", "?", "", "", "", "", "", "", "?", "△", "", "", ""]);
     assert.deepEqual(marksOf(en, "fiberhome", "LG6121F")?.slice(0, LEGACY), ["?", "?", "", "△", "?", "?", "△", "", "", "", ""]);
     const pro = ROUTER_FAMILY_FACTS.fiberhome.variants?.["pro"];
     assert.ok(pro);
@@ -343,7 +343,7 @@ describe("the supported devices guide page", () => {
     assert.ok(row.notes.some((n) => n.en.startsWith("FiberHome's Pro series")));
     assert.ok(!row.notes.some((n) => n.en.includes("whole conversation")));
     // The row of the router in use follows the form its driver reported, listed or not
-    assert.deepEqual(deviceSupportRow("fiberhome", "LG9999", { variant: "pro" }).modules.map((m) => m.mark), ["△", "", "", "?/△", "", "", "", "", "", "", "", "", "", "", "", "", ""]);
+    assert.deepEqual(deviceSupportRow("fiberhome", "LG9999", { variant: "pro" }).modules.map((m) => m.mark), ["△", "", "", "?/△", "?", "?", "", "", "", "", "", "", "?", "△", "", "", ""]);
     assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: null }).modules[4]?.mark, "?", "its driver found the family's own form");
     assert.equal(deviceSupportRow("fiberhome", "LG6121F", { variant: "elsewhere" }).modules[4]?.mark, "?", "a form the family does not have");
   });
