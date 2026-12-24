@@ -1,6 +1,6 @@
 /**
- * Partial masks for personal identifiers. Dependency-free: the daemon applies them when
- * REDACT_SENSITIVE_IN_API is on, and the web dashboard applies the same rules in its privacy mode,
+ * Partial masks for personal identifiers. Dependency-free: the daemon applies them to
+ * what a token gets while it masks identifiers, and the web dashboard applies the same rules in its privacy mode,
  * so a value looks identical whichever side masked it. Each mask keeps only a non-personal prefix
  * (IMEI reporting body, IMSI MCC+MNC, ICCID issuer, MAC vendor OUI, phone country prefix).
  */

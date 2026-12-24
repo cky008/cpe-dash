@@ -26,7 +26,7 @@ describe("data written by every earlier release", () => {
   });
 
   for (const release of releases) {
-    it(`opens what ${release} wrote as it is, with nothing quarantined`, () => {
+    it(`opens what ${release} wrote as it is, with nothing quarantined`, async () => {
       const dir = tempDir("fengsui-upgrade-");
       try {
         fs.cpSync(path.join(FIXTURES, release), dir, { recursive: true });
@@ -79,6 +79,7 @@ describe("data written by every earlier release", () => {
         new TelegramStateStore({ filePath: config.telegramStateFile, cipher }).load();
         const settings = new ConsoleSettings({ filePath: config.settingsFile, cipher });
         assert.equal(settings.load(), true);
+        await settings.flush();
         assert.equal(settings.listTokens().length, 1);
         const audit = new AuditLog({ filePath: config.auditFile, cipher });
         audit.load();

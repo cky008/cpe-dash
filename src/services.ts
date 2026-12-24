@@ -145,7 +145,7 @@ export function assembleServices(options: ServicesOptions): FengSuiServices {
   const timeseriesStore = new EncryptedTimeSeriesStore({ filePath: config.timeseriesFile, cipher, demo: options.demo, compression: options.timeseriesCompression ?? null });
   // First start with this store: carry the .env setup over once; the console is authoritative after
   const settings = new ConsoleSettings({ filePath: config.settingsFile, cipher, ...(options.scryptCost ? { scryptCost: options.scryptCost } : {}) });
-  if (!settings.load()) {
+  if (!settings.load(config)) {
     settings.importFromEnv(config);
     void settings.flush().catch(() => undefined);
   }

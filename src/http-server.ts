@@ -136,11 +136,6 @@ export class FengSuiHttpServer {
     return this.settings.metricsEnabled ?? this.#config.metricsEnabled;
   }
 
-  /** Tokens get masked identifiers when the console says so, else as REDACT_SENSITIVE_IN_API says. */
-  get redactApi(): boolean {
-    return this.settings.behaviourOverrides.redactApi ?? this.#config.redactSensitiveInApi;
-  }
-
   get config(): AppConfig {
     return this.#config;
   }
@@ -674,8 +669,8 @@ export class FengSuiHttpServer {
     if (session && (await this.#signIn.handleConsole(signInRequest, session))) return;
 
     // A cookie session is the web console, which masks identifiers on screen until revealed; Bearer
-    // clients (scripts, agents, integrations) get the REDACT_SENSITIVE_IN_API copies instead
-    const redact = session === null && this.redactApi;
+    // clients (scripts, agents, integrations) get masked copies unless their own token says otherwise
+    const redact = session === null && identity?.redact !== false;
     // A token without the sms-read permission gets no SMS over the event stream either
     const smsAllowed = identity === null || identity.permissions.includes("sms-read");
 
@@ -908,7 +903,7 @@ export class FengSuiHttpServer {
           method: header("mcp-method"),
           name: header("mcp-name"),
         },
-        { permissions: mcpVerdict.identity.permissions }
+        { permissions: mcpVerdict.identity.permissions, redact: mcpVerdict.identity.redact }
       ), clientIp
     );
     const rpcResponse = outcome.body;

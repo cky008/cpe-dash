@@ -253,8 +253,9 @@ describe("web core: endpoint table", () => {
       confirmReview: ["POST", "/api/console/review", {}],
       changePassword: ["POST", "/api/console/password", { current: "old", next: "a long passphrase" }],
       tokens: ["GET", "/api/console/tokens"],
-      createToken: ["POST", "/api/console/tokens", { name: "Grafana", permissions: [], lifetimeDays: null }],
+      createToken: ["POST", "/api/console/tokens", { name: "Grafana", permissions: [], lifetimeDays: null, redact: true }],
       setTokenPermissions: ["POST", "/api/console/tokens/permissions", { id: "t1", permissions: ["sms-read", "control"] }],
+      setTokenMasking: ["POST", "/api/console/tokens/masking", { id: "t1", redact: false }],
       revokeToken: ["POST", "/api/console/tokens/revoke", { id: "t1" }],
       pairingCode: ["POST", "/api/console/telegram/pairing-code", { group: true }],
       unlinkTelegram: ["POST", "/api/console/telegram/unlink-all", {}],
@@ -367,8 +368,9 @@ describe("web core: endpoint table", () => {
     await ep.confirmReview();
     await ep.changePassword("old", "a long passphrase");
     await ep.tokens();
-    await ep.createToken({ name: "Grafana", permissions: [], lifetimeDays: null });
+    await ep.createToken({ name: "Grafana", permissions: [], lifetimeDays: null, redact: true });
     await ep.setTokenPermissions("t1", ["sms-read", "control"]);
+    await ep.setTokenMasking("t1", false);
     await ep.revokeToken("t1");
     await ep.pairingCode(true);
     await ep.unlinkTelegram();

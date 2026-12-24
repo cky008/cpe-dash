@@ -4,7 +4,7 @@ import { maskDeviceName } from "../src/privacy-mask.ts";
 import { PrivacyState, displayValue, maskCodeInText, maskValue } from "../web/src/core/privacy.ts";
 
 describe("web core: privacy mode", () => {
-  it("masks each identifier kind like the daemon's REDACT switch", () => {
+  it("masks each identifier kind like the daemon does for a token", () => {
     assert.equal(maskValue("imei", "860000000000000"), "860000*********");
     assert.equal(maskValue("imsi", "272010000000000"), "27201**********");
     assert.equal(maskValue("phone", "+353830000001"), "+353*******01");

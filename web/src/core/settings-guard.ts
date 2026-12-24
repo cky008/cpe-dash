@@ -70,7 +70,8 @@ export function riskyChange(key: string, next: unknown, current: unknown): Risky
       return next === "full" ? { kind: "agent-sms-full" } : null;
     case "agentSmsSendPolicy":
       return next === "any" ? { kind: "send-any" } : null;
-    case "redactApi":
+    // A token's own masking of device identifiers
+    case "redact":
       return next === false ? { kind: "unmask" } : null;
     default:
       return null;

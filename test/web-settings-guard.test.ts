@@ -84,8 +84,8 @@ describe("the behaviour changes asked about first", () => {
     assert.equal(riskyChange("agentSms", "read", "full"), null);
     assert.deepEqual(riskyChange("agentSmsSendPolicy", "any", "known"), { kind: "send-any" });
     assert.equal(riskyChange("agentSmsSendPolicy", "known", "any"), null);
-    assert.deepEqual(riskyChange("redactApi", false, true), { kind: "unmask" });
-    assert.equal(riskyChange("redactApi", true, false), null);
+    assert.deepEqual(riskyChange("redact", false, true), { kind: "unmask" });
+    assert.equal(riskyChange("redact", true, false), null);
     assert.equal(riskyChange("alertsEnabled", false, true), null, "other settings are saved as they are");
   });
 });

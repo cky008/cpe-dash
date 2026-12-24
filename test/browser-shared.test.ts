@@ -201,7 +201,7 @@ describe("Browser-shared modules (single source of truth for the web UI)", () =>
     assert.equal(MAX_SMS_SEGMENTS, 4);
   });
 
-  it("masks identifiers the same way on the daemon (REDACT_SENSITIVE_IN_API) and in the UI privacy mode", () => {
+  it("masks identifiers the same way on the daemon (for a token) and in the UI privacy mode", () => {
     assert.equal(sanitize.maskPhoneNumber, maskPhoneNumber);
     assert.equal(maskPhoneNumber("+353830000001"), "+353*******01");
     assert.equal(maskPhoneNumber("DemoBank"), "DemoBank");

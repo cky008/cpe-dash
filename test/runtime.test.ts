@@ -12,6 +12,7 @@ import type { TelegramChatsResponse } from "../src/api-contract.ts";
 import { DaemonAlreadyRunningError, createFengSuiRuntime, startServeDaemon, startupNotices } from "../src/cli.ts";
 import { sessionHoldBudgetMs } from "../src/services.ts";
 import { loadConfig } from "../src/config.ts";
+import { ConsoleSettings } from "../src/console-settings.ts";
 import { ON_DEMAND_REFRESH_MIN_GAP_MS } from "../src/cpe-monitor.ts";
 import { StorageCipher, tryAcquireFileLock } from "../src/encrypted-file.ts";
 import type { JsonRpcSuccessResponse } from "../src/mcp-server.ts";
@@ -889,8 +890,8 @@ function openSse(res: Response): { next: (event: string) => Promise<string>; clo
 
 const RAW_IDENTIFIERS = /860000000000000|272010000000000|\+353830000000|198\.51\.100\.42|134217758|Demo-Laptop/;
 
-describe("REDACT_SENSITIVE_IN_API at the output boundary", () => {
-  it("serves the logged-in web console plain values and Bearer REST, SSE and MCP clients redacted copies", async () => {
+describe("Identifier masking at the output boundary", () => {
+  it("serves the web console plain values, and each token over REST, SSE and MCP what its own masking says", async () => {
     const cpe = createIdentifiedCpe();
     const dir = tempDir("fengsui-redact-");
     const env = privacyEnv(dir, cpe.password, true);
@@ -916,8 +917,19 @@ describe("REDACT_SENSITIVE_IN_API at the output boundary", () => {
         assert.equal(res.status, 200, route);
         return JSON.stringify(await res.json());
       };
-      const mcp = async (method: string, params: Record<string, unknown>): Promise<string> =>
-        JSON.stringify(await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })));
+      const mcpAs = async (headers: Record<string, string>, method: string, params: Record<string, unknown>): Promise<string> => {
+        const res = await fetch(`${base}/mcp`, { method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }) });
+        assert.equal(res.status, 200, method);
+        return await res.text();
+      };
+      const mcp = (method: string, params: Record<string, unknown>) => mcpAs(bearer, method, params);
+      // A second token, made in the console with masking off, used beside the masked one throughout
+      const minted = await fetch(`${base}/api/console/tokens`, {
+        method: "POST",
+        headers: { ...cookie, "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest", Origin: base },
+        body: JSON.stringify({ name: "Agent", permissions: [], lifetimeDays: 1, redact: false }),
+      });
+      const open = { Authorization: `Bearer ${((await minted.json()) as { token: string }).token}` };
       const assertPlain = (json: string, label: string): void => {
         assert.match(json, /860000000000000|Demo-Laptop/, `${label} carries plain values`);
       };
@@ -942,11 +954,29 @@ describe("REDACT_SENSITIVE_IN_API at the output boundary", () => {
       assertRedacted(await mcp("tools/call", { name: "get_cpe_telemetry", arguments: {} }), "MCP telemetry");
       assertRedacted(await mcp("tools/call", { name: "list_terminal_topology", arguments: {} }), "MCP topology");
       assertRedacted(await mcp("resources/read", { uri: "fengsui://telemetry/latest" }), "MCP telemetry resource");
+      assertPlain(await get("/api/telemetry", open), "unmasked token's telemetry");
+      assertPlain(await get("/api/topology", open), "unmasked token's topology");
+      assertPlain(await mcpAs(open, "resources/read", { uri: "fengsui://telemetry/latest" }), "unmasked token's resource");
+      // Both tokens at once: neither call takes the other's masking. The result says whether it was masked
+      const structured = (text: string) => (JSON.parse(text) as { result: { structuredContent: Record<string, unknown> } }).result.structuredContent;
+      for (const name of ["get_cpe_telemetry", "list_terminal_topology"]) {
+        const params = { name, arguments: {} };
+        const [masked, plain] = await Promise.all([mcp("tools/call", params), mcpAs(open, "tools/call", params)]);
+        assertRedacted(masked, `${name} masked`);
+        assertPlain(plain, `${name} unmasked`);
+        assert.equal(structured(masked)["identifiersMasked"], true);
+        assert.match(String(structured(masked)["maskingNotice"]), /under FengSui settings → Tokens & AI\.$/);
+        assert.deepEqual([structured(plain)["identifiersMasked"], structured(plain)["maskingNotice"]], [undefined, undefined]);
+      }
+      assert.equal(structured(await mcp("tools/call", { name: "get_cpe_session_status", arguments: {} }))["identifiersMasked"], undefined, "nothing masked, nothing said");
 
       // SSE: the initial snapshot and every later broadcast follow the subscriber's credentials
       const webSse = openSse(await fetch(`${base}/api/events`, { headers: cookie }));
       const apiSse = openSse(await fetch(`${base}/api/events`, { headers: bearer }));
-      streams.push(webSse, apiSse);
+      const openSseStream = openSse(await fetch(`${base}/api/events`, { headers: open }));
+      streams.push(webSse, apiSse, openSseStream);
+      assertPlain(await openSseStream.next("hello"), "unmasked token's SSE hello");
+      assertPlain(await openSseStream.next("telemetry"), "unmasked token's SSE snapshot");
       assertPlain(await webSse.next("telemetry"), "web SSE snapshot");
       assertRedacted(await apiSse.next("hello"), "Bearer SSE hello");
       assertRedacted(await apiSse.next("telemetry"), "Bearer SSE snapshot");
@@ -954,11 +984,12 @@ describe("REDACT_SENSITIVE_IN_API at the output boundary", () => {
       await stack.monitor.refreshTopology({ ignoreCooldown: true });
       assertPlain(await webSse.next("telemetry"), "web SSE telemetry");
       assertPlain(await webSse.next("topology"), "web SSE topology");
+      assertPlain(await openSseStream.next("telemetry"), "unmasked token's SSE telemetry");
       assertRedacted(await apiSse.next("telemetry"), "Bearer SSE telemetry");
       assertRedacted(await apiSse.next("topology"), "Bearer SSE topology");
       await Promise.all(streams.splice(0).map((s) => s.close()));
 
-      // Turning it off in .env applies through reset-breaker, to REST and MCP alike
+      // .env is where a token without a setting started: editing it later changes no token already there
       writeEnv(dir, { ...env, REDACT_SENSITIVE_IN_API: "false" });
       const reload = await fetch(`${base}/api/session/reset-breaker`, {
         method: "POST",
@@ -966,10 +997,46 @@ describe("REDACT_SENSITIVE_IN_API at the output boundary", () => {
         body: '{"confirm":true}',
       });
       assert.equal(reload.status, 200);
-      assertPlain(await get("/api/telemetry", bearer), "Bearer telemetry after reload");
-      assertPlain(await mcp("tools/call", { name: "get_cpe_telemetry", arguments: {} }), "MCP telemetry after reload");
+      assertRedacted(await get("/api/telemetry", bearer), "Bearer telemetry after reload");
+      const imported = stack.settings.listTokens().find((token) => token.imported);
+      assert.ok(imported);
+      stack.settings.setTokenMasking(imported.id, false);
+      assertPlain(await get("/api/telemetry", bearer), "Bearer telemetry once its own masking is off");
+      assertPlain(await mcp("tools/call", { name: "get_cpe_telemetry", arguments: {} }), "MCP telemetry once its own masking is off");
     } finally {
       await Promise.all(streams.map((s) => s.close().catch(() => undefined)));
+      await stack.close();
+      removeTempDir(dir);
+    }
+  });
+
+  it("gives a token from before its own masking the real values after an upgrade with REDACT_SENSITIVE_IN_API=false, and masks for an MCP caller that says nothing", async () => {
+    const cpe = createIdentifiedCpe();
+    const dir = tempDir("fengsui-mask-upgrade-");
+    const envPath = writeEnv(dir, privacyEnv(dir, cpe.password, false));
+    const config = loadConfig({ envPath, ignoreProcessEnv: true });
+    const cipher = new StorageCipher(config.dataEncryptionKey);
+    const old = new ConsoleSettings({ filePath: config.settingsFile, cipher });
+    old.importFromEnv(config);
+    await old.flush();
+    const file = cipher.readJsonFile<{ tokens: Array<Record<string, unknown>> }>(config.settingsFile)!;
+    for (const token of file.tokens) delete token["redact"];
+    cipher.writeJsonFile(config.settingsFile, file);
+
+    const stack = createFengSuiRuntime({ config, envPath, fetchImpl: cpe.fetchImpl, log: () => undefined });
+    try {
+      const bound = await startServeDaemon(stack);
+      assert.ok(bound);
+      await waitFor(() => stack.monitor.getCachedTelemetry() !== null, "seed sweep");
+      const res = await fetch(`http://${bound.host}:${bound.port}/api/telemetry`, { headers: { Authorization: "Bearer runtime_api_token_v1" } });
+      assert.match(await res.text(), /860000000000000/);
+
+      const call = JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "get_cpe_telemetry", arguments: {} } });
+      const [unsaid, open] = await Promise.all([{}, { redact: false }].map(async (opts) => JSON.stringify((await stack.mcpServer.handleHttpMessage(call, {}, { permissions: [], ...opts })).body)));
+      assert.doesNotMatch(unsaid ?? "", RAW_IDENTIFIERS);
+      assert.match(unsaid ?? "", /<REDACTED>/);
+      assert.match(open ?? "", /860000000000000/);
+    } finally {
       await stack.close();
       removeTempDir(dir);
     }
@@ -1041,7 +1108,7 @@ describe("Device access control through the daemon (REST, MCP)", () => {
     }
     await waitFor(() => stack.scheduler.getStatus().queueDepth === 0 && !cpe.isSlotTaken(), "seed sweep complete");
     const mcp = async (method: string, params: Record<string, unknown>): Promise<string> =>
-      JSON.stringify(await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params })));
+      JSON.stringify(await stack.mcpServer.handleRawJsonMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), stack.settings.resolveBearer("runtime_api_token_v1")?.redact));
     const close = async (): Promise<void> => {
       await stack.close();
       removeTempDir(dir);

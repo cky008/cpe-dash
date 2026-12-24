@@ -122,7 +122,7 @@ const MAX_IDENTIFY_FAILURES = 3;
  * - Telemetry feeds the time-series ring buffer and emits `speed` + `telemetry`; sweeps emit
  *   `neighbors` / `topology` / `access-control`; settings reads emit `settings`.
  * - Snapshots live in the encrypted state store so a restart can serve the last known values. They
- *   always hold the plain values: REDACT_SENSITIVE_IN_API applies per response (src/redact.ts).
+ *   always hold the plain values: a token's masking applies per response (src/redact.ts).
  */
 export class CpeMonitor extends EventEmitter {
   readonly scheduler: MutexSessionScheduler;

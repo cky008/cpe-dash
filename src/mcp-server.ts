@@ -6,7 +6,7 @@ import { parseJsonSafeNullProto } from "./json-safe.ts";
 import { type AgentExperimentalOptions, CoreMcpTools } from "./mcp-core-tools.ts";
 import { MCP_META_PROTOCOL_VERSION, MCP_META_SERVER_INFO, decodeMcpHeaderValue, mcpNameOf } from "./mcp-headers.ts";
 import { validateToolArguments } from "./mcp-schema.ts";
-import { McpToolError, type McpToolDefinition, type McpToolProvider } from "./mcp-tool-provider.ts";
+import { MASKED_RESULT_NOTICE, McpCall, McpToolError, type McpToolDefinition, type McpToolProvider } from "./mcp-tool-provider.ts";
 import type { OperationRecord } from "./operations/record.ts";
 import { mcpBinding, operationActions, operationRecord, toolDefinition, toolOperation } from "./operations/registry.ts";
 import { type AvoidanceBroadcastPayload, DeviceNotIdentifiedError, DeviceReadOnlyError, type MutexSessionScheduler } from "./scheduler.ts";
@@ -117,6 +117,12 @@ export type JsonRpcResponse = JsonRpcSuccessResponse | JsonRpcErrorResponse;
 type Grant = ReadonlySet<TokenPermission>;
 const FULL_GRANT: Grant = new Set(TOKEN_PERMISSIONS);
 
+/** Who a message comes from: what its token may do, and whether identifiers are masked in what it gets. */
+interface Caller {
+  readonly grant: Grant;
+  readonly redact: boolean;
+}
+
 /** `true` stands for a read token (it reads SMS), `false` for a trusted caller; a list is the token's permissions. */
 function grantOf(access: boolean | ReadonlyArray<TokenPermission>): Grant {
   if (Array.isArray(access)) return new Set(access);
@@ -157,11 +163,6 @@ export interface FengSuiMcpServerOptions {
    * change applies at once); left out, they stay hidden and refused, as by default.
    */
   allowMutations?: boolean | (() => boolean);
-  /**
-   * Whether core tools return REDACT_SENSITIVE_IN_API copies of telemetry and topology; read per
-   * call so a `.env` reload applies (default: always redact).
-   */
-  redactSensitive?: () => boolean;
   /** Further domain providers (e.g. `SmsMcpTools`). */
   toolProviders?: ReadonlyArray<McpToolProvider>;
   /** What WAN self-healing will do next, for `get_cpe_session_status` (default: off). */
@@ -207,7 +208,7 @@ export class FengSuiMcpServer {
     const allow = options.allowMutations;
     this.#allowMutations = typeof allow === "function" ? allow : () => allow === true;
     this.toolProviders = [
-      new CoreMcpTools(options.core, { redactSensitive: options.redactSensitive, selfHealStatus: options.selfHealStatus, experimental: options.experimental }),
+      new CoreMcpTools(options.core, { selfHealStatus: options.selfHealStatus, experimental: options.experimental }),
       ...(options.toolProviders ?? []),
     ];
     const { scheduler } = options.core;
@@ -298,9 +299,10 @@ export class FengSuiMcpServer {
   /**
    * Process a raw JSON-RPC 2.0 string message (stdio semantics: errors are JSON-RPC errors).
    * Returns `null` when the message is a valid JSON-RPC notification (`id === undefined`).
+   * Identifiers are masked unless `redact` is `false`.
    */
-  async handleRawJsonMessage(rawText: string): Promise<JsonRpcResponse | null> {
-    return (await this.#handle(rawText, null, FULL_GRANT)).body;
+  async handleRawJsonMessage(rawText: string, redact = true): Promise<JsonRpcResponse | null> {
+    return (await this.#handle(rawText, null, { grant: FULL_GRANT, redact })).body;
   }
 
   /**
@@ -311,17 +313,18 @@ export class FengSuiMcpServer {
   /**
    * `permissions`: what the caller's token may do (it sees and calls only that); `readOnly: true` stands
    * for a read token's (SMS reading), `readOnly: false` for a trusted caller (everything). The caller
-   * always says which: no default hands out every permission (audit 3.9).
+   * always says which: no default hands out every permission (audit 3.9). `redact`: whether its token
+   * gets identifiers masked; left out, it does.
    */
   async handleHttpMessage(
     rawText: string,
     headers: McpHttpRequestHeaders,
-    opts: { readonly permissions: ReadonlyArray<TokenPermission> } | { readonly readOnly: boolean }
+    opts: ({ readonly permissions: ReadonlyArray<TokenPermission> } | { readonly readOnly: boolean }) & { readonly redact?: boolean }
   ): Promise<McpHttpOutcome> {
-    return await this.#handle(rawText, headers, grantOf("permissions" in opts ? opts.permissions : opts.readOnly));
+    return await this.#handle(rawText, headers, { grant: grantOf("permissions" in opts ? opts.permissions : opts.readOnly), redact: opts.redact !== false });
   }
 
-  async #handle(rawText: string, http: McpHttpRequestHeaders | null, grant: Grant): Promise<McpHttpOutcome> {
+  async #handle(rawText: string, http: McpHttpRequestHeaders | null, caller: Caller): Promise<McpHttpOutcome> {
     const reply = (status: number, id: JsonRpcId, code: number, message: string, data?: unknown): McpHttpOutcome => ({
       status,
       body: { jsonrpc: "2.0", id, error: { code, message, ...(data !== undefined ? { data } : {}) } },
@@ -385,7 +388,7 @@ export class FengSuiMcpServer {
       if (modern && REMOVED_IN_MODERN.has(method)) {
         throw new McpProtocolRpcError(-32601, `Method not found: ${method} (removed in ${requested})`);
       }
-      const result = await this.#dispatchMethod(method, params, modern, grant);
+      const result = await this.#dispatchMethod(method, params, modern, caller);
       // Stateless results declare their completion, cacheability and the server in `_meta`
       const ttlMs = MODERN_CACHE_TTL_MS[method];
       const body = modern
@@ -442,7 +445,8 @@ export class FengSuiMcpServer {
     return [...this.toolProviders.flatMap((p) => (p.instructions ? [p.instructions()] : [])), ...unverified].filter(Boolean).join(" ");
   }
 
-  async #dispatchMethod(method: string, params: Record<string, unknown>, modern: boolean, grant: Grant): Promise<unknown> {
+  async #dispatchMethod(method: string, params: Record<string, unknown>, modern: boolean, caller: Caller): Promise<unknown> {
+    const { grant } = caller;
     switch (method) {
       case "initialize": {
         const requestedVer =
@@ -493,7 +497,7 @@ export class FengSuiMcpServer {
           rawArgs && typeof rawArgs === "object" && !Array.isArray(rawArgs)
             ? (rawArgs as Record<string, unknown>)
             : (Object.create(null) as Record<string, unknown>);
-        return await this.#executeToolCall(toolName, args, grant);
+        return await this.#executeToolCall(toolName, args, caller);
       }
 
       case "resources/list":
@@ -502,7 +506,7 @@ export class FengSuiMcpServer {
       case "resources/read": {
         const uri = typeof params["uri"] === "string" ? params["uri"] : "";
         // A resource the token may not read is answered as one that does not exist
-        const data = this.toolProviders.map((p) => (mayRead(grant, p, uri) ? p.readResource?.(uri) : undefined)).find((value) => value !== undefined);
+        const data = this.toolProviders.map((p) => (mayRead(grant, p, uri) ? p.readResource?.(uri, new McpCall(caller.redact)) : undefined)).find((value) => value !== undefined);
         if (data === undefined) {
           throw new McpProtocolRpcError(modern ? -32602 : MCP_LEGACY_RESOURCE_NOT_FOUND, `Resource not found: "${uri}"`, { uri });
         }
@@ -525,7 +529,7 @@ export class FengSuiMcpServer {
   async #executeToolCall(
     toolName: string,
     args: Record<string, unknown>,
-    grant: Grant
+    { grant, redact }: Caller
   ): Promise<{
     content: Array<{ type: "text"; text: string }>;
     structuredContent: Record<string, unknown>;
@@ -594,7 +598,9 @@ export class FengSuiMcpServer {
       if (!provider) {
         throw new McpProtocolRpcError(-32602, `Unknown MCP tool "${toolName}"`);
       }
-      return wrapOk(await provider.execute(toolName, args));
+      const call = new McpCall(redact);
+      const payload = await provider.execute(toolName, args, call);
+      return wrapOk(call.masked ? { ...MASKED_RESULT_NOTICE, ...payload } : payload);
     } catch (err) {
       if (err instanceof McpProtocolRpcError) {
         throw err;

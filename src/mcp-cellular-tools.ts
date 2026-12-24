@@ -2,7 +2,7 @@ import { toolControlHandlers } from "./control-handlers.ts";
 import type { FengSuiCore } from "./core.ts";
 import { CpeControlValidationError } from "./cpe-domain.ts";
 import { CELLULAR_WRITE_FEATURES, type CellularWriteFeature, isCellularWriteFeature } from "./features.ts";
-import type { McpToolDefinition, McpToolProvider } from "./mcp-tool-provider.ts";
+import { McpCall, type McpToolDefinition, type McpToolProvider } from "./mcp-tool-provider.ts";
 import { MCP_TOOLS, type ToolHandlers, operationFeatures, providerOperation, runTool, toolDefinition } from "./operations/registry.ts";
 
 /**
@@ -46,10 +46,10 @@ export class CellularMcpTools implements McpToolProvider {
     return features.length > 0 ? features.every(built) : CELLULAR_WRITE_FEATURES.some(built);
   }
 
-  async execute(toolName: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async execute(toolName: string, args: Record<string, unknown>, call = new McpCall()): Promise<Record<string, unknown>> {
     const op = providerOperation("cellular", toolName);
     if (op === null) throw new CpeControlValidationError(`Unknown cellular tool "${toolName}"`);
-    return await runTool(this.#handlers, op, args);
+    return await runTool(this.#handlers, op, args, call);
   }
 
   readonly #handlers: ToolHandlers<"cellular"> = {

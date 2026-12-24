@@ -16,10 +16,12 @@ import {
 } from "./privacy-mask.ts";
 
 /**
- * REDACT_SENSITIVE_IN_API at the output boundary. The daemon keeps plain snapshots (encrypted at
- * rest) and the logged-in web console receives them, masked on screen until revealed; Bearer REST /
- * SSE clients and MCP agents receive these redacted copies instead. Every mask reads as a mask
- * (`*` or `<REDACTED>`), never as a plausible value a reader could take for the real one.
+ * Masking at the output boundary. The daemon keeps plain snapshots (encrypted at rest) and the
+ * logged-in web console receives them, masked on screen until revealed; Bearer REST / SSE clients and
+ * MCP agents receive these redacted copies instead, unless their own token was set not to mask. Each
+ * function here answers with its very input when it masked nothing (`McpCall.output` goes by that).
+ * Every mask reads as a mask (`*` or `<REDACTED>`), never as a plausible value a reader could take for
+ * the real one.
  */
 
 /** Stands in for values with no anonymous part: TAC, Cell ID, eNodeB ID and LAN client names. */
@@ -29,12 +31,25 @@ function redactWhole(value: string): string {
   return value ? REDACTED : "";
 }
 
+function sameContent(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+  const [left, right] = [a as Record<string, unknown>, b as Record<string, unknown>];
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every((key) => sameContent(left[key], right[key]));
+}
+
+/** The masked copy, or `value` itself when there was nothing in it to mask. */
+function maskedOr<T>(value: T, copy: T): T {
+  return sameContent(value, copy) ? value : copy;
+}
+
 /** Redacted copy of a telemetry snapshot; the input is never modified. */
 export function redactTelemetry(snap: GlobalTelemetrySnapshot): GlobalTelemetrySnapshot {
   const { device, rf } = snap;
   // Masking twice would also star the prefixes a mask keeps (IMEI TAC, IMSI operator, MAC OUI)
   if (device.sensitiveRedacted) return snap;
-  return {
+  const copy: GlobalTelemetrySnapshot = {
     ...snap,
     device: {
       ...device,
@@ -47,7 +62,6 @@ export function redactTelemetry(snap: GlobalTelemetrySnapshot): GlobalTelemetryS
       msisdn: maskPhoneNumber(device.msisdn),
       macAddress: maskMacTail(device.macAddress),
       iccid: maskIdentityDigits(device.iccid, ICCID_VISIBLE_DIGITS),
-      sensitiveRedacted: true,
     },
     rf: {
       ...rf,
@@ -56,6 +70,7 @@ export function redactTelemetry(snap: GlobalTelemetrySnapshot): GlobalTelemetryS
       tacDisplay: redactWhole(rf.tacDisplay),
     },
   };
+  return sameContent(snap, copy) ? snap : { ...copy, device: { ...copy.device, sensitiveRedacted: true } };
 }
 
 /**
@@ -63,7 +78,7 @@ export function redactTelemetry(snap: GlobalTelemetrySnapshot): GlobalTelemetryS
  * the subscriber prefix) are hidden; LAN IPv4 addresses stay, so clients remain distinguishable.
  */
 export function redactTopology(snap: TerminalTopologySnapshot): TerminalTopologySnapshot {
-  return {
+  return maskedOr(snap, {
     ...snap,
     hosts: snap.hosts.map((host) => ({
       ...host,
@@ -74,14 +89,14 @@ export function redactTopology(snap: TerminalTopologySnapshot): TerminalTopology
       macAddress: maskMacTail(host.macAddress),
       ipv6Addresses: host.ipv6Addresses.map(maskIpAddress),
     })),
-  };
+  });
 }
 
 /** Redacted copy of the Wi-Fi MAC filter lists and time rules: MACs keep their OUI, labels are hidden. */
 export function redactAccessControl(snap: AccessControlSnapshot): AccessControlSnapshot {
   const redactEvent = (event: FirewallEvent): FirewallEvent => ({ ...event, macAddress: maskMacTail(event.macAddress), name: redactWhole(event.name), actor: redactWhole(event.actor) });
   const entry = (e: MacFilterEntry): MacFilterEntry => ({ macAddress: maskMacTail(e.macAddress), name: redactWhole(e.name) });
-  return {
+  return maskedOr(snap, {
     ...snap,
     ...(snap.firewallHistory ? { firewallHistory: snap.firewallHistory.map(redactEvent) } : {}),
     ...(snap.firewallNotes ? { firewallNotes: snap.firewallNotes.map(redactEvent) } : {}),
@@ -97,7 +112,7 @@ export function redactAccessControl(snap: AccessControlSnapshot): AccessControlS
       denyList: snap.wifiMacFilter.denyList.map(entry),
     },
     timeRules: { ...snap.timeRules, rules: snap.timeRules.rules.map((rule) => ({ ...rule, devices: rule.devices.map(entry) })) },
-  };
+  });
 }
 
 /** The snapshot for one response: as stored for the web console, redacted for API / MCP clients. */
@@ -123,7 +138,7 @@ function maskAddressWord(word: string): string {
 /** Audit entries for one response: Bearer readers get the addresses in each detail (where a sign-in came from) masked. */
 export function auditForOutput(entries: AuditEntry[], redact: boolean): AuditEntry[] {
   if (!redact) return entries;
-  return entries.map((entry) => (entry.detail ? { ...entry, detail: entry.detail.split(" ").map(maskAddressWord).join(" ") } : entry));
+  return maskedOr(entries, entries.map((entry) => (entry.detail ? { ...entry, detail: entry.detail.split(" ").map(maskAddressWord).join(" ") } : entry)));
 }
 
 /** See {@link telemetryForOutput}. */
@@ -133,8 +148,11 @@ export function accessControlForOutput(snap: AccessControlSnapshot | null, redac
 
 /** A LAN panel may include host-chosen labels and private addresses. No raw fields on a masked copy. */
 export function lanForOutput(settings: LanSettings | null, redact: boolean): LanSettings | null {
-  if (!settings || !redact) return settings;
-  if (settings.section === "routerLog") return { ...settings, lines: [], redacted: true };
+  return settings && redact ? maskedOr(settings, redactLan(settings)) : settings;
+}
+
+function redactLan(settings: LanSettings): LanSettings {
+  if (settings.section === "routerLog") return settings.lines.length > 0 ? { ...settings, lines: [], redacted: true } : settings;
   if (settings.section === "sipAlg") return settings;
   if (settings.section === "upnpMappings") {
     return { ...settings, entries: settings.entries.map(row => ({ ...row, internalClient: maskIpAddress(row.internalClient), description: redactWhole(row.description) })) };
@@ -159,6 +177,11 @@ export function lanForOutput(settings: LanSettings | null, redact: boolean): Lan
   })) ?? null };
 }
 
+/** The other devices a change also cut off, by MAC. */
+export function macsForOutput(macs: string[], redact: boolean): string[] {
+  return redact && macs.length > 0 ? macs.map(maskMacTail) : macs;
+}
+
 export function lanResultForOutput(result: LanResult, redact: boolean) {
   return { ok: true, ...result, settings: lanForOutput(result.settings, redact) };
 }
@@ -168,10 +191,10 @@ export function lanResultForOutput(result: LanResult, redact: boolean) {
 export function yearForOutput(report: YearReport, redact: boolean): YearReport {
   if (!redact) return report;
   const { devices, cells, router } = report;
-  return {
+  return maskedOr(report, {
     ...report,
     devices: devices && { ...devices, top: devices.top.map(d => ({ ...d, name: REDACTED })) },
     cells: cells && { ...cells, top: cells.top.map(c => ({ ...c, key: REDACTED })) },
     router: router && { ...router, sensors: router.sensors.map(s => ({ ...s, name: REDACTED })) },
-  };
+  });
 }

@@ -50,7 +50,7 @@ curl -X POST \
 - **FengSui steps aside while someone is signed in to the router's own page**: a refresh or change then answers `409 BROWSER_SESSION_YIELDED` and does nothing.
 - **When you use a host name** (behind a reverse proxy, say), add it to `ALLOWED_HOSTS`, or requests answer `421 MISDIRECTED_HOST` (see [Security and privacy](security.md#reverse-proxy)).
 - **Token requests need no `X-Requested-With`.** Only a browser calling with the console's sign-in cookie needs it, as the cross-site request forgery (CSRF) check.
-- **Identifiers are masked by default.** With a token, the IMEI keeps its first 6 digits, the IMSI its operator code, numbers, MACs and WAN addresses only a part, and cell identities and device names are hidden (`REDACT_SENSITIVE_IN_API=true`). The signed-in console sees the real values.
+- **Identifiers are masked by default.** With a token, the IMEI keeps its first 6 digits, the IMSI its operator code, numbers, MACs and WAN addresses only a part, and cell identities and device names are hidden. Each token decides this for itself: its row under FengSui settings → Tokens & AI shows whether **Mask device identifiers** is on, and you can change it at any time. The signed-in console sees the real values.
 
 <a id="errors"></a>
 

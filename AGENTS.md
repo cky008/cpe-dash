@@ -23,7 +23,7 @@ cpe-dash/
 │   ├── types.ts            # 全局严格接口与判别联合类型定义（含 AppConfig）
 │   ├── config.ts           # 纯原生 .env 解析器、SSRF Origin 校验与强类型配置加载
 │   ├── sanitize.ts         # 敏感标识符（IMEI/IMSI/MAC/IP/TAC/CellID/口令/手机号）自动化脱敏引擎（探针输出与抓包审计）
-│   ├── redact.ts           # REDACT_SENSITIVE_IN_API 输出边界：Bearer API / SSE / MCP 拿脱敏副本，Web 控制台拿原值
+│   ├── redact.ts           # 脱敏的输出边界，按令牌：令牌设为遮住设备标识（默认）时，Bearer API / SSE / MCP 拿脱敏副本；Web 控制台拿原值。REDACT_SENSITIVE_IN_API 只是没有自己设置的令牌的初始值
 │   ├── encrypted-file.ts   # StorageCipher: scrypt + HKDF-SHA256 + AES-256-GCM (0600) 落盘加密、原子写入与单进程文件锁
 │   ├── state-store.ts · timeseries.ts  # 加密运行时状态（熔断锁存、锁定状态、缓存快照、告警、各型号上生效的写法）与四档时序（5 秒 / 分钟 / 小时 / 天，保留策略在 history-retention.ts）；timeseries.json 保存加密索引（format 2）与保留策略，旁边的 timeseries.json.part-* 各自加密（version 1，守护进程用 timeseries-gzip.ts 压缩），timeseries-store.ts 只重写变化的分片，新索引原子替换成功后才删旧分片。五秒档最近 24 小时、分钟档最近 7 天和其余各层常驻内存，更早的分片查到时才读、用完就放，读不出来就报错，绝不当成没有数据；耗时的查询和年报分段执行，中间让出事件循环（turns.ts）。history-journal.ts 按本地小时和日期记录已有读数与服务事件，history-period.ts 做计数差分、极值和时长汇总，traffic-measurements.ts 只在本次轮询标明哪些计数器真有读数，绝不用缺失时的占位零值
 │   ├── session-client.ts   # 所有品牌共用的会话客户端：互斥、限时、免登录检查后让位（第 1 层）与登录应答让位（第 2 层）、只交一次密码、108006 / 108007 熔断（重启后接着锁）、finally 注销（会话被截断时先限时等它的工作收尾，注销的请求发出时这次会话的工作已经停下）；各品牌只提供自己的检查、登录与注销（SessionProtocol）

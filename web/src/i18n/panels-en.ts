@@ -339,7 +339,7 @@ export const guide: PanelWords["guide"] = {
   endpoint: "MCP endpoint",
   token_label: "Token (optional)",
   token_placeholder: "Paste a token, or create a read-only one",
-  token_hint: "The token only fills the snippets below: the screen shows its last 4 characters, the clipboard gets all of it, and this page keeps nothing. Give agents a read-only token: it sees the signal and nearby cells and reads every SMS, including verification codes for ten minutes after FengSui receives them, but no tool that changes the router. Every token can be reviewed and revoked under FengSui settings → Tokens.",
+  token_hint: "The token only fills the snippets below: the screen shows its last 4 characters, the clipboard gets all of it, and this page keeps nothing. Give agents a read-only token: it sees the signal and nearby cells and reads every SMS, including verification codes for ten minutes after FengSui receives them, but no tool that changes the router. Device identifiers are masked for a token made here. Review, change or revoke tokens under FengSui settings → Tokens.",
   mint: "Create read-only token",
   minted: "Created the read-only token “{name}” (valid {days} days) and filled it in below. It is shown only now; revoke it under FengSui settings → Tokens.",
   agent_name: "AI agent",

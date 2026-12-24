@@ -110,8 +110,10 @@ describe("web core: console settings view", () => {
     assert.equal(name, "AI agent 2026-11-02");
     assert.ok((TOKEN_LIFETIMES_DAYS as ReadonlyArray<number>).includes(AGENT_TOKEN_DAYS));
     assert.equal(AGENT_TOKEN_DAYS, 30, "a token handed to an agent lasts a month, not a quarter");
-    assert.deepEqual(readTokenRequest({ name, permissions: ["sms-read"], lifetimeDays: AGENT_TOKEN_DAYS }), { name, permissions: ["sms-read"], lifetimeDays: AGENT_TOKEN_DAYS });
-    assert.deepEqual(readTokenRequest({ name: "  Grafana ", permissions: [], lifetimeDays: null }), { name: "Grafana", permissions: [], lifetimeDays: null });
+    assert.deepEqual(readTokenRequest({ name, permissions: ["sms-read"], lifetimeDays: AGENT_TOKEN_DAYS }), { name, permissions: ["sms-read"], lifetimeDays: AGENT_TOKEN_DAYS, redact: true }, "identifiers are masked unless the request says otherwise");
+    assert.deepEqual(readTokenRequest({ name: "  Grafana ", permissions: [], lifetimeDays: null }), { name: "Grafana", permissions: [], lifetimeDays: null, redact: true });
+    assert.equal(readTokenRequest({ name: "x", permissions: [], lifetimeDays: 7, redact: false }).redact, false);
+    assert.throws(() => readTokenRequest({ name: "x", permissions: [], lifetimeDays: 7, redact: "no" }), /"redact" must be true/);
     assert.deepEqual(readTokenRequest({ name: "x", permissions: ["sms-write", "control"], lifetimeDays: 7 }).permissions, ["control", "sms-write"], "in the canonical order");
     // The older scope still means what it did: read (SMS too) or everything
     assert.deepEqual(readTokenRequest({ name: "x", scope: "read", lifetimeDays: 7 }).permissions, ["sms-read"]);

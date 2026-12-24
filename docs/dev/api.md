@@ -40,11 +40,13 @@
    - **任何令牌都不能修改控制台设置**：`/api/console/*` 只接受控制台 Cookie 会话，令牌访问返回 `403 CONSOLE_ONLY`（令牌不能改动签发它的凭据）。
    - **从 `.env` 升级**：首次启动带 `settings.json` 的版本时，`.env` 中的值只导入一次：`CPE_URL` / `CPE_USERNAME` / `CPE_PASSWORD` 成为路由器连接；`API_TOKEN`（未设置时为 `CPE_PASSWORD`）成为控制台密码，同时与 `API_TOKEN_READONLY` 一起成为名为 `API_TOKEN (.env)` / `API_TOKEN_READONLY (.env)` 的令牌，现有客户端无需改动。此后以控制台为准，`.env` 中这些值被忽略。
    - **全新安装**：`.env` 只需 `DATA_ENCRYPTION_KEY`。守护进程启动时在日志中打印一次性**设置码**（`XXXX-XXXX`，24 小时内有效，重启后换新）；登录页凭设置码设定控制台密码，然后在引导中填写并测试路由器连接。保存之前守护进程不会登录路由器。
-4. **`REDACT_SENSITIVE_IN_API` 按调用方生效（v1.0.1 起）**：守护进程内部与加密落盘的快照始终保存原值，脱敏只发生在输出边界（[`src/redact.ts`](../../src/redact.ts)）。
+4. **脱敏按令牌生效**：守护进程内部与加密落盘的快照始终保存原值，脱敏只发生在输出边界（[`src/redact.ts`](../../src/redact.ts)）。
    - **Cookie 会话（Web 控制台）始终拿到原值**：前端默认在屏幕上掩码，由用户点眼睛按钮显示（防截图）。
-   - **Bearer 调用方（REST、`/api/events` SSE）与 MCP 工具 / 资源**：开关为 `true`（默认）时收到脱敏副本，`device.sensitiveRedacted` 为 `true`；为 `false` 时与 Web 控制台相同。
+   - **Bearer 调用方（REST、`/api/events` SSE）与 MCP 工具 / 资源**：看这次请求用的令牌：它的 `redact` 为 `true`（新建时的默认值）时收到脱敏副本，`device.sensitiveRedacted` 为 `true`（遥测里一个标识都没有时没有可遮的，原样返回，仍为 `false`）；为 `false` 时与 Web 控制台相同。同时来的两个令牌各按各的。
    - 脱敏副本只用一眼可辨的掩码，不再用以假乱真的占位值：IMEI 留前 6 位、IMSI 留 MCC+MNC、ICCID 留前 6 位、本机号码 `+353*******00`、MAC 留厂商 OUI、WAN / DNS 地址留前两段（`198.51.*.*`、`2001:db8:****`）、TAC / Cell ID / eNodeB 为 `<REDACTED>`；终端拓扑的设备名为 `<REDACTED>`、MAC 留 OUI、IPv6 留前两组，局域网 IPv4 原样保留（用于区分终端）。邻区、路由器配置（含 DMZ 地址）与时序数据不含此类标识，不做脱敏。
-   - 修改该值后可重启，或调用 `POST /api/session/reset-breaker` 立即对 REST、SSE 与 MCP 生效。v1.0.0 在采集时就已脱敏的缓存快照，升级后首次启动时直接丢弃，等待下一次采集。
+   - **没有自己设置的令牌**（从 `.env` 导入的，以及这一项还是全局开关时留下的）在加载 `settings.json` 时定下来：控制台以前设过的全局开关（`behaviour.redactApi`）优先，否则取 `REDACT_SENSITIVE_IN_API`。定下来就立刻写进令牌记录，之后只有控制台能改（`POST /api/console/tokens/masking`），改 `.env` 或调用 `reset-breaker` 不再影响它。文件里的 `behaviour.redactApi` 原样留着；文件格式号不变。
+   - **退回 1.12.0**：旧版本不看令牌的 `redact`，只按全局的 `behaviour.redactApi`（没有则按 `REDACT_SENSITIVE_IN_API`）对所有令牌一起生效，所以单独设为遮住的令牌可能又拿到原值。退回之后先在旧版控制台打开「给令牌的数据脱敏」再让客户端连上；从没在控制台设过这个开关的，退回前把 `REDACT_SENSITIVE_IN_API` 设为 `true` 即可（设过的，`.env` 不起作用）。令牌的 `redact` 留在文件里，再升级回来照旧。
+   - v1.0.0 在采集时就已脱敏的缓存快照，升级后首次启动时直接丢弃，等待下一次采集。
 3. **鉴权失败限流（`429 RATE_LIMITED`）**：按客户端 IP 桶统计滑动窗口内的鉴权失败次数（`RATE_LIMIT_WINDOW_MS` 默认 `60000`；`RATE_LIMIT_MAX_AUTH_FAILURES` 默认 `8`、最小 `3`），另设全局失败上限（单桶上限 × `8`）。超限时响应附带 `retryAfterSec` 字段与 `Retry-After` 头；已被限流的桶在窗口滑出前即使提交正确凭据也会被拒绝。控制台登录（以及改密码时核对的当前密码）还在 scrypt 核对中的，在答案出来之前也算这个桶的一次失败：同一客户端同时发来的错误密码，核对的次数不超过它能失败的次数，多出来的直接 `429`（`retryAfterSec: 1`），不做任何哈希；别的桶不受影响。
 
 ### 1.3 前端状态变更请求强制 CSRF 契约（Phase 3 前端必读！）
@@ -287,7 +289,7 @@ export interface AuthLoginRequest {
   - `device.connectionStatus`：e.g. "901" (Connected)
   - `device.signalIconBars`：0..5
   - `device.imei`：Phase 3：/api/device/information 中的设备与 SIM 标识（固件未返回时为 ""，不额外发起请求）。
-  - `device.imei`：Web 控制台收到原值；Bearer / MCP 在 REDACT_SENSITIVE_IN_API=true 时收到 src/privacy-mask.ts 的部分掩码：
+  - `device.imei`：Web 控制台收到原值；Bearer / MCP 的令牌 redact 为 true 时收到 src/privacy-mask.ts 的部分掩码：
   - `device.imei`：IMEI 仅留前 6 位、IMSI 仅留 MCC+MNC 5 位、本机号码 "+353*******00"、MAC 仅留厂商 OUI
   - `device.imei`：e.g. "860000000000000"，脱敏副本 "860000*********"
   - `device.imsi`：e.g. "272010000000000"，脱敏副本 "27201**********"
@@ -426,7 +428,7 @@ export type AlertCode =
 
 以上默认返回 `detail: "full"`。加 `&date=YYYY-MM-DD` 可将逐日列表限制为当天的小时明细（`detail: "day"`）。同时指定年份和副本、无效或超出范围的日期、未来年份、已删除的副本和额外参数返回 400。所有查询都只读取本地数据。
 
-`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`devices.distinct` 是可识别的不同设备数。`devices.truncated` 为 true 时，部分设备没有有效标识或明细，去重数量只是下限。此时没有可识别设备会返回 null。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在 `REDACT_SENSITIVE_IN_API` 开启时隐藏设备名、传感器名和小区组合。
+`enabled` 表示哪些类别当时在记录，`coverage` 给出能用的首末日期和天数。关闭的类别和缺测均不补零。`devices.distinct` 是可识别的不同设备数。`devices.truncated` 为 true 时，部分设备没有有效标识或明细，去重数量只是下限。此时没有可识别设备会返回 null。`traffic.days` 按本地日期保存各小时的流量和观测时长。Bearer 与 MCP 在令牌的 `redact` 为 `true` 时隐藏设备名、传感器名和小区组合。
 
 两个可选字段说明哪些日期只留下了曲线。较早保存的副本没有它们，这时不能判断那些日期，也不会补进旧副本。
 
@@ -563,7 +565,7 @@ export type AlertCode =
   - `108007` 硬件锁定可在不修改 `.env` 的情况下重置（锁定可能由他人输错密码引起）。若锁定期尚未结束，下一次登录前的 `state-login` 预检会检测到 `lockstatus=1` 并立即重新熔断，不会消耗密码尝试次数。
   - 令牌与 Telegram 绑定由控制台管理：本接口不再因 `.env` 中的 `API_TOKEN` 变化而吊销会话或解绑聊天（撤销令牌、修改密码、解绑聊天都在控制台进行）。
   - `DATA_ENCRYPTION_KEY`（留空时等于 `CPE_PASSWORD`）同步热更新，并**立即**用新密钥重写 `state.json`、历史曲线（`timeseries.json`）、短信镜像、通讯录与 Telegram 状态。因此更换密钥或路由器密码时应先修改 `.env` 再调用本接口，最后再重启；直接带着新密钥重启会把无法解密的文件隔离为 `*.unreadable-<时间戳>`（通讯录无法从 CPE 重新同步）。
-  - **处理顺序**：先重新读取 `.env` 并应用其中的改动（`REDACT_SENSITIVE_IN_API`、`TZ`、数据密钥重写），**最后**才处理熔断器。所以「因密码错误熔断而密码未变」时返回的 `400`，是在这些改动已经生效之后才给出的：`400` 只表示熔断没有重置，不表示 `.env` 没有被应用。对未改动的 `.env` 重复调用是幂等的，不会产生其他副作用。
+  - **处理顺序**：先重新读取 `.env` 并应用其中的改动（如 `TZ`、数据密钥重写），**最后**才处理熔断器。所以「因密码错误熔断而密码未变」时返回的 `400`，是在这些改动已经生效之后才给出的：`400` 只表示熔断没有重置，不表示 `.env` 没有被应用。对未改动的 `.env` 重复调用是幂等的，不会产生其他副作用。
 
 
 ---
@@ -721,7 +723,7 @@ export type AlertCode =
 - **受保护设备**（服务端强制，`400 VALIDATION_ERROR`）：运行烽燧的主机（`IsLocalDevice`）与发出请求的设备（请求来源 IP 对应的局域网终端）不能被拉黑、不能被移出白名单、不能设置上网时段；启用白名单时名单不能为空，且必须包含受保护的 Wi-Fi 设备。接入方式未知的受保护设备也要保留。路由器返回的终端列表无法解析、为空或没有标出 `IsLocalDevice` 时，凡可能让设备断网的写入（拉黑、切换黑 / 白名单、编辑名单、新建或修改上网时段）一律拒绝（`400`，不写入任何内容）。恢复设备和关闭过滤不受这项限制。删除或转移时段时，若设备仍有其他生效时段，且允许上网的时间会缩短，也要检查设备保护。若有已启用的时段没有选中任何一天，先在路由器上核对，烽燧会拒绝修改。
 - **其他校验**：单播 MAC、名单容量、上网时段的星期 / 15 分钟步进 / 开始≠结束 / 结束≠`00:00`、同一设备的时段不能重叠（含跨天），规则数不超过 `maxRules`。
 - **写入后**：更新缓存并推送 SSE `access-control`，同时发出 `control:applied`（摘要中的 MAC 只保留厂商前缀）。
-- **脱敏**：Bearer 调用方在 `REDACT_SENSITIVE_IN_API=true` 时收到的 MAC 只保留 OUI、设备名为 `<REDACTED>`，`guard` 与 `alsoBlocked` 同样脱敏；Web 控制台收到原值。
+- **脱敏**：Bearer 调用方在令牌的 `redact` 为 `true` 时收到的 MAC 只保留 OUI、设备名为 `<REDACTED>`，`guard` 与 `alsoBlocked` 同样脱敏；Web 控制台收到原值。
 - **生效时间**：真机实测拉黑后约 15 秒设备断开 Wi-Fi。恢复后设备一般会自己连回来，可能要几分钟，也可能换一个 Mesh 节点。防火墙名单生效后，已经建立的连接可能还能用一段时间。`verified` 和 `changed` 只说明名单，不说明设备在不在线、能不能上网。
 
 ---
@@ -739,9 +741,10 @@ export type AlertCode =
 **HTTPS 路由器的证书**：地址是 `https://` 时，测试先只做一次 TLS 握手、读出路由器出示的证书（不发请求、不发密码）。证书由本机的证书机构担保，就照常测试；否则要 `certFingerprint`（证书的 SHA-256 指纹，64 位十六进制，可带冒号；缺省时已保存的地址用已保存的指纹）与出示的证书一致才继续，测试和之后的每个请求都只发给出示这张证书的路由器。不一致时测试失败，`result.reason` 为 `untrusted_certificate`（还没有信任任何证书）或 `certificate_changed`（和信任的不是同一张），并带 `result.certificate`（`{ fingerprint256, subject, issuer, validFrom, validTo, trusted }`，只有名称与日期，没有密钥）供用户核对；这两种情况下路由器没有收到任何请求。保存成功后 `settings.cpe.certFingerprint` 给出已信任的指纹。运行中路由器换了证书，读写以传输错误 `FENGSUI_CERT_CHANGED` 失败，直到用户重新核对并保存。
 | `POST /api/console/review` | `{}` | 确认从 `.env` 导入的设置，`ConsoleSettingsResponse` |
 | `POST /api/console/password` | `{ current, next }`（`next` 10–256 个字符） | 成功后吊销其他会话；当前密码错误 `403 WRONG_PASSWORD`，并与登录共用同一地址的失败计数：超限后 `429 RATE_LIMITED`（`retryAfterSec`） |
-| `GET /api/console/tokens` | — | `{ ok: true, tokens: PublicTokenRecord[] }`（不含哈希；完整权限令牌曾在 Telegram 群组里用 `/auth` 发出时带 `telegramExposedAtIso`：群成员都看到了它，它从此不能再绑定任何聊天，仍可作令牌使用，控制台提示撤销） |
-| `POST /api/console/tokens` | `{ name, permissions: TokenPermission[], lifetimeDays: 1 \| 7 \| 30 \| 90 \| 365 \| null }`（v1.8.0；旧写法 `scope: "read"` 等于 `["sms-read"]`，`"full"` 等于全部四项，仍然接受） | `{ ok: true, token, record }`，`token` 只返回这一次；`record.permissions` 为它的权限，`record.scope` 是给旧版本看的派生值（四项齐全为 `full`，否则 `read`）；上限 50 个 |
+| `GET /api/console/tokens` | — | `{ ok: true, tokens: PublicTokenRecord[] }`（不含哈希；每个令牌都有布尔值 `redact`：它拿到的设备标识是否遮住；完整权限令牌曾在 Telegram 群组里用 `/auth` 发出时带 `telegramExposedAtIso`：群成员都看到了它，它从此不能再绑定任何聊天，仍可作令牌使用，控制台提示撤销） |
+| `POST /api/console/tokens` | `{ name, permissions: TokenPermission[], lifetimeDays: 1 \| 7 \| 30 \| 90 \| 365 \| null, redact?: boolean }`（`redact` 省略时为 `true`，遮住设备标识，非布尔 `400`；权限自 v1.8.0 起；旧写法 `scope: "read"` 等于 `["sms-read"]`，`"full"` 等于全部四项，仍然接受） | `{ ok: true, token, record }`，`token` 只返回这一次；`record.permissions` 为它的权限，`record.scope` 是给旧版本看的派生值（四项齐全为 `full`，否则 `read`）；上限 50 个 |
 | `POST /api/console/tokens/permissions` | `{ id, permissions: TokenPermission[] }`（v1.8.0；每项为 `"sms-read"`、`"control"`、`"access"`、`"sms-write"` 之一，不重复） | `{ ok: true, record }`：令牌的值、名称与有效期不变；它打开的 SSE 断开，按新权限重连；审计 `token.permissions`；不存在 `404` |
+| `POST /api/console/tokens/masking` | `{ id, redact: boolean }` | `{ ok: true, record }`：立即对 REST 与 MCP 生效；它打开的 SSE 断开，重连后按新设置；审计 `token.masking`；`redact` 非布尔 `400`；不存在 `404` |
 | `POST /api/console/tokens/revoke` | `{ id }` | `{ ok: true, record }`，并断开该令牌的 SSE、解绑用它经 `/auth` 绑定的 Telegram 聊天（审计 `detail` 注明解绑了几个）；不存在 `404` |
 | `POST /api/console/telegram/pairing-code` | `{ group?: boolean }` | `{ ok: true, code, expiresInSec: 600, group, command }`：私聊机器人发 `/auth <code>` 绑定，只能用一次；`group: true` 生成群组绑定码（也可用于私聊），`command` 为要发送的原文（已知机器人用户名时为 `/auth@<bot> <code>`）；审计 `detail` 为 `group`；`group` 非布尔 `400`；未配置机器人 `409 TELEGRAM_DISABLED` |
 | `GET /api/console/telegram/chats` | — | `TelegramChatsResponse`：机器人能到达的每个聊天，先是经 `/auth` 绑定的（最新在前；怎么绑定的、用的令牌名、群组的话题与绑定者），再是只由 `TELEGRAM_CHAT_IDS` 授权的（按其顺序）；没有机器人时为空列表 |
@@ -752,9 +755,9 @@ export type AlertCode =
 | `POST /api/console/access-schedules` | 确认 `confirm: true`。创建用 `action: "create"`、`layer: "wifi" 或 "firewall"`、`policy: "allow" 或 "deny"`、`macAddress`。`kind: "pause" 或 "grant"` 另带 `minutes`（1–1440），`kind: "online" 或 "bedtime"` 另带周一开始的 `weekMask` 及 `startTime`、`endTime`（HH:mm）。停止并恢复用 `action: "cancel"` 与 `id`，保留路由器现状只移除计划用 `action: "forget"` 与 `id`。返回当前 `jobs`，需要检查 `issue` 和 `pending`。路由器能用单条规则表示的时段走原有 `timeRule` 操作 |
 | `POST /api/console/year-reports` | `{ action: "create", confirm: true }` 默认保存本年度数据。可另传整数 `year`，保存今年、上一年或仍有历史记录的更早年份。同一年可以保存多份。往年统计截至 12 月 31 日末，按保存时仍保留的历史计算，`generatedAtMs` 为实际生成时间。`{ action: "delete", id, confirm: true }` 删除指定报告。只给已登录的控制台 | 新建返回 `{ ok: true, saved: { id, year, generatedAtMs } }`，删除成功返回 `{ ok: true }`。现有报告不会自动被新报告替换 |
 | `POST /api/console/history` | `{ original, policy, forget, preview: true }` 预览。`original` 是 `/api/console` 返回的 `history.policy`，`policy` 是新设置，`forget` 只接受新设置中已关闭的类别。保存时用 `confirm: true` 代替 `preview`。缩短任一保留期或清除一类记录，还要附上 `confirmRemoval: true` 和同一会话 5 分钟内对同一改动的 `reviewId` | 预览返回 `{ ok: true, reviewId, removal }`，含预计移除的各档格数、时段和明细条数。保存成功返回 `ConsoleSettingsResponse`。设置过期或确认不匹配返回 400。仅限登录控制台 |
-| `POST /api/console/behaviour` | `BehaviourOverrides` 的任意子集（v1.8.0）：每项一个合法值，或 `null` 回到 `.env`；未知设置、空请求体、越界值 `400 VALIDATION_ERROR`（规则见 `src/behaviour-settings.ts`，与 `.env` 的解析一致：分钟数 `0` 为关闭，锁频回滚 `3–1440`、自动重拨 `1–1440`，RSRP 阈值 `-140…-44`，SINR 阈值 `-20…40`，每小时短信上限 `0–1000`，国家码 `+1…+9999` 或 `""` 跟随 SIM） | 立即生效（无需重启）：`ConsoleSettingsResponse`，`behaviour` 为每项的生效值、来源（`console` / `env`）与 `.env` 的值；审计 `settings.behaviour`，`detail` 列出改动（如 `MCP_ALLOW_MUTATIONS true, LOCK_ROLLBACK_AFTER_MIN from .env`） |
+| `POST /api/console/behaviour` | `BehaviourOverrides` 的任意子集（v1.8.0）：每项一个合法值，或 `null` 回到 `.env`；未知设置（包括已改为按令牌设置的 `redactApi`）、空请求体、越界值 `400 VALIDATION_ERROR`（规则见 `src/behaviour-settings.ts`，与 `.env` 的解析一致：分钟数 `0` 为关闭，锁频回滚 `3–1440`、自动重拨 `1–1440`，RSRP 阈值 `-140…-44`，SINR 阈值 `-20…40`，每小时短信上限 `0–1000`，国家码 `+1…+9999` 或 `""` 跟随 SIM） | 立即生效（无需重启）：`ConsoleSettingsResponse`，`behaviour` 为每项的生效值、来源（`console` / `env`）与 `.env` 的值；审计 `settings.behaviour`，`detail` 列出改动（如 `MCP_ALLOW_MUTATIONS true, LOCK_ROLLBACK_AFTER_MIN from .env`） |
 | `GET /api/console/device-report` | — | `{ ok: true, report: DeviceReport }`：脱敏设备报告，只含结构（见 2.9 节），由用户自己决定是否提交 |
-| `GET /api/audit?limit=200` | — | `{ ok: true, entries: AuditEntry[] }`（最新在前，最多 500 条；任何已登录调用方可读，`REDACT_SENSITIVE_IN_API` 下 Bearer 调用方拿到的 `detail` 遮住 IP 地址） |
+| `GET /api/audit?limit=200` | — | `{ ok: true, entries: AuditEntry[] }`（最新在前，最多 500 条；任何已登录调用方可读，令牌的 `redact` 为 `true` 时 `detail` 遮住 IP 地址） |
 | `GET /metrics` | — | Prometheus 文本格式；需 Bearer 令牌（只读即可）；关闭时 `404`。不带 `Authorization` 的请求回 `401`，与 `/api/*`、`/mcp` 一样不计入鉴权失败（带了错误令牌的照样计入）。除 `fengsui_*` 路由器与调度器指标外，还有守护进程自身的 `process_resident_memory_bytes`、`process_cpu_seconds_total`、`nodejs_heap_size_used_bytes`、`nodejs_eventloop_lag_p99_seconds` / `_max_seconds`（最近一个完整的 1 分钟窗口）、`fengsui_sse_clients`、`fengsui_telegram_outbox_pending`（无机器人时不输出） |
 
 类型定义以源码为准：[`ConnectionTestResult`](../../src/scheduler.ts) · [`ConsoleSettingsResponse`](../../src/api-contract.ts) · [`TelegramChatRecord`](../../src/api-contract.ts) · [`TelegramChatsResponse`](../../src/api-contract.ts) · [`AuditEntry`](../../src/audit-log.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
@@ -809,7 +812,7 @@ export type AlertCode =
 
 | 方法与路径 | 调用方 | 响应 |
 | :--- | :--- | :--- |
-| `GET /api/device/profile` | 任何已登录调用方（控制台、完全或只读令牌）；不含任何设备标识，`REDACT_SENSITIVE_IN_API` 不影响它；与设备报告一样再过一遍第二道防线（见下） | `DeviceProfileResponse` |
+| `GET /api/device/profile` | 任何已登录调用方（控制台、完全或只读令牌）；不含任何设备标识，令牌的 `redact` 不影响它；与设备报告一样再过一遍第二道防线（见下） | `DeviceProfileResponse` |
 
 类型定义以源码为准：[`DeviceProfileResponse`](../../src/api-contract.ts) · [`DeviceProfile`](../../src/device-profile.ts) · [`DeviceIdentity`](../../src/device-profile.ts) · [`DeviceCapabilities`](../../src/device-profile.ts)。下面是这些类型原先在本文里的字段说明（原注释，逐条保留）：
 
@@ -1075,7 +1078,7 @@ export type AlertCode =
 - **端点与鉴权**：`GET /api/events`，鉴权方式与其他 `/api/*` 路由相同。浏览器使用原生 `new EventSource("/api/events", { withCredentials: true })` 自动复用 `HttpOnly` Cookie；脚本可使用 Bearer 头。
 - **连接上限**：全局 `SSE_MAX_CLIENTS`（默认 `32`），单 IP 桶（IPv6 为 `/64`）`6` 条；超限返回 `429 SSE_LIMIT_REACHED`。
 - **首帧推送**：连入瞬间立即依次下发 `hello`（含短信状态快照）、`session:avoidance`（反映当前状态，未避让时 `active: false`），若已有缓存遥测再下发 `telemetry`，无需等待 `5s` 轮询定时器。
-- **按订阅方脱敏**：Cookie 订阅者（Web 控制台）收到原值；`REDACT_SENSITIVE_IN_API=true` 时，Bearer 订阅者收到的 `hello` 内遥测、`telemetry` 与 `topology` 事件均为脱敏副本（规则见 1.2 节第 4 条）。同一事件对两类订阅者使用相同的 `id`。
+- **按订阅方脱敏**：Cookie 订阅者（Web 控制台）收到原值；打开它的令牌 `redact` 为 `true` 时，Bearer 订阅者收到的 `hello` 内遥测、`telemetry` 与 `topology` 事件均为脱敏副本（规则见 1.2 节第 4 条）。同一事件对两类订阅者使用相同的 `id`。
 - **重连间隔**：连入时先发一行 `retry: <毫秒>`（每个订阅方在 5–10 s 之间随机取一个，`SSE_RETRY_MIN_MS` + `SSE_RETRY_SPREAD_MS`），让自己重连的客户端（`EventSource`）在守护进程重启后错开回来；Web 控制台出错即关流、自己按带抖动的退避重连，不受它影响。没有订阅方时广播直接返回，不序列化、不脱敏。
 - **帧格式**：`id: <自增序号>\nevent: <name>\ndata: <单行 JSON>\n\n`。服务端**不支持** `Last-Event-ID` 断点续传；重连后应以新的 `hello` 快照重建前端状态（`neighbors` / `topology` / `settings` 需另行调用对应 `GET` 接口补齐）。
 - **心跳保活帧**：每隔 `SSE_HEARTBEAT_MS`（默认 `15000ms`，最小 `3000ms`）写入标准 SSE 注释行：
@@ -1098,7 +1101,7 @@ export type AlertCode =
 | `neighbors` | 每 `NEIGHBOR_SCAN_INTERVAL_MS`（默认 `60s`）后台扫描或手动 `scan` 完成 | `NeighborScanSnapshot` |
 | `topology` | 服务启动时、每 `60s` 后台刷新或手动刷新完成 | `TerminalTopologySnapshot` |
 | `settings` | settings 完整读取完成（`POST /api/settings/refresh`、MCP 刷新、安全开关写入后的回读），或 Wi-Fi 7 / 天线 / 移动数据写入后更新 `writes` 和同一会话读回的值（此时 `capturedAtIso` 保持上次完整读取时间），以及之后有新读数或没读到时更新 `writes`。**无后台定时推送** | `RouterSettingsSnapshot` |
-| `access-control` | 服务启动时与每 `60s` 随拓扑刷新、`POST /api/access-control/refresh`，以及任一访问控制写入成功后（携带回读结果） | `AccessControlSnapshot`（Bearer 订阅者在 `REDACT_SENSITIVE_IN_API=true` 时收到脱敏副本） |
+| `access-control` | 服务启动时与每 `60s` 随拓扑刷新、`POST /api/access-control/refresh`，以及任一访问控制写入成功后（携带回读结果） | `AccessControlSnapshot`（Bearer 订阅者的令牌 `redact` 为 `true` 时收到脱敏副本） |
 | `session:avoidance` | **真人管理员登录/退出 `192.168.8.1` 导致避让状态跃迁时立即推送**，以及每个新连接的首帧 | `AvoidanceBroadcastPayload` |
 | `history:changed` | 保存历史设置 | 记下 `historyRevision` 并重新查询图表，`clearLive` 为真时还需清空实时速率缓存。重连后 `hello.historyRevision` 若有变化，两种缓存都要清空并重新查询 |
 | `settings:invalidated` | 路由器开关写入后未能读回设置，或设备列表和访问控制已切换到另一次连接 | `{}`，清除缓存中的旧设置，待重新读取后显示 |
@@ -1177,7 +1180,8 @@ export type AlertCode =
 ### 4.2 暴露的 17 项 MCP Tools 与 3 项 Resources
 - **只读观测类（6 项，`readOnlyHint: true`）**：`get_cpe_telemetry`、`query_telemetry_history`、`list_neighbor_cells`、`get_cpe_session_status`（含 `selfHeal`，见 2.2 节；`build`，见 2.1 节）、`list_terminal_topology`、`get_router_settings`。
   - `get_cpe_telemetry` / `list_terminal_topology` / `get_router_settings`：传入 `refresh: true` 或缓存为空时触发一次瞬时采集。
-  - `get_cpe_telemetry`、`list_terminal_topology` 与资源 `fengsui://telemetry/latest` 在 `REDACT_SENSITIVE_IN_API=true`（默认）时返回脱敏副本（规则见 1.2 节第 4 条），设为 `false` 后返回原值。
+  - `get_cpe_telemetry`、`list_terminal_topology` 与资源 `fengsui://telemetry/latest` 在调用它的令牌 `redact` 为 `true`（默认）时返回脱敏副本（规则见 1.2 节第 4 条），为 `false` 时返回原值。
+  - 任何工具的结果里有内容被遮住时，都带 `identifiersMasked: true` 与 `maskingNotice`（一句英文：这个令牌拿到的标识被遮住了，主人可以在「烽燧设置 → 令牌与 AI」为它关掉，英文是 FengSui settings → Tokens & AI）。没有遮住任何内容时两个字段都没有。由 `src/mcp-server.ts` 统一加上，工具只经 `McpCall.output`（`src/mcp-tool-provider.ts`）交出带标识的内容。
   - `list_neighbor_cells`：`scanNow: true` 强制扫描；省略时仅在缓存为空时扫描；`scanNow: false` 只读缓存。
   - `get_cpe_telemetry`、`list_neighbor_cells`、`list_terminal_topology`、`get_router_settings` 的结果用 REST 的字段名 `schedulerStatus` 给出调度器状态（`SchedulerStatusSnapshot`）；旧名 `sessionStatus` 暂时同时给出、值相同，下一个主版本去掉。
   - `query_telemetry_history`：参数与校验规则同 `GET /api/timeseries`。
@@ -1280,7 +1284,7 @@ export interface McpToolErrorPayload {
 
 | 工具 | 参数 | 说明 |
 | :--- | :--- | :--- |
-| `get_access_control` | `refresh?: boolean` | `AccessControlSnapshot`（按 `REDACT_SENSITIVE_IN_API` 脱敏）+ `untrustedDataNotice`（设备名来自 DHCP / mDNS） |
+| `get_access_control` | `refresh?: boolean` | `AccessControlSnapshot`（按令牌的 `redact` 脱敏）+ `untrustedDataNotice`（设备名来自 DHCP / mDNS） |
 | `get_lan_settings` | `section: "dhcp" \| "routerLog" \| "sipAlg" \| "upnpMappings" \| "portForward" \| "domainFilter" \| "ipFilter"` | 按需读取一个分区。`hidden: true` 表示路由器在过滤关着时不给看名单，不等于名单是空的。设备名和日志均为不可信文本。脱敏时隐藏名称、完整地址和全部日志正文 |
 | `set_ip_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 ipFilter，保留原规则。不得回传脱敏过的地址。提交后检查 verified |
 | `set_domain_filter` | 参数与 REST 相同，需要 `confirm: true` | 先读 domainFilter，保留其余条目和适用设备。确认黑名单或白名单、适用范围，再核对 verified |

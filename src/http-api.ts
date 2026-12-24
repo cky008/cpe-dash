@@ -41,7 +41,7 @@ import type { NotificationHub } from "./notify/hub.ts";
 import { type ApiOperation, type OperationHandlers, apiOperation, runOperation } from "./operations/registry.ts";
 import { maskMacTail } from "./privacy-mask.ts";
 import { refusalOf, restEnvelopeOf } from "./refusal.ts";
-import { lanForOutput, lanResultForOutput, accessControlForOutput, auditForOutput, telemetryForOutput, topologyForOutput } from "./redact.ts";
+import { lanForOutput, lanResultForOutput, macsForOutput, accessControlForOutput, auditForOutput, telemetryForOutput, topologyForOutput } from "./redact.ts";
 import { sanitizeDeviceProfile } from "./sanitize.ts";
 import { CpeNotConfiguredError } from "./scheduler.ts";
 import { SELF_HEAL_OFF, type SelfHealStatus } from "./self-heal-status.ts";
@@ -85,7 +85,7 @@ export interface ApiExchange {
 
 /** Who asks, as the transport authenticated them. */
 export interface ApiCaller {
-  /** Bearer callers get the REDACT_SENSITIVE_IN_API copies (the console reveals on screen instead). */
+  /** Mask identifiers: a Bearer caller whose token says so (the console gets plain values and reveals on screen). */
   redact: boolean;
   clientIp: string;
   /** The sign-in limiter's bucket of the caller's address. */
@@ -440,7 +440,7 @@ export class FengSuiApi {
       accessControl: accessControlForOutput(result.accessControl, redact),
       changed: result.changed,
       ...(result.verified === undefined ? {} : { verified: result.verified }),
-      alsoBlocked: redact ? result.alsoBlocked.map(maskMacTail) : result.alsoBlocked,
+      alsoBlocked: macsForOutput(result.alsoBlocked, redact),
     };
   }
 

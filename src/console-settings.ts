@@ -1,6 +1,6 @@
 import crypto from "node:crypto";
 import { type AgentTestRecord, copyAgentTestRecord, isAgentTestRecord } from "./agent-test.ts";
-import { type BehaviourKey, type BehaviourOverrides, sanitizeBehaviourOverrides } from "./behaviour-settings.ts";
+import { type BehaviourKey, type BehaviourOverrides, type StoredBehaviour, sanitizeBehaviourOverrides } from "./behaviour-settings.ts";
 import { MAX_TOKENS, TOKEN_PERMISSIONS, type TokenPermission, type TokenRequest, type TokenScope, permissionsForScope, scopeForPermissions } from "./console-policy.ts";
 import { WRITE_FEATURES, type WriteFeature } from "./features.ts";
 import { AtomicFileWriter, type StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
@@ -63,6 +63,11 @@ export interface TokenRecord {
   scope: TokenScope;
   /** What it may do besides reading (REST and MCP alike). */
   permissions: TokenPermission[];
+  /**
+   * Whether device identifiers are masked in what it gets (REST, SSE and MCP alike). A file from before
+   * this was per token has none: loading it gives each token what the one switch for all of them said.
+   */
+  redact?: boolean;
   /** SHA-256 (hex) of the token: tokens are 256-bit random, so a fast hash is enough. */
   hash: string;
   /** Its last four characters, to tell tokens apart in the list. */
@@ -79,7 +84,13 @@ export interface TokenRecord {
   telegramExposedAtIso?: string;
 }
 
-export type PublicTokenRecord = Omit<TokenRecord, "hash">;
+/** A token as the console lists it: its masking is always stated. */
+export type PublicTokenRecord = Omit<TokenRecord, "hash" | "redact"> & { redact: boolean };
+
+/** What the console may see of a token. Without a setting of its own its identifiers are masked. */
+function publicToken({ hash: _hash, ...rest }: TokenRecord): PublicTokenRecord {
+  return { ...rest, permissions: [...rest.permissions], redact: rest.redact !== false };
+}
 
 /**
  * One write its owner turned off on one router model. On a model nobody verified, the writes FengSui
@@ -125,6 +136,8 @@ export interface BearerIdentity {
   name: string;
   scope: TokenScope;
   permissions: TokenPermission[];
+  /** Mask device identifiers in what this token gets. */
+  redact: boolean;
   /** When the token stops working (`null`: never), so a stream it opened ends then too. */
   expiresAtMs: number | null;
 }
@@ -153,7 +166,7 @@ interface PersistedConsoleSettings {
   /** `null` follows METRICS_ENABLED from `.env`. */
   metricsEnabled: boolean | null;
   /** AI master switches, self-healing, alerts and SMS behaviour set in the console; a missing key follows `.env`. */
-  behaviour: BehaviourOverrides;
+  behaviour: StoredBehaviour;
   /** Automatic forwarding is off until the owner has added a number and explicitly switched it on. */
   smsForwarding: SmsForwarding;
   /** Imported from `.env` and not yet confirmed in the console's guided check. */
@@ -300,12 +313,22 @@ export class ConsoleSettings {
     this.#cost = opts.scryptCost ?? DEFAULT_SCRYPT_COST;
   }
 
-  /** Load the store; `false` when there is none yet (a first start). */
-  load(): boolean {
+  /**
+   * Load the store; `false` when there is none yet (a first start). A token without a masking setting of
+   * its own gets the one that was in force for every token: the switch the console had, else
+   * REDACT_SENSITIVE_IN_API. It is saved at once, so from then on only the console changes it.
+   */
+  load(config: Partial<Pick<AppConfig, "redactSensitiveInApi">> = {}): boolean {
     const parsed = this.#cipher.readJsonFileOrQuarantine<Partial<PersistedConsoleSettings>>(this.filePath);
     assertKnownDataFormat(this.filePath, parsed?.format, FORMAT);
     if (!parsed) return false;
-    const tokens = Array.isArray(parsed.tokens) ? parsed.tokens.filter((t) => t && typeof t.hash === "string" && typeof t.id === "string").map(withPermissions) : [];
+    const behaviour = sanitizeBehaviourOverrides(parsed.behaviour);
+    const redact = behaviour.redactApi ?? config.redactSensitiveInApi ?? true;
+    const tokens = Array.isArray(parsed.tokens)
+      ? parsed.tokens
+          .filter((t) => t && typeof t.hash === "string" && typeof t.id === "string")
+          .map((t) => ({ ...withPermissions(t), redact: typeof t.redact === "boolean" ? t.redact : redact }))
+      : [];
     const disabledWrites = Array.isArray(parsed.disabledWrites) ? parsed.disabledWrites.filter(isDisabledWrite).map((d) => ({ ...d })).slice(-MAX_DISABLED_WRITES) : [];
     const agentTest = isAgentTestRecord(parsed.agentTest) ? copyAgentTestRecord(parsed.agentTest) : null;
     // Versions before 1.9.0 kept the writes an owner had consented to (`experimental`): those writes
@@ -313,17 +336,20 @@ export class ConsoleSettings {
     const { experimental: _consents, ...known } = parsed as Partial<PersistedConsoleSettings> & { experimental?: unknown };
     // /reset was on by default before; only a choice the owner made in the console turns it on now
     const telegramReset = known.telegramResetChosen === true && known.telegramReset === true;
-    this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour: sanitizeBehaviourOverrides(parsed.behaviour), smsForwarding: storedForwarding(parsed.smsForwarding), signIn: sanitizeSignInState(parsed.signIn) };
+    this.#state = { ...defaultState(), ...known, telegramReset, format: FORMAT, tokens, disabledWrites, agentTest, behaviour, smsForwarding: storedForwarding(parsed.smsForwarding), signIn: sanitizeSignInState(parsed.signIn) };
     this.#reindex();
+    if (tokens.length > 0 && parsed.tokens?.some((t) => t && typeof t.redact !== "boolean")) this.#save();
     return true;
   }
 
   /**
    * First start: carry the `.env` setup over, so nothing changes for an existing install. The router
    * connection comes from CPE_*; API_TOKEN (CPE_PASSWORD when unset) becomes the console password
-   * and, like API_TOKEN_READONLY, a token existing clients keep using until it is revoked.
+   * and, like API_TOKEN_READONLY, a token existing clients keep using until it is revoked. Their
+   * identifiers are masked as REDACT_SENSITIVE_IN_API says.
    */
-  importFromEnv(config: Pick<AppConfig, "cpeUrl" | "cpeUsername" | "cpePassword" | "apiToken" | "apiTokenReadonly">): void {
+  importFromEnv(config: Pick<AppConfig, "cpeUrl" | "cpeUsername" | "cpePassword" | "apiToken" | "apiTokenReadonly"> & Partial<Pick<AppConfig, "redactSensitiveInApi">>): void {
+    const redact = config.redactSensitiveInApi ?? true;
     const nowIso = new Date(this.#now()).toISOString();
     const state = defaultState();
     if (config.cpePassword) state.cpe = { url: config.cpeUrl, username: config.cpeUsername, password: config.cpePassword };
@@ -331,9 +357,9 @@ export class ConsoleSettings {
       state.loginHash = hashLoginSync(config.apiToken, this.#cost);
       state.loginChangedAtIso = nowIso;
       state.loginFromEnv = true;
-      state.tokens.push(this.#record("API_TOKEN (.env)", permissionsForScope("full"), config.apiToken, nowIso, null, true));
+      state.tokens.push(this.#record("API_TOKEN (.env)", permissionsForScope("full"), config.apiToken, nowIso, null, redact, true));
     }
-    if (config.apiTokenReadonly) state.tokens.push(this.#record("API_TOKEN_READONLY (.env)", permissionsForScope("read"), config.apiTokenReadonly, nowIso, null, true));
+    if (config.apiTokenReadonly) state.tokens.push(this.#record("API_TOKEN_READONLY (.env)", permissionsForScope("read"), config.apiTokenReadonly, nowIso, null, redact, true));
     state.reviewPending = state.cpe !== null || state.loginHash !== null;
     this.#state = state;
     this.#reindex();
@@ -496,7 +522,8 @@ export class ConsoleSettings {
 
   /** What the console set over `.env` (a missing key follows `.env`). */
   get behaviourOverrides(): BehaviourOverrides {
-    return { ...this.#state.behaviour };
+    const { redactApi: _legacy, ...overrides } = this.#state.behaviour;
+    return overrides;
   }
 
   get smsForwarding(): SmsForwarding {
@@ -523,7 +550,7 @@ export class ConsoleSettings {
       if (value === null || value === undefined) delete next[key];
       else next[key] = value;
     }
-    this.#state.behaviour = next as BehaviourOverrides;
+    this.#state.behaviour = next as StoredBehaviour;
     this.#save();
   }
 
@@ -583,12 +610,13 @@ export class ConsoleSettings {
 
   // ------------------------------------------------------------ Bearer tokens
 
-  #record(name: string, permissions: TokenPermission[], token: string, nowIso: string, expiresAtIso: string | null, imported = false): TokenRecord {
+  #record(name: string, permissions: TokenPermission[], token: string, nowIso: string, expiresAtIso: string | null, redact: boolean, imported = false): TokenRecord {
     return {
       id: crypto.randomUUID(),
       name,
       scope: scopeForPermissions(permissions),
       permissions: [...permissions],
+      redact,
       hash: sha256Hex(token),
       hint: imported ? IMPORTED_TOKEN_HINT : token.slice(-4),
       createdAtIso: nowIso,
@@ -603,7 +631,7 @@ export class ConsoleSettings {
   }
 
   listTokens(): PublicTokenRecord[] {
-    return this.#state.tokens.map(({ hash: _hash, ...rest }) => ({ ...rest }));
+    return this.#state.tokens.map(publicToken);
   }
 
   /** Mint a token with its permissions; the value is returned once and only its hash is kept. */
@@ -612,12 +640,11 @@ export class ConsoleSettings {
     const nowMs = this.#now();
     const token = `${TOKEN_PREFIX}${crypto.randomBytes(32).toString("base64url")}`;
     const expiresAtIso = input.lifetimeDays === null ? null : new Date(nowMs + input.lifetimeDays * 86_400_000).toISOString();
-    const record = this.#record(input.name, input.permissions, token, new Date(nowMs).toISOString(), expiresAtIso);
+    const record = this.#record(input.name, input.permissions, token, new Date(nowMs).toISOString(), expiresAtIso, input.redact ?? true);
     this.#state.tokens.push(record);
     this.#byHash.set(record.hash, record);
     this.#save();
-    const { hash: _hash, ...visible } = record;
-    return { token, record: visible };
+    return { token, record: publicToken(record) };
   }
 
   /** Change what a token may do (it keeps its value, name and lifetime); `null` when there is no such token. */
@@ -627,8 +654,16 @@ export class ConsoleSettings {
     record.permissions = [...permissions];
     record.scope = scopeForPermissions(permissions);
     this.#save();
-    const { hash: _hash, ...visible } = record;
-    return { ...visible, permissions: [...visible.permissions] };
+    return publicToken(record);
+  }
+
+  /** Mask device identifiers in what a token gets, or stop masking them; `null` when there is no such token. */
+  setTokenMasking(id: string, redact: boolean): PublicTokenRecord | null {
+    const record = this.#state.tokens.find((t) => t.id === id);
+    if (!record) return null;
+    record.redact = redact;
+    this.#save();
+    return publicToken(record);
   }
 
   revokeToken(id: string): PublicTokenRecord | null {
@@ -638,8 +673,7 @@ export class ConsoleSettings {
     if (!removed) return null;
     this.#byHash.delete(removed.hash);
     this.#save();
-    const { hash: _hash, ...visible } = removed;
-    return visible;
+    return publicToken(removed);
   }
 
   /** The identity behind a Bearer token, or `null` (unknown, revoked or expired). */
@@ -654,7 +688,7 @@ export class ConsoleSettings {
       this.#persistedUse.set(record.id, nowMs);
       this.#save();
     }
-    return { tokenId: record.id, name: record.name, scope: record.scope, permissions: [...record.permissions], expiresAtMs: record.expiresAtIso === null ? null : Date.parse(record.expiresAtIso) };
+    return { tokenId: record.id, name: record.name, scope: record.scope, permissions: [...record.permissions], redact: record.redact !== false, expiresAtMs: record.expiresAtIso === null ? null : Date.parse(record.expiresAtIso) };
   }
 
   /**

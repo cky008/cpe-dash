@@ -2,7 +2,7 @@ import type { TokenPermission } from "../console-policy.ts";
 import { CpeControlValidationError } from "../control-error.ts";
 import { CONTROL_FEATURES, type ControlAction, type WriteFeature } from "../features.ts";
 import type { JsonSchemaProperty } from "../mcp-schema.ts";
-import type { McpToolDefinition } from "../mcp-tool-provider.ts";
+import type { McpCall, McpToolDefinition } from "../mcp-tool-provider.ts";
 import { LAN_OPERATIONS } from "./lan.ts";
 import { ACCESS_OPERATIONS } from "./access.ts";
 import { CELLULAR_OPERATIONS } from "./cellular-settings.ts";
@@ -248,9 +248,9 @@ export async function runOperation<Ops extends OperationName, Call, Result>(hand
   return await handler(input, call);
 }
 
-/** A provider's MCP handlers: one for each tool in its list, taking the tool's checked input (and its arguments as sent). */
+/** A provider's MCP handlers: one for each tool in its list, taking the tool's checked input, its arguments as sent and the call (what its token may see). */
 export type ToolHandlers<P extends McpProvider> = {
-  readonly [O in ProviderOperation<P>]: (input: ToolInputOf<O>, args: Fields) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  readonly [O in ProviderOperation<P>]: (input: ToolInputOf<O>, args: Fields, call: McpCall) => Record<string, unknown> | Promise<Record<string, unknown>>;
 };
 
 /** The operation of this provider a tool name names (`null`: none of its tools). */
@@ -260,10 +260,10 @@ export function providerOperation<P extends McpProvider>(provider: P, tool: stri
 }
 
 /** Check a tool's arguments with its input check, then run its handler. */
-export async function runTool<P extends McpProvider>(handlers: ToolHandlers<P>, op: ProviderOperation<P>, args: Fields): Promise<Record<string, unknown>> {
+export async function runTool<P extends McpProvider>(handlers: ToolHandlers<P>, op: ProviderOperation<P>, args: Fields, call: McpCall): Promise<Record<string, unknown>> {
   const input = toolInput(op, args);
-  const handler = handlers[op] as (input: unknown, args: Fields) => Record<string, unknown> | Promise<Record<string, unknown>>;
-  return await handler(input, args);
+  const handler = handlers[op] as (input: unknown, args: Fields, call: McpCall) => Record<string, unknown> | Promise<Record<string, unknown>>;
+  return await handler(input, args, call);
 }
 
 // ---------------------------------------------------------------------------- Telegram

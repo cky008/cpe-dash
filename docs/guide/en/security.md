@@ -100,7 +100,7 @@ The [lock check](locking.md#lock-check) is on by default. During a rollback watc
 
 - In **Appearance → When opening the console**, choose **Mask details** or **Show all**. Details start masked. Your choice takes effect immediately and is saved in this browser. The header eye button temporarily changes visibility, including in data analysis. The eye in the analysis view affects only that visit.
 - The header eye button hides IMEI, IMSI, phone numbers, MAC addresses, WAN addresses and SMS contents. Names in Connected devices stay visible. Data analysis shows numbers instead of names while masked. Check the screen, device names included, before sharing it.
-- Token-authenticated API requests, real-time events, and MCP receive redacted data by default (`REDACT_SENSITIVE_IN_API=true`).
+- Token-authenticated API requests, real-time events, and MCP receive masked data by default. The switch belongs to the token: under FengSui settings → Tokens & AI, every token shows whether **Mask device identifiers** is on. Turn it off only for a token that needs the real values.
 
 ## Report security issues
 

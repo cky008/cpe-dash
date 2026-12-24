@@ -127,7 +127,7 @@ describe("Device identifiers in the telemetry snapshot (IMEI / IMSI / own number
   });
 });
 
-describe("REDACT_SENSITIVE_IN_API copies for Bearer API, SSE and MCP clients (src/redact.ts)", () => {
+describe("masked copies for tokens over the API, SSE and MCP (src/redact.ts)", () => {
   it("masks identifiers visibly instead of substituting look-alike values, and never touches the daemon's snapshot", async () => {
     const plain = await collect(DEVICE_INFO_WITH_IDENTIFIERS);
     const before = structuredClone(plain);

@@ -8,7 +8,7 @@ import { cardHead, kv } from "./widgets.ts";
 /**
  * Device identity (IMEI / IMSI / own number) and network identity (WAN IPv4 / IPv6, DNS, MAC),
  * masked by default with a per-card reveal button. The daemon sends the web console plain values
- * (REDACT_SENSITIVE_IN_API covers only Bearer API and MCP clients), so revealing always works.
+ * (a token's masking covers only Bearer API and MCP clients), so revealing always works.
  */
 export function mountIdentityCards(ctx: AppContext): void {
   const identityRoot = byId("identityCard");

@@ -16,12 +16,13 @@ import type {
   PairingCodeResponse,
   TelegramChatRecord,
   TelegramChatsResponse,
+  TokenMaskingResponse,
 } from "./api-contract.ts";
 import type { AuditActor, AuditLog } from "./audit-log.ts";
 import { BEHAVIOUR_ENV, type BehaviourValues, DEFAULT_BEHAVIOUR, describeBehaviour, readBehaviourPatch, resolveBehaviour } from "./behaviour-settings.ts";
 import type { CredentialVerdict } from "./http-auth.ts";
 import { normalizeCpeUrl } from "./config.ts";
-import { describePermissions, readTokenPermissions, readTokenRequest, validateNewPassword } from "./console-policy.ts";
+import { describePermissions, readTokenMasking, readTokenPermissions, readTokenRequest, validateNewPassword } from "./console-policy.ts";
 import { type ConsoleSettings, PAIRING_CODE_TTL_MS } from "./console-settings.ts";
 import { CpeControlValidationError } from "./control-error.ts";
 import { switchExperimentalWrite } from "./experimental-switch.ts";
@@ -226,14 +227,14 @@ export class SettingsHttpRoutes {
       }
       case "/api/console/tokens": {
         const request = readTokenRequest(await ctx.readJsonBody());
-        const { name, permissions, lifetimeDays } = request;
+        const { name, permissions, lifetimeDays, redact } = request;
         let minted;
         try {
           minted = settings.createToken(request);
         } catch (err) {
           throw new CpeControlValidationError(err instanceof Error ? err.message : String(err));
         }
-        audit?.record({ action: "token.create", outcome: "applied", detail: `${name} (${describePermissions(permissions)}, ${lifetimeDays === null ? "never expires" : `${lifetimeDays} d`})`, actor: CONSOLE });
+        audit?.record({ action: "token.create", outcome: "applied", detail: `${name} (${describePermissions(permissions)}, ${lifetimeDays === null ? "never expires" : `${lifetimeDays} d`}${redact ? "" : ", identifiers not masked"})`, actor: CONSOLE });
         ctx.sendJson(200, { ok: true, token: minted.token, record: minted.record });
         return true;
       }
@@ -250,6 +251,21 @@ export class SettingsHttpRoutes {
         this.#opts.disconnectToken(updated.id);
         audit?.record({ action: "token.permissions", outcome: "applied", detail: `${updated.name}: ${describePermissions(permissions)}`, actor: CONSOLE });
         ctx.sendJson(200, { ok: true, record: updated });
+        return true;
+      }
+      case "/api/console/tokens/masking": {
+        const body = await ctx.readJsonBody();
+        const id = text(body, "id", 64) ?? "";
+        const redact = readTokenMasking(body["redact"]);
+        const updated = settings.setTokenMasking(id, redact);
+        if (!updated) {
+          ctx.sendJson(404, { ok: false, errorCode: "NOT_FOUND", message: "No such token" });
+          return true;
+        }
+        // An open event stream keeps the masking it was opened with: it reconnects under the new one
+        this.#opts.disconnectToken(updated.id);
+        audit?.record({ action: "token.masking", outcome: "applied", detail: `${updated.name}: identifiers ${redact ? "masked" : "not masked"}`, actor: CONSOLE });
+        ctx.sendJson(200, { ok: true, record: updated } satisfies TokenMaskingResponse);
         return true;
       }
       case "/api/console/tokens/revoke": {

@@ -1368,7 +1368,7 @@ describe("year reports in the console, REST and MCP", () => {
       assert.doesNotMatch(JSON.stringify(api), /02:00:5E/);
       const call = async (args: object) => {
         const response = await fx.stack.mcpServer.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call",
-          params: { name: "get_year_report", arguments: args } }), {}, { permissions: [] });
+          params: { name: "get_year_report", arguments: args } }), {}, { permissions: [], redact });
         return (response.body as { result: { structuredContent: YearReportResponse & { untrustedDataNotice?: string } } }).result.structuredContent;
       };
       assert.equal((await call({})).reports.length, 1);
@@ -1558,7 +1558,7 @@ describe("behaviour settings from the console", () => {
     }
   });
 
-  it("applies a change at once: agents' tools, self-healing, alerts and masking follow without a restart", async () => {
+  it("applies a change at once: agents' tools, self-healing and alerts follow without a restart", async () => {
     const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token" });
     try {
       await fx.stack.start();
@@ -1569,18 +1569,18 @@ describe("behaviour settings from the console", () => {
       };
       const status = async () => ((await (await fx.get("/api/session/status", { cookie })).json()) as { selfHeal: { lockRollback: { afterMin: number | null }; reconnect: { afterMin: number | null } } }).selfHeal;
       assert.equal((await toolNames()).includes("lock_band"), false, ".env leaves agent writes off");
-      assert.deepEqual([(await status()).lockRollback.afterMin, fx.stack.alertEngine?.enabled, fx.stack.httpServer.redactApi], [null, true, true]);
+      assert.deepEqual([(await status()).lockRollback.afterMin, fx.stack.alertEngine?.enabled], [null, true]);
 
-      await fx.post("/api/console/behaviour", { agentWrites: true, agentAccessControl: true, lockRollbackAfterMin: 10, wanReconnectAfterMin: 3, alertsEnabled: false, redactApi: false }, cookie);
+      await fx.post("/api/console/behaviour", { agentWrites: true, agentAccessControl: true, lockRollbackAfterMin: 10, wanReconnectAfterMin: 3, alertsEnabled: false }, cookie);
       const tools = await toolNames();
       assert.ok(tools.includes("lock_band") && tools.includes("set_wifi_mac_filter"), "the master switch opens the write tools at once");
       const heal = await status();
       assert.deepEqual([heal.lockRollback.afterMin, heal.reconnect.afterMin], [10, 3]);
-      assert.deepEqual([fx.stack.alertEngine?.enabled, fx.stack.httpServer.redactApi], [false, false]);
+      assert.equal(fx.stack.alertEngine?.enabled, false);
 
-      await fx.post("/api/console/behaviour", { agentWrites: null, lockRollbackAfterMin: null, wanReconnectAfterMin: null, alertsEnabled: null, redactApi: null }, cookie);
+      await fx.post("/api/console/behaviour", { agentWrites: null, lockRollbackAfterMin: null, wanReconnectAfterMin: null, alertsEnabled: null }, cookie);
       assert.equal((await toolNames()).includes("lock_band"), false, "back to .env: off");
-      assert.deepEqual([(await status()).lockRollback.afterMin, fx.stack.alertEngine?.enabled, fx.stack.httpServer.redactApi], [null, true, true]);
+      assert.deepEqual([(await status()).lockRollback.afterMin, fx.stack.alertEngine?.enabled], [null, true]);
     } finally {
       await fx.cleanup();
     }
@@ -1669,6 +1669,50 @@ describe("token permissions", () => {
       const audit = (await (await fx.get("/api/audit", { cookie })).json()) as AuditResponse;
       assert.ok(audit.entries.some((e) => e.action === "token.permissions" && e.detail === "Locker: read + control + access"));
       assert.ok(audit.entries.some((e) => e.action === "token.create" && e.detail === "Dashboard (read, no SMS, 7 d)"));
+    } finally {
+      await fx.cleanup();
+    }
+  });
+});
+
+describe("each token's own masking", () => {
+  it("is stated when a token is made and listed, changes only in the console, and closes the streams the token opened", async () => {
+    const fx = await startRuntime({ CPE_PASSWORD: "{ROUTER}", API_TOKEN: "legacy_full_token", REDACT_SENSITIVE_IN_API: "false" });
+    try {
+      const cookie = fx.cookieOf(await fx.post("/api/auth/login", { password: "legacy_full_token" }));
+      const mint = async (body: Record<string, unknown>): Promise<CreateTokenResponse> =>
+        (await (await fx.post("/api/console/tokens", { permissions: [], lifetimeDays: 7, ...body }, cookie)).json()) as CreateTokenResponse;
+      const listed = async (): Promise<Array<[string, boolean]>> =>
+        ((await (await fx.get("/api/console/tokens", { cookie })).json()) as { tokens: Array<{ name: string; redact: boolean }> }).tokens.map((t) => [t.name, t.redact]);
+      const dashboard = await mint({ name: "Dashboard" });
+      const agent = await mint({ name: "Agent", redact: false });
+      assert.deepEqual([dashboard.record.redact, agent.record.redact], [true, false], "masked unless the request says otherwise, whatever .env says");
+      assert.deepEqual(await listed(), [["API_TOKEN (.env)", false], ["Dashboard", true], ["Agent", false]]);
+      assert.equal((await fx.post("/api/console/tokens", { name: "x", permissions: [], lifetimeDays: 7, redact: "no" }, cookie)).status, 400);
+
+      const change = { id: dashboard.record.id, redact: false };
+      const byToken = await fetch(`${fx.base}/api/console/tokens/masking`, {
+        method: "POST",
+        headers: { Authorization: "Bearer legacy_full_token", "Content-Type": "application/json", "X-Requested-With": "XMLHttpRequest" },
+        body: JSON.stringify(change),
+      });
+      assert.deepEqual([byToken.status, ((await byToken.json()) as { errorCode: string }).errorCode], [403, "CONSOLE_ONLY"]);
+      assert.equal((await fx.post("/api/console/tokens/masking", { id: dashboard.record.id }, cookie)).status, 400);
+      assert.equal((await fx.post("/api/console/tokens/masking", { id: "nope", redact: true }, cookie)).status, 404);
+      assert.equal((await fx.post("/api/console/behaviour", { redactApi: false }, cookie)).status, 400, "the switch for every token is gone");
+      assert.equal((await listed())[1]?.[1], true, "nothing of that changed it");
+
+      const stream = await fetch(`${fx.base}/api/events`, { headers: { Authorization: `Bearer ${dashboard.token}` } });
+      const reader = stream.body!.getReader();
+      await reader.read();
+      const edited = await fx.post("/api/console/tokens/masking", change, cookie);
+      assert.equal(((await edited.json()) as { record: { redact: boolean } }).record.redact, false);
+      while (!(await reader.read()).done);
+      assert.equal((await listed())[1]?.[1], false);
+
+      const audit = (await (await fx.get("/api/audit", { cookie })).json()) as AuditResponse;
+      const details = audit.entries.filter((e) => e.action === "token.create" || e.action === "token.masking").map((e) => e.detail).reverse();
+      assert.deepEqual(details, ["Dashboard (read, no SMS, 7 d)", "Agent (read, no SMS, 7 d, identifiers not masked)", "Dashboard: identifiers not masked"]);
     } finally {
       await fx.cleanup();
     }

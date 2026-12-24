@@ -339,6 +339,8 @@ sequenceDiagram
 
 ### 7.5 v1.0.1：`REDACT_SENSITIVE_IN_API` 改为按调用方生效
 
+> 之后又改为按令牌生效：每个令牌自己决定是否遮住设备标识，这个环境变量只是没有自己设置的令牌的初始值。现行规则见 [`api.md`](api.md) 1.2 节第 4 条，下面是 v1.0.1 的记录。
+
 **问题**：v1.0.0 在采集时脱敏（`fetchGlobalTelemetry` / `fetchTerminalTopology` 的 `redactSensitive` / `sanitize` 选项），快照进入缓存、SSE 与 REST 之前就已掩码。开关默认开启，于是 Web 控制台从未收到原值，顶栏与卡片上的眼睛按钮无法显示 IMEI、IMSI、本机号码、WAN 地址与基站指纹。部分字段还沿用了 Phase 1 探针的占位替换（[`sanitize.ts`](../../src/sanitize.ts)）：私网 WAN 地址被改写成 `192.168.8.x`、DNS 显示为 `198.51.100.42`、终端显示为 `lan-client-NN` 并配文档保留 MAC 与 `fe80::1`。这些值看起来像真实数据。
 
 **改动**：
@@ -376,7 +378,7 @@ sequenceDiagram
 | 协议 | `src/protocols/hilink/access-control.ts` 与 `src/drivers/huawei/access-control.ts` | 解析和构造报文。在同一控制会话读设备、读当前状态、规划、写入并回读 |
 | 调度 | `CpeControlService.setFirewallMacFilter` / `setWifiAccess` / `manageTimeRule` | 通过后端动词排队，强制 `confirm: true`，写后只更新读回的那一部分缓存（各部分的读取时间见 `readAtMs`），推送 SSE `access-control` |
 | 读侧 | `CpeMonitor.refreshAccessControl` | 低优先级，随拓扑刷新。确认机型支持断外网后加读名单、容量与开关。用户关闭名单写入后仍会读取，以显示设备的限制并检查定时计划冲突 |
-| 适配 | REST（2.7 节）、SSE、MCP（4.5 节） | Bearer / MCP 输出按 `REDACT_SENSITIVE_IN_API` 脱敏；MCP 写工具默认不暴露（`MCP_ALLOW_ACCESS_CONTROL=false`） |
+| 适配 | REST（2.7 节）、SSE、MCP（4.5 节） | Bearer / MCP 输出按令牌的 `redact` 脱敏；MCP 写工具默认不暴露（`MCP_ALLOW_ACCESS_CONTROL=false`） |
 | 界面 | `web/src/ui/access.ts`（按需加载） | 拓扑行操作、访问控制抽屉、两份名单与时段编辑 |
 
 关键设计选择：

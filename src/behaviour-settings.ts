@@ -20,8 +20,6 @@ export interface BehaviourValues {
   agentSms: AgentSmsAccess;
   agentSmsSendPolicy: "known" | "any";
   agentSmsSendLimitPerHour: number;
-  /** Mask identifiers in what tokens (REST, SSE, MCP) receive. */
-  redactApi: boolean;
   /** `0`: off. */
   lockRollbackAfterMin: number;
   lockWanCheck: boolean;
@@ -41,6 +39,13 @@ export interface BehaviourValues {
 export type BehaviourKey = keyof BehaviourValues;
 export type BehaviourOverrides = { [K in BehaviourKey]?: BehaviourValues[K] | null };
 
+/**
+ * The overrides as `settings.json` keeps them. `redactApi` was one masking switch for every token; each
+ * token has its own now, so nothing sets it any more. It stays in the file: tokens from before take it
+ * when the settings load, and an older version reading the file masks as it did.
+ */
+export type StoredBehaviour = BehaviourOverrides & { redactApi?: boolean };
+
 /** The `.env` key each setting falls back to. */
 export const BEHAVIOUR_ENV: Readonly<Record<BehaviourKey, string>> = {
   agentWrites: "MCP_ALLOW_MUTATIONS",
@@ -49,7 +54,6 @@ export const BEHAVIOUR_ENV: Readonly<Record<BehaviourKey, string>> = {
   agentSms: "MCP_SMS_ACCESS",
   agentSmsSendPolicy: "MCP_SMS_SEND_POLICY",
   agentSmsSendLimitPerHour: "MCP_SMS_SEND_LIMIT_PER_HOUR",
-  redactApi: "REDACT_SENSITIVE_IN_API",
   lockRollbackAfterMin: "LOCK_ROLLBACK_AFTER_MIN",
   lockWanCheck: "LOCK_WAN_CHECK",
   wanReconnectAfterMin: "WAN_AUTO_RECONNECT_AFTER_MIN",
@@ -72,7 +76,6 @@ export const DEFAULT_BEHAVIOUR: Readonly<BehaviourValues> = {
   agentSms: "read",
   agentSmsSendPolicy: "known",
   agentSmsSendLimitPerHour: 10,
-  redactApi: true,
   lockRollbackAfterMin: 0,
   lockWanCheck: true,
   wanReconnectAfterMin: 0,
@@ -101,7 +104,6 @@ export function behaviourFromConfig(config: {
   mcpSmsAccess: AgentSmsAccess;
   mcpSmsSendPolicy: "known" | "any";
   mcpSmsSendLimitPerHour: number;
-  redactSensitiveInApi: boolean;
   lockRollbackAfterMs: number;
   lockWanCheck: boolean;
   wanReconnectAfterMs: number;
@@ -120,7 +122,6 @@ export function behaviourFromConfig(config: {
     agentSms: config.mcpSmsAccess,
     agentSmsSendPolicy: config.mcpSmsSendPolicy,
     agentSmsSendLimitPerHour: config.mcpSmsSendLimitPerHour,
-    redactApi: config.redactSensitiveInApi,
     lockRollbackAfterMin: Math.round(config.lockRollbackAfterMs / 60_000),
     lockWanCheck: config.lockWanCheck,
     wanReconnectAfterMin: Math.round(config.wanReconnectAfterMs / 60_000),
@@ -204,7 +205,6 @@ function readValue(key: BehaviourKey, raw: unknown): BehaviourValues[BehaviourKe
     case "agentWrites":
     case "agentAccessControl":
     case "agentExperimental":
-    case "redactApi":
     case "lockWanCheck":
     case "alertsEnabled":
     case "smsAutoMarkRead":
@@ -236,6 +236,7 @@ function readValue(key: BehaviourKey, raw: unknown): BehaviourValues[BehaviourKe
 export function readBehaviourPatch(body: Readonly<Record<string, unknown>>): BehaviourOverrides {
   const patch: Record<string, unknown> = {};
   for (const [key, raw] of Object.entries(body)) {
+    if (key === "redactApi") throw new CpeControlValidationError("Masking is set for each token now: POST /api/console/tokens/masking");
     if (!(KEYS as ReadonlyArray<string>).includes(key)) throw new CpeControlValidationError(`Unknown setting "${key}"`);
     patch[key] = raw === null ? null : readValue(key as BehaviourKey, raw);
   }
@@ -244,7 +245,7 @@ export function readBehaviourPatch(body: Readonly<Record<string, unknown>>): Beh
 }
 
 /** The stored overrides this version understands; anything else is dropped, never half-honoured. */
-export function sanitizeBehaviourOverrides(stored: unknown): BehaviourOverrides {
+export function sanitizeBehaviourOverrides(stored: unknown): StoredBehaviour {
   if (typeof stored !== "object" || stored === null) return {};
   const kept: Record<string, unknown> = {};
   for (const key of KEYS) {
@@ -256,5 +257,6 @@ export function sanitizeBehaviourOverrides(stored: unknown): BehaviourOverrides 
       // A value this version cannot honour follows .env instead
     }
   }
-  return kept as BehaviourOverrides;
+  const { redactApi } = stored as Record<string, unknown>;
+  return { ...(kept as BehaviourOverrides), ...(typeof redactApi === "boolean" ? { redactApi } : {}) };
 }

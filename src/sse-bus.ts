@@ -58,7 +58,7 @@ interface SseClientEntry {
   expiresAtMs: number | null;
   /** `false` once what opened the stream has ended another way (a console session left unused). */
   isLive: (() => boolean) | null;
-  /** Bearer subscriber under REDACT_SENSITIVE_IN_API: receives the redacted copy of an event. */
+  /** Opened with a token whose identifiers are masked: receives the redacted copy of an event. */
   redact: boolean;
   /** Receives SMS and contact events (a token without the sms-read permission does not). */
   sms: boolean;
@@ -87,7 +87,7 @@ const SAFE_EVENT_RE = /^[a-zA-Z0-9:_-]{1,64}$/;
  * - Single-line `JSON.stringify` framing preventing CRLF / fake-event injection;
  * - Backpressure slow-consumer eviction (`max 3` stalled writes);
  * - Periodic `: heartbeat <unixMs>` keepalive & automatic session-expiry / logout disconnect;
- * - Per-subscriber REDACT_SENSITIVE_IN_API copies of telemetry, topology and access-control events.
+ * - Redacted copies of telemetry, topology and access-control events for a subscriber whose token masks identifiers.
  */
 export class SseEventBus {
   readonly heartbeatMs: number;

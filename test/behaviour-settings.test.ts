@@ -11,7 +11,6 @@ const ENV: BehaviourValues = {
   agentSms: "read",
   agentSmsSendPolicy: "known",
   agentSmsSendLimitPerHour: 10,
-  redactApi: true,
   lockRollbackAfterMin: 0,
   lockWanCheck: true,
   wanReconnectAfterMin: 0,
@@ -79,7 +78,6 @@ describe("Behaviour settings the console sets over .env", () => {
       agentSms: "full",
       agentSmsSendPolicy: "any",
       agentSmsSendLimitPerHour: 0,
-      redactApi: false,
       lockRollbackAfterMin: 3,
       wanReconnectAfterMin: 0,
       alertsEnabled: false,
@@ -120,6 +118,7 @@ describe("Behaviour settings the console sets over .env", () => {
       { defaultCountryCode: "+12345" },
       { defaultCountryCode: "Ireland" },
       { pollIntervalMs: 1000 },
+      { redactApi: false },
       {},
     ];
     for (const body of refused) assert.throws(() => readBehaviourPatch(body), CpeControlValidationError, JSON.stringify(body));
@@ -128,6 +127,9 @@ describe("Behaviour settings the console sets over .env", () => {
   it("keeps only stored values this version can honour, and defaults to an empty .env's values", () => {
     assert.deepEqual(sanitizeBehaviourOverrides({ agentWrites: "yes", lockRollbackAfterMin: 5, alertsEnabled: null, junk: 1 }), { lockRollbackAfterMin: 5 });
     assert.deepEqual(sanitizeBehaviourOverrides("corrupt"), {});
+    // The masking switch every token once shared is kept as stored, for the tokens and versions that still go by it
+    assert.deepEqual([sanitizeBehaviourOverrides({ redactApi: false }), sanitizeBehaviourOverrides({ redactApi: "no" })], [{ redactApi: false }, {}]);
+    assert.throws(() => readBehaviourPatch({ redactApi: true }), /tokens\/masking/);
     const empty = behaviourFromConfig(loadConfig({ envPath: "/nonexistent/.env", ignoreProcessEnv: true, overrides: { CPE_URL: "http://192.168.8.1" } }));
     assert.deepEqual(empty, DEFAULT_BEHAVIOUR);
   });

@@ -205,7 +205,7 @@ export interface DeviceIdentitySnapshot {
   /** The SIM card's ICCID (`<Iccid>`); `""` when the router names none. */
   iccid: string;
   /**
-   * `true` only on the copies REDACT_SENSITIVE_IN_API hands to Bearer API / SSE clients and MCP
+   * `true` only on the masked copies Bearer API / SSE clients and MCP get while their token masks identifiers
    * (src/redact.ts), where the identifiers above, the WAN addresses and DNS servers are masked.
    * The daemon's own snapshot, and what the web console receives, always carry the plain values.
    */

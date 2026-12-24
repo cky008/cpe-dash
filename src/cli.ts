@@ -240,17 +240,14 @@ function assembleRuntime(options: FengSuiRuntimeOptions, daemonLock: FileLockHan
   });
   const { core, scheduler, sseBus, sms, settings, audit, agentTest, telegramBot } = services;
 
-  // REST and SSE ask the HTTP server (the console's setting, else its config, which reset-breaker reloads); MCP follows here
   const accessTools = new AccessControlMcpTools({
     core,
     allowWrites: () => services.behaviour().agentAccessControl,
-    redactSensitive: () => services.behaviour().redactApi,
   });
   const cellularTools = new CellularMcpTools({ core });
   const mcpServer = new FengSuiMcpServer({
     core,
     allowMutations: () => services.behaviour().agentWrites,
-    redactSensitive: () => services.behaviour().redactApi,
     selfHealStatus: () => services.selfHealStatus(),
     // Agents testing this router: the owner's switch, then the console's own switch per write; every probe is audited
     experimental: {

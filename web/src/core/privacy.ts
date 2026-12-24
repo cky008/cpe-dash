@@ -11,7 +11,7 @@ import { replaceVerificationCodes } from "../../../src/sms/otp.ts";
 
 /**
  * Display-side privacy mode (anti-screenshot). It uses the daemon's own masks (src/privacy-mask.ts),
- * so a value masked in the browser reads exactly like the REDACT_SENSITIVE_IN_API copies that Bearer
+ * so a value masked in the browser reads exactly like the masked copies that Bearer
  * API and MCP clients receive; the web console itself always gets the plain values to reveal.
  */
 

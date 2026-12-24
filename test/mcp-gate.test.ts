@@ -99,13 +99,13 @@ function mcpFixture(cpe: { fetchImpl: typeof fetch; password: string }) {
     core,
     allowMutations: true,
     toolProviders: [
-      new AccessControlMcpTools({ core, allowWrites: true, redactSensitive: () => false }),
+      new AccessControlMcpTools({ core, allowWrites: true }),
       new SmsMcpTools({ sms, access: "full", sendPolicy: "known", sendLimitPerHour: 10 }),
     ],
   });
   let id = 0;
   const rpc = async (method: string, params: Record<string, unknown> = {}, readOnly = false): Promise<Record<string, unknown>> => {
-    const outcome = await server.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), {}, { readOnly });
+    const outcome = await server.handleHttpMessage(JSON.stringify({ jsonrpc: "2.0", id: ++id, method, params }), {}, { readOnly, redact: false });
     return (outcome.body as JsonRpcSuccessResponse).result as Record<string, unknown>;
   };
   const tools = async (readOnly = false): Promise<string[]> => ((await rpc("tools/list", {}, readOnly))["tools"] as Array<{ name: string }>).map((t) => t.name);
@@ -238,7 +238,7 @@ describe("MCP and the write gate", () => {
       monitor: { getCachedTopology: () => null },
       scheduler: { device: { skips: () => false } },
     } as unknown as FengSuiCore;
-    const tools = new AccessControlMcpTools({ core, allowWrites: true, redactSensitive: () => false });
+    const tools = new AccessControlMcpTools({ core, allowWrites: true });
     const written = await tools.execute("set_device_internet_access", { action: "block", macAddress: "02:00:5E:10:00:03", confirm: true });
     assert.match(String(written["untrustedDataNotice"]), /untrusted/);
   });

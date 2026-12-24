@@ -50,7 +50,7 @@ curl -X POST \
 - **有人登录路由器自己的管理页时，烽燧会让开**：这期间的刷新和改动返回 `409 BROWSER_SESSION_YIELDED`，什么都不做。
 - **用域名访问**（例如经过反向代理）时，把域名加进 `ALLOWED_HOSTS`，否则返回 `421 MISDIRECTED_HOST`（见[安全与隐私](security.md#reverse-proxy)）。
 - **令牌请求不需要 `X-Requested-With`。** 只有浏览器里用控制台的登录 Cookie 调用时才需要它，那是防跨站请求伪造（CSRF）的检查。
-- **默认打码。** 用令牌拿到的数据里，IMEI 只留前 6 位，IMSI 只留运营商代码，号码、MAC 和 WAN 地址只留一部分，小区标识和设备名称隐去（`REDACT_SENSITIVE_IN_API=true`）。登录后的控制台看到原值。
+- **默认打码。** 用令牌拿到的数据里，IMEI 只留前 6 位，IMSI 只留运营商代码，号码、MAC 和 WAN 地址只留一部分，小区标识和设备名称隐去。每个令牌单独决定：在「烽燧设置 → 令牌与 AI」里，令牌那一行就写着「遮住设备标识」是开是关，随时能改。登录后的控制台看到原值。
 
 <a id="errors"></a>
 

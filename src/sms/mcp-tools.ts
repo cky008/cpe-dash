@@ -1,6 +1,7 @@
 import type { TokenPermission } from "../console-policy.ts";
 import { CpeControlValidationError } from "../cpe-domain.ts";
 import {
+  McpCall,
   type McpResourceDescriptor,
   McpToolError,
   type McpToolDefinition,
@@ -140,7 +141,7 @@ export class SmsMcpTools implements McpToolProvider {
     return uri === "fengsui://sms/status" && this.access !== "none" && this.#routerHasSms() ? this.sms.getStatus() : undefined;
   }
 
-  async execute(toolName: string, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  async execute(toolName: string, args: Record<string, unknown>, call = new McpCall()): Promise<Record<string, unknown>> {
     const op = providerOperation("sms", toolName);
     if (op === null) throw new McpToolError("UNKNOWN_TOOL", `Unknown SMS tool "${toolName}"`);
     if (this.access === "none" || (operationRecord(op).access === "write" && this.access !== "full")) {
@@ -150,7 +151,7 @@ export class SmsMcpTools implements McpToolProvider {
       );
     }
     // Whoever reached this provider is an agent, so old one-time codes stay hidden whatever the transport
-    return await runAsAgent(() => runTool(this.#handlers, op, args));
+    return await runAsAgent(() => runTool(this.#handlers, op, args, call));
   }
 
   readonly #handlers: ToolHandlers<"sms"> = {

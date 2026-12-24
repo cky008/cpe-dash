@@ -2,7 +2,7 @@ import { CpeControlValidationError } from "./control-error.ts";
 
 /**
  * Console account rules, shared by the daemon, the web console and the online demo (no
- * dependencies): console password length, and the name, scope and lifetime of a new token.
+ * dependencies): console password length, and the name, scope, masking and lifetime of a new token.
  */
 
 /** Console passwords: long enough to resist guessing at the limiter's pace, short enough to type. */
@@ -58,6 +58,14 @@ export interface TokenRequest {
   name: string;
   permissions: TokenPermission[];
   lifetimeDays: number | null;
+  /** Whether device identifiers are masked in what the token gets; left out: they are. */
+  redact?: boolean;
+}
+
+/** `{ redact }` of a token: whether identifiers are masked in what it gets. */
+export function readTokenMasking(raw: unknown): boolean {
+  if (typeof raw !== "boolean") throw new CpeControlValidationError('"redact" must be true (mask device identifiers) or false');
+  return raw;
 }
 
 export function validateNewPassword(raw: unknown): string {
@@ -67,8 +75,8 @@ export function validateNewPassword(raw: unknown): string {
   return raw;
 }
 
-/** `{ name, permissions, lifetimeDays }` of a token to mint (`scope` is still accepted). */
-export function readTokenRequest(body: Readonly<Record<string, unknown>>): TokenRequest {
+/** `{ name, permissions, lifetimeDays, redact }` of a token to mint (`scope` is still accepted; without `redact` identifiers are masked). */
+export function readTokenRequest(body: Readonly<Record<string, unknown>>): Required<TokenRequest> {
   const rawName = body["name"];
   if (rawName !== undefined && rawName !== null && (typeof rawName !== "string" || rawName.length > MAX_TOKEN_NAME_LENGTH)) {
     throw new CpeControlValidationError(`"name" must be text of at most ${MAX_TOKEN_NAME_LENGTH} characters`);
@@ -87,5 +95,5 @@ export function readTokenRequest(body: Readonly<Record<string, unknown>>): Token
   const lifetime = body["lifetimeDays"];
   const lifetimeDays = lifetime === null ? null : (TOKEN_LIFETIMES_DAYS as ReadonlyArray<unknown>).includes(lifetime) ? (lifetime as number) : undefined;
   if (lifetimeDays === undefined) throw new CpeControlValidationError(`"lifetimeDays" must be one of ${TOKEN_LIFETIMES_DAYS.join(", ")} or null`);
-  return { name, permissions, lifetimeDays };
+  return { name, permissions, lifetimeDays, redact: body["redact"] === undefined ? true : readTokenMasking(body["redact"]) };
 }

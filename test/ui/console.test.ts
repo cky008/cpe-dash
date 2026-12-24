@@ -1515,6 +1515,42 @@ describe("the console in a browser", () => {
     await closeDialogs(page);
   });
 
+  it("shows on every token whether identifiers are masked, and asks before one stops masking", async () => {
+    const d = live();
+    await signIn(page, d);
+    await openSettings(page, "Tokens & AI");
+    const stored = (name: string) => d.stack.settings.listTokens().find((t) => t.name === name);
+    const text = "document.querySelector('#settingsDialog').textContent";
+    assert.equal(await page.evaluate<boolean>(`${text}.includes('Mask data for tokens')`), false, "no switch for every token any more");
+    const name = "[...document.querySelectorAll('#settingsDialog input')].find((input) => input.getAttribute('aria-label') === 'Name (who uses it)')";
+    const create = "document.querySelector('#settingsDialog input[data-new-token=\"masking\"]')";
+    assert.equal(await page.evaluate<boolean>(`${create}.checked`), true, "masked by default");
+    await page.evaluate(`${name}.value = 'Masked reader'; true`);
+    await page.clickText("#settingsDialog button", "Create token");
+    const row = "[...document.querySelectorAll('#settingsDialog li')].find((li) => li.textContent.includes('Masked reader'))";
+    const toggle = `${row}?.querySelector('input[data-masking]')`;
+    await page.waitUntil(`${toggle}?.checked === true`, "the token's own switch, on");
+    assert.equal(stored("Masked reader")?.redact, true);
+
+    // Off is asked about, naming the token; a "no" puts the switch back
+    await page.evaluate(`${toggle}.click(); true`);
+    await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
+    assert.match(await page.evaluate<string>("document.getElementById('confirmDialog').textContent"), /Masked reader/);
+    await page.evaluate("document.getElementById('confirmDialog').close(); true");
+    await page.waitUntil(`${toggle}?.checked === true && !${toggle}.disabled`, "back on");
+    assert.equal(stored("Masked reader")?.redact, true);
+    await page.evaluate(`${toggle}.click(); true`);
+    await page.waitUntil(isOpen("confirmDialog"), "the confirmation again");
+    await page.click("#confirmOk");
+    await until(() => stored("Masked reader")?.redact === false, "masking off");
+    // Back on needs no question
+    await page.waitUntil(`${toggle}?.checked === false && !${toggle}.disabled`, "off on screen");
+    await page.evaluate(`${toggle}.click(); true`);
+    await until(() => stored("Masked reader")?.redact === true, "masking on again");
+    await page.clickText("#settingsDialog button", "I have copied it");
+    await closeDialogs(page);
+  });
+
   it("creates a token with its permissions, edits them, and sets the agents' switch and a self-healing window", async () => {
     const d = live();
     await signIn(page, d);

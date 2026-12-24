@@ -422,6 +422,12 @@ export interface TokenPermissionsResponse {
   record: PublicTokenRecord;
 }
 
+/** `POST /api/console/tokens/masking`: the token, stating whether identifiers are masked in what it gets. */
+export interface TokenMaskingResponse {
+  ok: true;
+  record: PublicTokenRecord;
+}
+
 export interface PairingCodeResponse {
   ok: true;
   code: string;

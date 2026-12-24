@@ -34,6 +34,38 @@ export class McpToolError extends Error {
   }
 }
 
+/**
+ * What a result says when identifiers in it are masked, so an agent neither takes a mask for a value nor
+ * gives up: the owner decides it for each token.
+ */
+export const MASKED_RESULT_NOTICE = {
+  identifiersMasked: true,
+  maskingNotice: "Device identifiers in this result are masked for this token. If the task needs the real values, the owner can turn masking off for this token under FengSui settings → Tokens & AI.",
+} as const;
+
+/** One MCP call: whether its token gets masked copies, and whether anything in the answer was one. */
+export class McpCall {
+  readonly redact: boolean;
+  #masked = false;
+
+  /** Masked unless the caller's token says otherwise. */
+  constructor(redact = true) {
+    this.redact = redact;
+  }
+
+  /** `value` as this caller may see it, through one of the `…ForOutput` functions of src/redact.ts. */
+  output<T>(value: T, forOutput: (value: T, redact: boolean) => T): T {
+    const shown = forOutput(value, this.redact);
+    if (shown !== value) this.#masked = true;
+    return shown;
+  }
+
+  /** Whether `output` handed out a masked copy. */
+  get masked(): boolean {
+    return this.#masked;
+  }
+}
+
 export interface McpResourceDescriptor {
   uri: string;
   name: string;
@@ -52,9 +84,10 @@ export interface McpToolProvider {
   handles(toolName: string): boolean;
   /** Whether this router has what the tool needs beyond its read section (e.g. a setting FengSui implements here); default `true`. */
   isAvailable?(toolName: string): boolean;
-  execute(toolName: string, args: Record<string, unknown>): Promise<Record<string, unknown>>;
+  /** `call`: whose call it is; everything with identifiers goes out through `call.output`. */
+  execute(toolName: string, args: Record<string, unknown>, call?: McpCall): Promise<Record<string, unknown>>;
   listResources?(): ReadonlyArray<McpResourceDescriptor>;
-  readResource?(uri: string): unknown;
+  readResource?(uri: string, call?: McpCall): unknown;
   /** The token permission a resource needs (`null`: none); default none. */
   resourcePermission?(uri: string): TokenPermission | null;
   instructions?(): string;

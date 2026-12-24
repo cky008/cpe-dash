@@ -173,6 +173,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   /** The new token's permissions, and the token whose permissions are being edited (with the edit so far). */
   let draftPermissions: TokenPermission[] = [...DEFAULT_PERMISSIONS];
   let editing: { id: string; permissions: TokenPermission[] } | null = null;
+  /** Whether the new token gets device identifiers masked. */
+  let draftRedact = true;
   let minted: string | null = null;
   /** The console password form as typed (kept across redraws, dropped when the dialog closes). */
   const loginDraft = { current: "", next: "", repeat: "" };
@@ -1013,6 +1015,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
           token.telegramExposedAtIso ? h("span", { class: "fs-badge", data: { kind: "warn" } }, t("telegram_exposed")) : null
         ),
         h("div", { class: "text-[0.6875rem] faint num" }, `…${token.hint} · ${validity} · ${used}`),
+        maskingSwitch(token),
         editing?.id === token.id ? permissionEditor(token) : null
       ),
       editing?.id === token.id
@@ -1023,6 +1026,32 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
           }),
       revoke
     );
+  };
+
+  /** Whether a token gets device identifiers masked: on every row, so nobody has to find out from a failed read. */
+  const maskingSwitch = (token: PublicTokenRecord): HTMLElement => {
+    const toggle = h("input", { class: "toggle toggle-xs toggle-primary", attrs: { type: "checkbox", role: "switch", "aria-label": `${t("mask_token")}: ${token.name}` }, data: { masking: token.id } });
+    toggle.checked = token.redact;
+    toggle.addEventListener("change", () => {
+      const redact = toggle.checked;
+      toggle.disabled = true;
+      void askUnmask(token.name, redact, token.redact)
+        .then(async (yes) => {
+          if (!yes) return;
+          const { record } = await ctx.api.setTokenMasking(token.id, redact);
+          tokens = tokens?.map((x) => (x.id === token.id ? record : x)) ?? null;
+          token = record;
+          ctx.toast(t("switch_saved"), "success");
+        })
+        .catch(fail)
+        .finally(() => {
+          toggle.checked = token.redact;
+          toggle.disabled = false;
+          // Drawn again meanwhile: the switch on screen is another one
+          if (dialog.open && !toggle.isConnected) render();
+        });
+    });
+    return h("label", { class: "inline-flex items-center gap-2 cursor-pointer text-xs" }, toggle, t("mask_token"));
   };
 
   /** Checkboxes for what a token may do besides reading; `current` reads the latest choice, `set` stores it. */
@@ -1090,13 +1119,16 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         name.focus();
         return;
       }
+      const request = { name: name.value.trim(), permissions: [...draftPermissions], lifetimeDays: lifetime.value === "never" ? null : Number(lifetime.value), redact: draftRedact };
       create.disabled = true;
-      void ctx.api
-        .createToken({ name: name.value.trim(), permissions: [...draftPermissions], lifetimeDays: lifetime.value === "never" ? null : Number(lifetime.value) })
-        .then((res) => {
+      void askUnmask(request.name, request.redact, true)
+        .then(async (yes) => {
+          if (!yes) return;
+          const res = await ctx.api.createToken(request);
           minted = res.token;
           tokens = [...(tokens ?? []), res.record];
           draftPermissions = [...DEFAULT_PERMISSIONS];
+          draftRedact = true;
           ctx.toast(t("token_created"), "success");
           // Closed meanwhile: shown at the next open, never written into the hidden dialog
           if (dialog.open) render();
@@ -1104,6 +1136,9 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         .catch(fail)
         .finally(() => (create.disabled = false));
     });
+    const mask = h("input", { class: "toggle toggle-xs toggle-primary mt-0.5", attrs: { type: "checkbox", role: "switch" }, data: { newToken: "masking" } });
+    mask.checked = draftRedact;
+    mask.addEventListener("change", () => (draftRedact = mask.checked));
     const now = ctx.now();
     const shown = minted;
     let list: HTMLElement | null = null;
@@ -1144,6 +1179,12 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
             draftPermissions = next;
           }
         )
+      ),
+      h(
+        "label",
+        { class: "flex items-start gap-2 cursor-pointer" },
+        mask,
+        h("span", { class: "text-xs space-y-0.5" }, h("span", { class: "block" }, t("mask_token")), h("span", { class: "block muted" }, t("mask_token_note")))
       ),
       list
     );
@@ -1285,7 +1326,16 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     "agent-access": { title: "risk_agent_access_title", body: ["agent_access_note", "risk_agent_access_body"], action: "risk_agent_access_action", tone: "warning" },
     "agent-sms-full": { title: "risk_agent_sms_title", body: ["agent_sms_note", "risk_agent_sms_body"], action: "risk_agent_sms_action", tone: "warning" },
     "send-any": { title: "risk_send_any_title", body: ["risk_send_any_body"], action: "risk_send_any_action", tone: "warning" },
-    unmask: { title: "risk_unmask_title", body: ["redact_api_note", "risk_unmask_body"], action: "risk_unmask_action", tone: "warning" },
+    unmask: { title: "risk_unmask_title", body: ["risk_unmask_body", "mask_token_note"], action: "risk_unmask_action", tone: "warning" },
+  };
+  const askRisk = (risk: RiskyChange, params?: MessageParams): Promise<boolean> => {
+    const text = RISK_TEXT[risk.kind];
+    return ctx.confirm({ title: t(text.title, params), body: text.body.map((key) => t(key)), confirmLabel: t(text.action), tone: text.tone });
+  };
+  /** Whether to go on with a token's masking: asked only when it stops masking. */
+  const askUnmask = async (name: string, next: boolean, current: boolean): Promise<boolean> => {
+    const risk = riskyChange("redact", next, current);
+    return risk === null || (await askRisk(risk, { name }));
   };
   /**
    * Save a behaviour change; one that clears data or gives agents and tokens more is asked about
@@ -1294,8 +1344,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
   const saveAsked = (key: BehaviourKey, body: BehaviourOverrides, next: unknown): void => {
     const risk = riskyChange(key, next, summary?.behaviour[key]?.value);
     if (!risk) return saveBehaviour(body);
-    const text = RISK_TEXT[risk.kind];
-    void ctx.confirm({ title: t(text.title), body: text.body.map((key) => t(key)), confirmLabel: t(text.action), tone: text.tone }).then((yes) => (yes ? saveBehaviour(body) : render()));
+    void askRisk(risk).then((yes) => (yes ? saveBehaviour(body) : render()));
   };
 
   const settingBlock = (label: string, control: HTMLElement, ...notes: Array<HTMLElement | null>): HTMLElement =>
@@ -1439,8 +1488,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         ["known", t("policy_known")],
         ["any", t("policy_any")],
       ]),
-      numberRow("agentSmsSendLimitPerHour", t("agent_send_limit"), t("agent_send_limit_note"), { min: 0, max: SMS_SEND_LIMIT_MAX }, t("unit_per_hour")),
-      choiceRow("redactApi", t("redact_api"), t("redact_api_note"), onOff())
+      numberRow("agentSmsSendLimitPerHour", t("agent_send_limit"), t("agent_send_limit_note"), { min: 0, max: SMS_SEND_LIMIT_MAX }, t("unit_per_hour"))
     );
   };
 
@@ -1696,6 +1744,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     agentBusy = false;
     editing = null;
     draftPermissions = [...DEFAULT_PERMISSIONS];
+    draftRedact = true;
     draft.password = "";
     Object.assign(loginDraft, { current: "", next: "", repeat: "" });
     pauseHost = null;
