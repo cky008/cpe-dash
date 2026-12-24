@@ -467,7 +467,7 @@ describe("the live demo in a browser", () => {
     })()`);
     assert.equal(await set("字".repeat(11)), true);
     assert.equal(await set("Studio & Desk"), false);
-    assert.equal(await page.evaluate("document.documentElement.scrollWidth <= innerWidth && document.getElementById('nicknameDialog').scrollWidth <= innerWidth"), true);
+    assert.equal(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth && document.getElementById('nicknameDialog').scrollWidth <= document.documentElement.clientWidth"), true);
     await page.click("#nicknameDialog [data-name=save]");
     await page.waitUntil("document.querySelector('#confirmDialog[open]')", "rename confirmation");
     assert.match(await page.evaluate<string>("document.querySelector('#confirmDialog').textContent"), /Studio & Desk/);
@@ -510,7 +510,7 @@ describe("the live demo in a browser", () => {
     assert.doesNotMatch(await page.evaluate<string>("document.querySelector('#confirmDialog').innerText"), /never checked on a real router/);
     await page.click("#confirmOk");
     await page.waitUntil("document.querySelector('#topologyCard').textContent.includes('Studio tablet')", "saved nickname");
-    assert.ok(await page.evaluate("document.documentElement.scrollWidth <= innerWidth"));
+    assert.ok(await page.evaluate("document.documentElement.scrollWidth <= document.documentElement.clientWidth"));
     await page.click(button + '[aria-label*="Studio tablet"]');
     await page.waitUntil("document.querySelector('#nicknameDialog [data-name=restore]')", "the way back");
     await page.click("#nicknameDialog [data-name=restore]");

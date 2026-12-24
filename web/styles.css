@@ -2249,26 +2249,23 @@ body {
 }
 
 /*
- * Narrow phones (360 px Android): the seal, both views and every header button stay on screen.
- * Unlayered on purpose: daisyUI 5 ships its button sizes in the utilities layer, which outranks
- * anything inside @layer components.
+ * Narrow phones (360 px Android): the seal, both views and every header button stay on screen, with
+ * "99+" unread too. Unlayered on purpose: daisyUI 5 ships its button sizes in the utilities layer,
+ * which outranks anything inside @layer components. Under 360 px the header also narrows its edges,
+ * below, after the safe areas that would undo it.
  */
-@media (max-width: 379px) {
+@media (max-width: 409px) {
+  .fs-header .fs-seg button {
+    padding-inline: 0.5rem;
+  }
+}
+@media (max-width: 389px) {
   .fs-header .btn-sm {
     --size: 1.75rem;
     padding-inline: 0.35rem;
   }
   .fs-header .btn-square {
     padding-inline: 0;
-  }
-  .fs-header .fs-seg button {
-    padding-inline: 0.5rem;
-  }
-}
-@media (max-width: 339px) {
-  .fs-header > div {
-    padding-inline: 0.5rem;
-    column-gap: 0.25rem;
   }
 }
 
@@ -2362,6 +2359,20 @@ dialog::backdrop {
 #smsView {
   padding-left: env(safe-area-inset-left);
   padding-right: env(safe-area-inset-right);
+}
+@media (max-width: 359px) {
+  .fs-header > div {
+    padding-left: max(0.5rem, env(safe-area-inset-left));
+    padding-right: max(0.5rem, env(safe-area-inset-right));
+    column-gap: 0.25rem;
+  }
+  .fs-header .fs-seg {
+    margin-left: 0;
+  }
+  /* Room for 99+ unread at 320 px; the button stays 24 px wide for a finger */
+  .fs-header .fs-seg button {
+    padding-inline: 0.35rem;
+  }
 }
 @media (min-width: 40rem) {
   .fs-header > div,

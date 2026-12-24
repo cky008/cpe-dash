@@ -370,7 +370,9 @@ describe("the console in a browser", () => {
         ...(await page.evaluate<string[]>(`(() => {
           const out = [];
           const w = ${viewport.width};
-          if (document.documentElement.scrollWidth > innerWidth) out.push(w + ": the page scrolls sideways (" + document.documentElement.scrollWidth + " > " + innerWidth + ")");
+          // Against clientWidth: an emulated phone widens innerWidth to what overflows
+          const fits = document.documentElement.clientWidth;
+          if (document.documentElement.scrollWidth > fits) out.push(w + ": the page scrolls sideways (" + document.documentElement.scrollWidth + " > " + fits + ")");
           for (const panel of document.querySelectorAll('#rfCard section')) {
             const box = panel.getBoundingClientRect();
             const rings = [...panel.querySelectorAll('.fs-gauge')].map((g) => g.getBoundingClientRect());
@@ -4429,5 +4431,36 @@ describe("the console in a browser", () => {
       await page.evaluate(`localStorage.setItem("fengsui.locale", "en"); true`).catch(() => undefined);
       await other.close();
     }
+  });
+
+  it("keeps the header inside a phone from 320 px up, with 99+ unread messages or the lock in place of the router settings", async () => {
+    await signIn(page, live(), { ...PHONE, width: 320 });
+    const wide: string[] = [];
+    // Both sides of every width the header changes at
+    for (const width of [320, 340, 359, 360, 375, 389, 390, 409, 410, 430]) {
+      await page.viewport({ ...PHONE, width });
+      wide.push(
+        // In one go, so that no live update draws the header again in between
+        ...(await page.evaluate<string[]>(`(() => {
+          const unread = document.getElementById("smsUnreadBadge"), lock = document.getElementById("readOnlyBadge"), settings = document.getElementById("controlsBtn");
+          const last = document.querySelector(".fs-header [data-action=logout]");
+          unread.textContent = "99+";
+          unread.classList.remove("hidden");
+          const out = [];
+          for (const locked of [true, false]) {
+            lock.classList.toggle("hidden", !locked);
+            settings.classList.toggle("hidden", locked);
+            const over = Math.ceil(last.getBoundingClientRect().right) - document.documentElement.clientWidth;
+            if (over > 0) out.push("${width}px" + (locked ? " locked" : "") + ": " + over + "px");
+          }
+          return out;
+        })()`))
+      );
+      const over = await sidewaysOverflow(page);
+      if (over > 0) wide.push(`${width}px: the page by ${over}px`);
+    }
+    await page.viewport(DESKTOP);
+    assert.deepEqual(wide, []);
+    assert.deepEqual(page.exceptions, []);
   });
 });

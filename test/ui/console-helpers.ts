@@ -80,10 +80,14 @@ export async function openSettings(page: Page, tab: (typeof SETTINGS_TABS)[numbe
   );
 }
 
-/** How far the page, or an open dialog, scrolls sideways (0: it fits). */
+/**
+ * How far the page, or an open dialog, scrolls sideways (0: it fits). The page is held against the root's
+ * `clientWidth`, never `innerWidth`: an emulated phone widens `innerWidth` to what overflows (500 px of
+ * content on the 390 px phone: `innerWidth` 501, `scrollWidth` 501, `clientWidth` still 390).
+ */
 export async function sidewaysOverflow(page: Page): Promise<number> {
   return await page.evaluate<number>(
-    "Math.max(document.scrollingElement.scrollWidth - window.innerWidth, ...[...document.querySelectorAll('dialog[open] .modal-box')].map((box) => box.scrollWidth - box.clientWidth))"
+    "Math.max(document.scrollingElement.scrollWidth - document.documentElement.clientWidth, ...[...document.querySelectorAll('dialog[open] .modal-box')].map((box) => box.scrollWidth - box.clientWidth))"
   );
 }
 

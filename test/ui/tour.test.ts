@@ -86,7 +86,7 @@ describe("the illustrated documentation tour", () => {
           ...["h2", "h3", "figure"].map(tag => [...tour.querySelectorAll(tag)].filter(node => node.getClientRects().length).length),
           picker.value === tour.querySelector("h3:not([hidden])").id,
           tour.querySelector("figure:not([hidden]) img").src.includes("/tour-${locale}-"),
-          document.documentElement.scrollWidth <= innerWidth,
+          document.documentElement.scrollWidth <= document.documentElement.clientWidth,
           tour.scrollWidth <= tour.clientWidth + 1
         ]`), [1, 1, 1, true, true, true, true], `${locale} step ${index + 1}`);
       }

@@ -159,7 +159,7 @@ describe("local network and access control in a browser", () => {
         assert.ok(!(await text()).includes(name) && !(await text()).includes(first.displayName));
         await page.click("#nicknameDialog [data-name=reveal]");
         assert.ok((await text()).includes(name) && (await text()).includes(first.displayName));
-        assert.ok(await page.evaluate(`${dialog}.scrollWidth <= innerWidth && document.documentElement.scrollWidth <= innerWidth`));
+        assert.ok(await page.evaluate(`${dialog}.scrollWidth <= document.documentElement.clientWidth && document.documentElement.scrollWidth <= document.documentElement.clientWidth`));
         const count = () => cpe.count("/api/lan/changedevicename", "POST");
         await page.click(`#nicknameDialog [data-name=${choice}]`);
         await page.waitUntil("document.querySelector('#confirmDialog[open]')", "resolve choice");
