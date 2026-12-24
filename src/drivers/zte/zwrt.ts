@@ -4,13 +4,13 @@ import type { ApnChoice, ApnRestore, DataLimitSetting, NetworkMode, OperatorChoi
 import { CpeEncryptionUnavailableError, CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { SectionUnavailableError } from "../../cpe-domain.ts";
 import { CpeControlValidationError, PartialRollbackConflict } from "../../control-error.ts";
-import { type WriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
+import { type WriteCheck, newWriteCheck, settleAccepted, settleCheck } from "../../device-access.ts";
 import { type BatteryStatus, type SimState, type SystemStatus, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
 import { bandLockOf, bandsToList, checkCellLock, checkLockBands, maskOrListToBands } from "../bands.ts";
 import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
-import { ZTE_MODE_NAMES, type ZwrtApnProfile, awaitOperatorStep, zteModeOf, zteRegisterDone, zteScanDone, zwrtApnBody, zwrtApnProfiles, zwrtScanRows } from "./cellular.ts";
+import { type ZwrtApnProfile, awaitOperatorStep, zteRegisterDone, zteScanDone, zwrtApnBody, zwrtApnProfiles, zwrtModeNames, zwrtModeOf, zwrtScanRows } from "./cellular.ts";
 import { carrierOf, carriersFromRows, servingModeOf } from "../cells.ts";
 import { zwrtNeighbors } from "./neighbors.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
@@ -19,6 +19,7 @@ import { RollbackExpired, acceptedLockStep, awaitConnection, incompleteResetList
 import { settleSmsListing, storedIndices, textOfUcs2Hex, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
+import { FormUnsent, type FormsResult, askWriteGate, formsInOrder, sendInForms, tookForm } from "../write-forms.ts";
 import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../../protocols/readings.ts";
 import type { LanHttp } from "../../protocols/transport.ts";
 import { UBUS_ANONYMOUS_SESSION, UbusRpc } from "../../protocols/ubus.ts";
@@ -62,6 +63,7 @@ import {
   rowsOf,
   rsrpOf,
   rsrqOf,
+  rssiOf,
   sinrOf,
   smallIntOf,
   temperatureOf,
@@ -94,8 +96,8 @@ class Rpc extends UbusRpc {
     super(http, { path: PATH, stamp: true, referer: "/" });
   }
 
-  override async call(object: string, method: string, args: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-    const payload = await super.call(object, method, args);
+  override async call(object: string, method: string, args: Record<string, unknown> = {}, timeoutMs?: number, headers?: Readonly<Record<string, string>>): Promise<Record<string, unknown>> {
+    const payload = await super.call(object, method, args, timeoutMs, headers);
     return isPlainObject(payload) ? payload : {};
   }
 
@@ -171,13 +173,17 @@ export function zwrtLoginPassword(password: string, salt: string): string {
   return sha256Hex(`${sha256Hex(password, true)}${salt}`, true);
 }
 
-const NET_SELECT: Readonly<Record<DriverNetworkMode, string>> = { auto: "WL_AND_5G", lte: "Only_LTE", nr_sa: "Only_5G", nr_nsa: "LTE_AND_5G" };
-
-function networkModeOf(value: unknown): DriverNetworkMode | null {
-  const text = textOf(value);
-  for (const [mode, name] of Object.entries(NET_SELECT) as Array<[DriverNetworkMode, string]>) if (text === name) return mode;
-  return null;
+/** The network mode beside the locks: the four a lock can name. */
+function lockModeOf(value: unknown): DriverNetworkMode | null {
+  const mode = zwrtModeOf(value);
+  return mode === "auto" || mode === "lte" || mode === "nr_sa" || mode === "nr_nsa" ? mode : null;
 }
+
+/**
+ * The model a real router verified features on (`VERIFIED_FEATURES`, #45). Its poll, its network mode
+ * and its data limit keep the requests that were verified, and its poll shows what it showed.
+ */
+const VERIFIED_MODEL = /^MC8512\b/i;
 
 function connectedOf(value: unknown): boolean | null {
   const text = textOf(value)?.toLowerCase();
@@ -200,19 +206,46 @@ function zwrtPlmn(mcc: unknown, mnc: unknown): string | null {
   return plmnOf(country, /^\d$/.test(network) ? "0" + network : network);
 }
 
-/** G5's longer nrca layout starts with an uplink flag, PCI and carrier state. */
-function extendedNrCarriers(value: unknown): DriverCarrier[] {
+/** The columns of the longer carrier rows; the short ones have seven at most. */
+const LONG_ROW = 11;
+
+/** At or below this RSRP a carrier row holds placeholders for all four signal readings. */
+const NOT_MEASURED_DBM = -140;
+
+/** G5's longer layout starts with an uplink flag (the notes on 4G rows also call it an index), PCI and carrier state. */
+function extendedCarriers(rat: "LTE" | "NR", value: unknown): DriverCarrier[] {
   const carriers: DriverCarrier[] = [];
   for (const row of rowsOf(value)) {
-    if (row.length < 11 || smallIntOf(row[0], 1) === null || intOf(row[2]) === null) continue;
+    if (row.length < LONG_ROW || smallIntOf(row[0], rat === "NR" ? 1 : 15) === null || intOf(row[2]) === null) continue;
     const [, pci, , band, arfcn, bandwidth, , rsrp, rsrq, sinr, rssi] = row;
-    // At or below -140 this format supplies placeholders for all four signal readings.
-    const signal = (numberOf(rsrp) ?? -140) <= -140 ? {} : { rsrp, rsrq, sinr, rssi };
+    const signal = (numberOf(rsrp) ?? NOT_MEASURED_DBM) <= NOT_MEASURED_DBM ? {} : { rsrp, rsrq, sinr, rssi };
     if (bandOf(band) === null) continue;
-    const carrier = carrierOf("NR", { pci, band, arfcn, bandwidth, ...signal }, 10);
+    const carrier = carrierOf(rat, { pci, band, arfcn, bandwidth, ...signal }, 10);
     if (carrier && carrier.pci !== null && carrier.arfcn !== null && carrier.bandwidthMhz !== null) carriers.push(carrier);
   }
   return carriers;
+}
+
+/**
+ * The signals of the 4G carriers (`ltecasig`: `rsrp,rsrq,sinr,rssi,…` per row), whose rows start at the
+ * second row of `lteca`: the first is the serving cell, with its signal in the `lte_*` fields. Rows
+ * that cannot be counted off against each other give nobody a signal.
+ */
+function withLteSignals(carriers: DriverCarrier[], list: unknown, signals: unknown): DriverCarrier[] {
+  const rows = rowsOf(signals);
+  if (carriers.length !== rowsOf(list).length || rows.length >= carriers.length) return carriers;
+  return carriers.map((carrier, i) => {
+    const row = i === 0 ? undefined : rows[i - 1];
+    if (!row || carrier.rsrpDbm !== null || (numberOf(row[0]) ?? NOT_MEASURED_DBM) <= NOT_MEASURED_DBM) return carrier;
+    return { ...carrier, rsrpDbm: rsrpOf(row[0]), rsrqDb: rsrqOf(row[1]), sinrDb: sinrOf(row[2]), rssiDbm: rssiOf(row[3]) };
+  });
+}
+
+/** The 4G carriers: the short rows with their signals beside them, or the longer rows, told apart by their columns. */
+function lteCarriers(netinfo: Record<string, unknown>, layout: Parameters<typeof carriersFromRows>[2]): DriverCarrier[] {
+  const rows = rowsOf(netinfo["lteca"]);
+  if (rows.length > 0 && rows.every((row) => row.length >= LONG_ROW)) return extendedCarriers("LTE", netinfo["lteca"]);
+  return withLteSignals(carriersFromRows("LTE", netinfo["lteca"], layout), netinfo["lteca"], netinfo["ltecasig"]);
 }
 
 /** The netinfo, traffic and device readings of one poll in FengSui's shape. */
@@ -247,9 +280,10 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
     { pci: 0, band: 1, arfcn: 2, bandwidth: 3, rsrp: 4, rsrq: 5, sinr: 6 },
     { pci: 0, band: 1, arfcn: 3, bandwidth: 4 },
   ];
-  const lteRows = carriersFromRows("LTE", n("lteca"), layout);
+  const model = labelOf(parts.info["model_name"]);
+  const lteRows = VERIFIED_MODEL.test(model ?? "") ? carriersFromRows("LTE", n("lteca"), layout) : lteCarriers(parts.netinfo, layout);
   const nrRows = carriersFromRows("NR", n("nrca"), layout);
-  if (!nrRows.length && n("nrca")) nrRows.push(...extendedNrCarriers(n("nrca")));
+  if (!nrRows.length && n("nrca")) nrRows.push(...extendedCarriers("NR", n("nrca")));
   // A list that starts with the serving cell itself: its bandwidth is the cell's, the rest are secondary carriers
   for (const [rows, cell] of [
     [lteRows, lte],
@@ -268,7 +302,7 @@ export function parseZwrtTelemetry(parts: { info: Record<string, unknown>; netin
   const dayTx = counterOf(t?.["day_tx_bytes"]);
   const d = parts.device;
   return {
-    model: labelOf(parts.info["model_name"]),
+    model,
     softwareVersion: labelOf(parts.info["wa_inner_version"]),
     hardwareVersion: labelOf(parts.info["hardware_version"]),
     operatorName: labelOf(n("network_provider_fullname")) ?? labelOf(n("network_provider")),
@@ -344,6 +378,11 @@ function bandsOf(value: unknown): number[] | "all" | null {
 
 /** The device-manager fields the poll asks for: the battery (notes library A, table 3.1) and its temperature. */
 export const ZWRT_DEVICE_INFO = "bat_online,bat_percent,bat_charger_connect,bat_time_to_full,bat_time_to_empty,bat_temperature";
+
+/** The fields as the firmware's own method list types them, an array; the MC8512 keeps the text it was verified with. */
+function deviceInfoList(model: string | null): string | string[] {
+  return VERIFIED_MODEL.test(model ?? "") ? ZWRT_DEVICE_INFO : ZWRT_DEVICE_INFO.split(",");
+}
 
 /** `sim_states` as the router's app reads it, else `modem_main_state` (open-u60-pro, the app's SIM page). */
 function zwrtSimState(sim: Record<string, unknown>): SimState | null {
@@ -475,7 +514,7 @@ export function parseZwrtLockState(netinfo: Record<string, unknown>): DriverLock
     ...(netinfo["nr5g_nsa_band_lock"] !== undefined ? { nrNsaBands: bandsOf(netinfo["nr5g_nsa_band_lock"]) } : {}),
     lteCell: zwrtCellLock(netinfo["lock_lte_cell"], "LTE"),
     nrCell: zwrtCellLock(netinfo["lock_nr_cell"], "NR"),
-    networkMode: networkModeOf(netinfo["net_select"]),
+    networkMode: lockModeOf(netinfo["net_select"]),
     supportedLte: null,
     supportedNr: null,
   };
@@ -516,8 +555,140 @@ function zwrtHosts(value: unknown): DriverHost[] | null {
   });
 }
 
-/** The G5 series whose page locks 5G SA bands with `nwinfo_set_sa_bandlock` (recorded on the G5 TS; the MC8512's page has the same two groups). */
-const SA_BAND_LOCK_MODELS = /^MC85(?:12|20)\b/i;
+/** One request of a radio setting: the form's name in the write's record, the call and its arguments. */
+interface RadioWrite {
+  name: string;
+  method: string;
+  args: Record<string, string>;
+}
+
+/** The 5G SA band lock in its three written forms. "SA" is what MediaTek models are said to read as "not NSA". */
+const NR_BAND_FORMS: Readonly<Record<"sa-list" | "type-0" | "type-sa", (bands: string) => RadioWrite>> = {
+  "sa-list": (bands) => ({ name: "sa-list", method: "nwinfo_set_sa_bandlock", args: { nr5g_sa_band_lock: bands } }),
+  "type-0": (bands) => ({ name: "type-0", method: "nwinfo_set_nrbandlock", args: { nr5g_band: bands, nr5g_type: "0" } }),
+  "type-sa": (bands) => ({ name: "type-sa", method: "nwinfo_set_nrbandlock", args: { nr5g_band: bands, nr5g_type: "SA" } }),
+};
+
+/** The order to try them in, by what public records show per model (`docs/dev/sources.md`). */
+function nrBandForms(model: string): Array<keyof typeof NR_BAND_FORMS> {
+  if (/^MC8512\b/i.test(model)) return ["type-sa", "type-0", "sa-list"];
+  if (/^(?:MC8520|MC7500|G5 ?TS)\b/i.test(model)) return ["sa-list", "type-0", "type-sa"];
+  return ["type-0", "sa-list", "type-sa"];
+}
+
+/** A 4G band lock as a mask (written in decimal) holds B64 at most. */
+const MAX_LTE_MASK_BAND = 64;
+
+const lteListWrite = (bands: ReadonlyArray<number>): RadioWrite => ({ name: "list", method: "nwinfo_set_lte_ext_band", args: { lte_band: bandsToList(bands, ",") } });
+
+function lteMaskWrite(bands: ReadonlyArray<number>): RadioWrite {
+  const mask = bands.reduce((sum, band) => sum | (1n << BigInt(band - 1)), 0n);
+  return { name: "mask", method: "nwinfo_set_gwl_bandlock", args: { is_lte_band: "1", lte_band_mask: mask.toString(), is_gw_band: "0", gw_band_mask: "0" } };
+}
+
+/** The 4G band lock: the list first, the mask where every band fits in it. */
+function lteBandWrites(bands: ReadonlyArray<number>): RadioWrite[] {
+  return bands.some((band) => band > MAX_LTE_MASK_BAND) ? [lteListWrite(bands)] : [lteListWrite(bands), lteMaskWrite(bands)];
+}
+
+/** The separate NSA list reads otherwise than before (a router that does not name it has none to change). */
+function otherNsa(before: DriverLockState, after: DriverLockState): boolean {
+  return before.nrNsaBands != null && !sameReading(before.nrNsaBands, after.nrNsaBands);
+}
+
+/** Whether two readings of one band setting say the same (two unreadable ones do). */
+function sameReading(a: DriverLockState["lteBands"] | undefined, b: DriverLockState["lteBands"] | undefined): boolean {
+  if (a == null || b == null) return (a ?? null) === (b ?? null);
+  return sameBands(a, b) === true;
+}
+
+/** ubus over HTTP saying "Access denied": the call is not open to this request, or the session is over. */
+const DENIED = "rpc-32002";
+/** The headers the MC7530CA takes its writes with; other clients of these routers send none. */
+const PLAIN_MODE_HEADERS: Readonly<Record<string, string>> = { "Z-Mode": "0", "Z-Tag": "" };
+const HEADERS_SUFFIX = "-zmode0";
+
+/**
+ * How long a write is given to show. Routers of this family apply a lock after they answered, and may
+ * drop the connection meanwhile: public code reads for up to 7 seconds, and for up to 30 on the MC7510,
+ * which can lose service when changes follow each other faster than it re-attaches.
+ *
+ * All of it ends inside the session (90 s), requests included: its clock runs from the login. A form
+ * goes out as one more only in the first `NEXT_FORM_WITHIN_MS`, none is waited for past
+ * `WAIT_WITHIN_MS`, and what a write-back is waited for past that is `WRITE_BACK_WAIT_MS`. What is left
+ * is for the requests still to come then, the last reading among them.
+ */
+interface Pace {
+  pauseMs: number;
+  reads: number;
+  /** When the session began. */
+  since: number;
+  /** The longest reading so far: none is begun that would end too late. */
+  readMs: number;
+}
+
+const NEXT_FORM_WITHIN_MS = 45_000;
+const WAIT_WITHIN_MS = 60_000;
+const WRITE_BACK_WAIT_MS = 10_000;
+
+/** The wait before one more reading that still ends `withinMs` after the session began; 0: there is no time for one. */
+function pauseOf(pace: Pace, withinMs = WAIT_WITHIN_MS): number {
+  return Math.max(0, Math.min(pace.pauseMs, pace.since + withinMs - Date.now() - pace.readMs));
+}
+
+/** One reading, its time taken. */
+async function timedRead<T>(pace: Pace, read: () => Promise<T>): Promise<T> {
+  const began = Date.now();
+  try {
+    return await read();
+  } finally {
+    pace.readMs = Math.max(pace.readMs, Date.now() - began);
+  }
+}
+
+/**
+ * Ask the write's gate before one more part of a write that has already sent something: the owner may
+ * have switched it off meanwhile. A run asks before its own further forms; a request that undoes
+ * something is never held back.
+ */
+function askBeforeMore(check: WriteCheck): void {
+  if (check.endpoints.length > 0) askWriteGate(check);
+}
+
+/** A lock reading with the fields it was read from. */
+interface LockReply {
+  state: DriverLockState;
+  raw: Record<string, unknown>;
+  hasLteCell: boolean;
+  hasNrCell: boolean;
+  unreadableCell: boolean;
+}
+
+/** One setting written in turn in the forms on record for it. */
+interface RadioRun<S> {
+  check: WriteCheck;
+  /** The driver's own name for the write, under which the form that took is remembered. */
+  kind: string;
+  writes: ReadonlyArray<RadioWrite>;
+  pace: Pace;
+  sleep: (ms: number) => Promise<void>;
+  read: () => Promise<S | null>;
+  took: (state: S, write: RadioWrite) => boolean;
+  unchanged: (state: S) => boolean;
+  unclear?: (state: S) => boolean;
+  /**
+   * The requests that write the earlier setting back, given the form that changed it, the last reading
+   * and the forms the router accepted; `null`: it is not written back.
+   */
+  restore: ((moved: RadioWrite, now: S, accepted: ReadonlySet<string>) => Promise<RadioWrite[]>) | null;
+  /** The router acknowledged a form. */
+  accepted?: () => void;
+  /** A refusal the first form already got: it is recorded, not sent again. */
+  refusal?: CpeApiError;
+}
+
+/** The model last read at an address, so a write that must send nothing more than before need not ask. */
+const MODELS = new Map<string, string>();
 
 class ZwrtSession implements DriverSessionHandle {
   readonly family = FAMILY;
@@ -525,9 +696,15 @@ class ZwrtSession implements DriverSessionHandle {
   #info: Record<string, unknown> | null = null;
   #defaults?: Promise<unknown>;
   #open = true;
+  readonly #since = Date.now();
 
   constructor(rpc: Rpc) {
     this.#rpc = rpc;
+  }
+
+  #pace(model: string | null): Pace {
+    const slow = /^MC7510\b/i.test(model ?? "");
+    return { pauseMs: slow ? 2_000 : 1_000, reads: slow ? 16 : 8, since: this.#since, readMs: 0 };
   }
 
   get open(): boolean {
@@ -543,6 +720,9 @@ class ZwrtSession implements DriverSessionHandle {
     const answer = await this.#rpc.call("uci", "get", { config: "zwrt_common_info", section: "common_config" });
     const values = fieldOf(answer, "values");
     this.#info = isPlainObject(values) ? values : {};
+    const model = textOf(this.#info["model_name"]);
+    if (model === null) MODELS.delete(this.#rpc.http.baseUrl);
+    else MODELS.set(this.#rpc.http.baseUrl, model);
     return this.#info;
   }
 
@@ -558,7 +738,7 @@ class ZwrtSession implements DriverSessionHandle {
     const netinfo = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo");
     // Traffic and the device sensors are their own calls; a firmware without them still has a signal
     const traffic = await this.#rpc.call("zwrt_data", "get_wwandst", { source_module: "web", cid: 1, type: 4 }).catch(() => null);
-    const device = await this.#rpc.call("zwrt_mc.device.manager", "get_device_info", { deviceInfoList: ZWRT_DEVICE_INFO }).catch(() => null);
+    const device = await this.#rpc.call("zwrt_mc.device.manager", "get_device_info", { deviceInfoList: deviceInfoList(textOf(info["model_name"])) }).catch(() => null);
     const t = parseZwrtTelemetry({ info, netinfo, traffic, device });
     // The SIM card (the web role may call `get_sim_info`; notes library A has `get_sim_info_before`) and the
     // data call's roaming switch ride on the same session; a firmware without them keeps its readings
@@ -620,7 +800,7 @@ class ZwrtSession implements DriverSessionHandle {
     return [...(lan ?? []), ...(wifi ?? [])];
   }
 
-  async #readLocks(): Promise<{ state: DriverLockState; hasLteCell: boolean; hasNrCell: boolean; unreadableCell: boolean }> {
+  async #readLocks(): Promise<LockReply> {
     this.#guard();
     const raw = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo");
     const state = parseZwrtLockState(raw);
@@ -642,6 +822,14 @@ class ZwrtSession implements DriverSessionHandle {
       }
       state.resetDefaults = { lte: state.supportedLte ?? [], nrSa: state.supportedNr ?? [], nrNsa: state.readOnlyNsaDefaults ?? [] };
       state.expandedReset = true;
+      // A lock written as a mask may show in the mask alone while the list still names every band. Only a
+      // mask that says what it is counts: bare digits could be either base
+      const written = textOf(raw["lte_band_lock"]);
+      const mask = written !== null && /^0x|,/i.test(written) ? lteLockBands(written) : null;
+      const full = state.supportedLte;
+      if (full?.length && Array.isArray(mask) && sameBands(full, state.lteBands) && mask.every((band) => full.includes(band)) && full.some((band) => band <= MAX_LTE_MASK_BAND && !mask.includes(band))) {
+        state.lteBands = mask;
+      }
     }
     // Mark the shared reset even for sentinel-only readings. An explicit
     // write may be followed by a missing reply, before we see any list.
@@ -649,19 +837,214 @@ class ZwrtSession implements DriverSessionHandle {
     const hasLteCell = raw["lock_lte_cell"] !== undefined;
     const hasNrCell = raw["lock_nr_cell"] !== undefined;
     const unreadableCell = (hasLteCell && state.lteCell === null) || (hasNrCell && state.nrCell === null);
-    return { state, hasLteCell, hasNrCell, unreadableCell };
+    return { state, raw, hasLteCell, hasNrCell, unreadableCell };
   }
 
   async lockState(): Promise<DriverLockState> {
     return (await this.#readLocks()).state;
   }
 
-  async #write(check: WriteCheck, method: string, args: Record<string, unknown>, object = "zte_nwinfo_api"): Promise<void> {
+  async #write(check: WriteCheck, method: string, args: Record<string, unknown>, object = "zte_nwinfo_api", headers?: Readonly<Record<string, string>>): Promise<void> {
     this.#guard();
     noteSent(check, FAMILY, `${object}.${method}`);
-    const answer = await this.#rpc.call(object, method, args);
+    const answer = await this.#rpc.call(object, method, args, undefined, headers);
     const result = fieldOf(answer, "result");
     if (result !== undefined && intOf(result) !== 0) throw new CpeApiError(`result${intOf(result) ?? ""}`, `${object}.${method} refused`);
+  }
+
+  readonly #sleep = (ms: number): Promise<void> => this.#rpc.http.sleep(ms);
+
+  /**
+   * Send a setting's forms in turn (`sendInForms`), waiting for each accepted one to show. A refused
+   * one changed nothing, so it is read back once and the next follows. A form the router denied goes
+   * out again at the end of the run with the headers one model asks for, unless the session itself is
+   * over (then the read-back is denied as well). Where the router accepted a form that never showed and
+   * refused the others, the write counts as accepted and not seen: it is not reported as refused.
+   */
+  async #inForms<S>(run: RadioRun<S>): Promise<FormsResult<S>> {
+    const { check, pace, restore } = run;
+    type Sent = { write: RadioWrite; headers: boolean };
+    let refused = false;
+    let restoring = false;
+    let sent: Sent | null = null;
+    // The reading of the form under way (`undefined`: not read since it went out), the last one that said something,
+    // and the last one after a form the router accepted
+    let reading: S | null | undefined;
+    let seen: S | null = null;
+    let kept: S | null = null;
+    // The first form that changed the setting, and how each accepted form was sent
+    let moved: Sent | null = null;
+    const accepted = new Map<string, boolean>();
+    let replay = run.refusal;
+    const send = async (write: RadioWrite, headers: boolean): Promise<void> => {
+      sent = { write, headers };
+      refused = false;
+      reading = undefined;
+      try {
+        if (replay && !headers) {
+          const already = replay;
+          replay = undefined;
+          throw already;
+        }
+        await this.#write(check, write.method, write.args, "zte_nwinfo_api", headers ? PLAIN_MODE_HEADERS : undefined);
+      } catch (err) {
+        refused = err instanceof CpeApiError;
+        throw err;
+      }
+      accepted.set(write.name, headers);
+      run.accepted?.();
+    };
+    const pause = (): number => pauseOf(pace, restoring ? WAIT_WITHIN_MS + WRITE_BACK_WAIT_MS : WAIT_WITHIN_MS);
+    // What was read stands: a refused form changed nothing, and waiting does not make a missing field appear
+    const final = (): boolean => refused || pause() <= 0 || (reading != null && run.unclear?.(reading) === true);
+    const read = async (): Promise<S | null> => {
+      if (reading !== undefined) return reading;
+      reading = await timedRead(pace, run.read);
+      if (reading === null) return null;
+      seen = reading;
+      if (!restoring && !refused) kept = reading;
+      if (!moved && !run.unchanged(reading)) moved = sent;
+      return reading;
+    };
+    const writeBack = async (): Promise<void> => {
+      if (!restore || !moved || seen === null) return;
+      const { write: form, headers } = moved;
+      restoring = true;
+      let refusal: CpeApiError | null = null;
+      const back = await restore(form, seen, new Set(accepted.keys()));
+      let taken = 0;
+      for (const write of back) {
+        try {
+          await send(write, accepted.get(write.name) ?? headers);
+          taken += 1;
+        } catch (err) {
+          if (!(err instanceof CpeApiError)) throw err;
+          refusal = err;
+        }
+      }
+      refused = taken === 0;
+      if (refusal) throw refusal;
+    };
+    const known = formsInOrder(check, run.kind, [
+      ...run.writes.map((write) => ({ name: write.name, write, headers: false })),
+      ...run.writes.map((write) => ({ name: `${write.name}${HEADERS_SUFFIX}`, write, headers: true })),
+    ]);
+    const plain = known.filter((form) => !form.headers);
+    const repeats = plain.flatMap(({ write }) => known.filter((form) => form.headers && form.write === write));
+    // The form that took the last time first, whichever it is; the repeats follow the forms they repeat
+    const left = [...known.slice(0, 1), ...[...plain, ...repeats].filter((form) => form !== known[0])];
+    const denied = new Set<RadioWrite>();
+    const forms = left.map((form, i) => ({
+      name: form.name,
+      endpoint: `${FAMILY}:zte_nwinfo_api.${form.write.method}`,
+      send: async () => {
+        left.splice(0, left.indexOf(form) + 1);
+        // A read-back that failed has ended the run already: here the router still answers
+        if (i > 0 && form.headers && !denied.has(form.write)) throw new FormUnsent();
+        try {
+          await send(form.write, form.headers);
+        } catch (err) {
+          if (!form.headers && err instanceof CpeApiError && err.code === DENIED) denied.add(form.write);
+          throw err;
+        }
+      },
+      took: (state: S) => run.took(state, form.write),
+    }));
+    const remember = tookForm(check, run.kind);
+    try {
+      return await sendInForms<S>({
+        endpoint: `${FAMILY}:zte_nwinfo_api.${run.writes[0]?.method ?? ""}`,
+        check,
+        forms,
+        // Only repeats of forms the router did not deny are left: the gate is not asked for those
+        goesOn: () => left.some((form) => !form.headers || denied.has(form.write)),
+        read,
+        unchanged: run.unchanged,
+        // Out of time with a form (or a write-back) that may still come: nothing follows it blind, and it did not fail
+        unclear: (state) => run.unclear?.(state) === true || (!refused && pause() <= 0 && (restoring || run.unchanged(state))),
+        restore: restore && writeBack,
+        // What shows after a refusal is an earlier form's doing
+        onForm: (name) => {
+          if (!refused) remember(name);
+        },
+        // The waits above end each form in time, so the clock alone says whether another may go out
+        nextFormWithinMs: pace.since + NEXT_FORM_WITHIN_MS - Date.now(),
+        withinMs: Number.POSITIVE_INFINITY,
+        settle: {
+          reads: pace.reads,
+          pause: async () => {
+            if (final()) return;
+            await run.sleep(pause());
+            reading = undefined;
+          },
+        },
+      });
+    } catch (err) {
+      if (!(err instanceof CpeApiError) || kept === null) throw err;
+      return reading === null ? { took: null, form: null, state: null } : { took: false, form: null, state: kept };
+    }
+  }
+
+  /** A setting with one form: sent as ever, and only where the router denied it (now or the last time) with the headers. */
+  async #oneForm<S>(run: Omit<RadioRun<S>, "writes" | "restore" | "refusal">, method: string, args: Record<string, string>): Promise<void> {
+    const plain: RadioWrite = { name: "plain", method, args };
+    const known = formsInOrder(run.check, run.kind, [{ name: "plain" }, { name: `plain${HEADERS_SUFFIX}` }])[0]?.name;
+    let refusal: CpeApiError | undefined;
+    if (known === "plain") {
+      try {
+        await this.#write(run.check, method, args);
+        run.accepted?.();
+        return;
+      } catch (err) {
+        if (!(err instanceof CpeApiError) || err.code !== DENIED) throw err;
+        refusal = err;
+      }
+    }
+    await this.#inForms({ ...run, writes: [plain], restore: null, ...(refusal ? { refusal } : {}) });
+  }
+
+  /**
+   * Read a lock back and settle its write, again after a pause while it reads as not taken or cannot be
+   * read (the connection may drop right after a lock). A field the router does not name is not waited for.
+   */
+  async #conclude(check: WriteCheck, pace: Pace | null, settle: (check: WriteCheck, reply: LockReply | null) => void): Promise<void> {
+    for (let read = 1; ; read += 1) {
+      const reply = await (pace ? timedRead(pace, () => this.#readLocks()) : this.#readLocks()).catch(() => null);
+      const trial = newWriteCheck();
+      settle(trial, reply);
+      const shown = reply !== null && trial.readback !== "mismatch";
+      const ms = pace && !shown && read < pace.reads ? pauseOf(pace) : 0;
+      // A session cut short has nothing more to read: what was read last stands
+      if (ms > 0 && (await this.#sleep(ms).then(() => true, () => false))) continue;
+      settle(check, reply);
+      return;
+    }
+  }
+
+  /**
+   * The network mode, in the spellings on record: the model's own first. A router keeps the name it
+   * was sent as it came, so reading it back shows that the router took the request, not that it knows
+   * the name: another spelling goes out only where one was refused or not kept. The model that was
+   * verified, one nobody read, and a router whose mode could not be read before get one name.
+   */
+  async #writeMode(mode: NetworkMode, check: WriteCheck, pace: Pace, model: string | null, sleep = this.#sleep): Promise<FormsResult<string> | null> {
+    const names = zwrtModeNames(mode, null);
+    const usual = names[0];
+    if (!usual) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
+    const read = async (): Promise<string | null> => textOf((await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo").catch(() => null))?.["net_select"]);
+    const before = model === null || VERIFIED_MODEL.test(model) ? null : await read();
+    askBeforeMore(check);
+    if (before === null) {
+      await this.#write(check, "nwinfo_set_netselect", { net_select: usual.token });
+      return null;
+    }
+    const run = { check, kind: `mode-${mode.replace("_", "-")}`, pace, sleep, read, took: (now: string) => zwrtModeOf(now) === mode, unchanged: (now: string) => now === before };
+    if (names.length === 1) {
+      await this.#oneForm(run, "nwinfo_set_netselect", { net_select: usual.token });
+      return null;
+    }
+    const writes = zwrtModeNames(mode, model).map(({ form, token }): RadioWrite => ({ name: form, method: "nwinfo_set_netselect", args: { net_select: token } }));
+    return await this.#inForms({ ...run, writes, restore: (moved) => Promise.resolve([{ ...moved, args: { net_select: before } }]) });
   }
 
   #bandDefaults(): Promise<unknown> {
@@ -677,8 +1060,10 @@ class ZwrtSession implements DriverSessionHandle {
     let nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
     const shared = !nrOnly && lte === "all" && nr === "all";
     let prior: DriverLockState | undefined;
+    let before: LockReply | null = null;
     if ((!nrOnly && lte === "all") || nr === "all") {
-      const { state: now, unreadableCell } = await this.#readLocks();
+      before = await this.#readLocks();
+      const { state: now, unreadableCell } = before;
       target.restore?.recheck(now);
       prior = now;
       // Every independent expansion, automatic or manual, must include
@@ -721,34 +1106,132 @@ class ZwrtSession implements DriverSessionHandle {
         nr = expand("nr", full, now.nrBands);
       }
     }
+    const model = target.networkMode !== null || (nr !== null && nr !== "all") ? (textOf((await this.#commonInfo())["model_name"]) ?? "") : (MODELS.get(this.#rpc.http.baseUrl) ?? "");
+    const pace = this.#pace(model);
+    const outcomes: Array<FormsResult<LockReply> | FormsResult<string> | null> = [];
+    let lteOutcome: FormsResult<LockReply> | null = null;
+    let nsaMoved = false;
     if (!nrOnly && lte === "all" && (nr === null || nr === "all")) {
       await this.#write(check, "nwinfo_reset_band_cell_setting", {});
       acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
     } else {
-      if (!nrOnly && lte !== "all") {
-        await this.#write(check, "nwinfo_set_lte_ext_band", { lte_band: bandsToList(lte, ",") });
-        acceptedLockStep(check, "lteBands");
-      }
+      before ??= await this.#readLocks().catch(() => null);
+      if (!nrOnly && lte !== "all") outcomes.push((lteOutcome = await this.#lockLte(lte, check, pace, before)));
       if (nr !== null && nr !== "all") {
-        const bands = bandsToList(nr, ",");
-        const model = textOf((await this.#commonInfo())["model_name"]) ?? "";
-        if (SA_BAND_LOCK_MODELS.test(model)) await this.#write(check, "nwinfo_set_sa_bandlock", { nr5g_sa_band_lock: bands });
-        else await this.#write(check, "nwinfo_set_nrbandlock", { nr5g_band: bands, nr5g_type: "0" });
-        acceptedLockStep(check, "nrBands");
+        askBeforeMore(check);
+        const outcome = await this.#lockNr(nr, check, pace, before, nrBandForms(model));
+        outcomes.push(outcome);
+        nsaMoved = outcome?.state != null && before !== null && otherNsa(before.state, outcome.state.state);
       }
     }
-    if (target.networkMode !== null) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT[target.networkMode] });
-    const after = await this.lockState().catch(() => null);
+    const byMask = lteOutcome?.took === true && lteOutcome.form.startsWith("mask");
+    if (target.networkMode !== null) outcomes.push(await this.#writeMode(target.networkMode, check, pace, model || null));
     const reset = !nrOnly && lte === "all" && (nr === null || nr === "all");
-    // The form may have expanded an automatic request on our behalf.
-    // A real automatic marker is then also a valid confirmation.
-    const expected = {
-      lte: target.lte === "all" && after?.lteBands === "all" ? target.lte : lte,
-      nr: target.nr === "all" && after?.nrBands === "all" ? target.nr : nr,
-      networkMode: target.networkMode,
-      ...(target.observedBands ? { observedBands: target.observedBands } : {}),
+    // A form that did not show has had its time already
+    const patient = outcomes.every((outcome) => outcome === null || outcome.took === true);
+    await this.#conclude(check, patient ? pace : null, (on, reply) => {
+      const after = reply && byMask ? { ...reply.state, lteBands: lteLockBands(reply.raw["lte_band_lock"]) } : (reply?.state ?? null);
+      // The form may have expanded an automatic request on our behalf.
+      // A real automatic marker is then also a valid confirmation.
+      const expected = {
+        lte: target.lte === "all" && after?.lteBands === "all" ? target.lte : lte,
+        nr: target.nr === "all" && after?.nrBands === "all" ? target.nr : nr,
+        networkMode: target.networkMode,
+        ...(target.observedBands ? { observedBands: target.observedBands } : {}),
+      };
+      settleBandLock(on, expected, reset && prior && after ? resetReading(prior, after) : after);
+    });
+    // The separate NSA list changed with it, which nobody asked for
+    if (nsaMoved) settleCheck(check, false);
+  }
+
+  /** The bands to write back: those read before, or every band the router lists where there was no lock. */
+  async #earlierBands(bands: DriverLockState["lteBands"], field: string): Promise<number[]> {
+    const listed = Array.isArray(bands) ? bands : bandsOf(fieldOf(await this.#bandDefaults(), field));
+    if (!Array.isArray(listed)) throw new CpeAnswerFormatError("zwrt_zte_nwinfo.default_band_lock");
+    return listed;
+  }
+
+  /**
+   * The 4G bands as a list, then as a mask. Each is read back where it is written: `lte_band` names the
+   * bands, `lte_band_lock` is the mask, and nothing on record says one follows the other. `null`: the
+   * bands could not be read before, so the list alone went out.
+   */
+  async #lockLte(bands: number[], check: WriteCheck, pace: Pace, before: LockReply | null): Promise<FormsResult<LockReply> | null> {
+    const writes = lteBandWrites(bands);
+    const accepted = (): void => acceptedLockStep(check, "lteBands");
+    const [list] = writes;
+    if (list && (!before || before.state.lteBands === null)) {
+      await this.#write(check, list.method, list.args);
+      accepted();
+      return null;
+    }
+    const maskOf = (reply: LockReply): DriverLockState["lteBands"] => lteLockBands(reply.raw["lte_band_lock"]);
+    const listOf = (reply: LockReply): DriverLockState["lteBands"] => bandsOf(reply.raw["lte_band"]);
+    // A list that is neither what was asked nor every band is a lock of its own, and the mask beside it does not say
+    // which of the two the router follows. Without the router's own list of bands only one that moved is known to be
+    const otherList = (now: LockReply): boolean => {
+      const current = listOf(now);
+      if (!before || !Array.isArray(current) || sameBands(bands, current)) return false;
+      const full = now.state.supportedLte ?? before.state.supportedLte;
+      return full ? !sameBands(full, current) : !sameReading(listOf(before), current);
     };
-    settleBandLock(check, expected, reset && prior && after ? resetReading(prior, after) : after);
+    return await this.#inForms<LockReply>({
+      check,
+      kind: "lte-band-lock",
+      writes,
+      pace,
+      sleep: this.#sleep,
+      read: () => this.#readLocks().catch(() => null),
+      took: (now, write) => (write.name === "mask" ? sameBands(bands, maskOf(now)) === true && !otherList(now) : sameBands(bands, now.state.lteBands) === true),
+      unchanged: (now) => before !== null && sameReading(before.state.lteBands, now.state.lteBands) && sameReading(maskOf(before), maskOf(now)),
+      unclear: (now) => now.state.lteBands === null && maskOf(now) === null,
+      // Each field that reads otherwise, in the form that writes it and with what that field held. A form the router
+      // refused cannot write anything back: the field it stands for moved with the other form, and goes back with it
+      restore: async (moved, now, taken) => {
+        const back = {
+          list: async (): Promise<RadioWrite> => lteListWrite(await this.#earlierBands((before && listOf(before)) ?? before?.state.lteBands ?? null, "default_lte_ext_band_lock")),
+          mask: async (): Promise<RadioWrite> => lteMaskWrite((await this.#earlierBands((before && maskOf(before)) ?? before?.state.lteBands ?? null, "default_lte_ext_band_lock")).filter((band) => band <= MAX_LTE_MASK_BAND)),
+        };
+        const differs = { list: before !== null && !sameReading(listOf(before), listOf(now)), mask: before !== null && !sameReading(maskOf(before), maskOf(now)) };
+        const names = (["list", "mask"] as const).filter((name) => differs[name] && taken.has(name));
+        const requests: RadioWrite[] = [];
+        for (const name of names.length > 0 ? names : [moved.name === "mask" ? ("mask" as const) : ("list" as const)]) requests.push(await back[name]());
+        return requests;
+      },
+      accepted,
+    });
+  }
+
+  /** The 5G SA bands, in the forms on record. `null`: the bands could not be read before, so one form went out. */
+  async #lockNr(bands: number[], check: WriteCheck, pace: Pace, before: LockReply | null, order: ReadonlyArray<keyof typeof NR_BAND_FORMS>): Promise<FormsResult<LockReply> | null> {
+    const list = bandsToList(bands, ",");
+    const writes = order.map((form) => NR_BAND_FORMS[form](list));
+    const accepted = (): void => acceptedLockStep(check, "nrBands");
+    const [first] = writes;
+    if (first && (!before || before.state.nrBands === null)) {
+      await this.#write(check, first.method, first.args);
+      accepted();
+      return null;
+    }
+    const moved = (now: LockReply): boolean => before !== null && otherNsa(before.state, now.state);
+    return await this.#inForms<LockReply>({
+      check,
+      kind: "nr-band-lock",
+      writes,
+      pace,
+      sleep: this.#sleep,
+      read: () => this.#readLocks().catch(() => null),
+      took: (now) => sameBands(bands, now.state.nrBands) === true && !moved(now),
+      unchanged: (now) => before !== null && sameReading(before.state.nrBands, now.state.nrBands) && !moved(now),
+      // FengSui does not write the NSA list, so it cannot put it back: no other form follows one that changed it
+      unclear: (now) => now.state.nrBands === null || moved(now),
+      restore: async (form) => {
+        const back = bandsToList(await this.#earlierBands(before?.state.nrBands ?? null, "default_nr5g_sa_band_lock"), ",");
+        return order.map((name) => NR_BAND_FORMS[name](back)).filter((write) => write.name === form.name);
+      },
+      accepted,
+    });
   }
 
   /**
@@ -757,12 +1240,43 @@ class ZwrtSession implements DriverSessionHandle {
    */
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
     const checked = checkCellLock(target);
-    if (checked.rat === "LTE") await this.#write(check, "nwinfo_lock_lte_cell", { lock_lte_pci: String(checked.pci), lock_lte_earfcn: String(checked.arfcn) });
-    else await this.#write(check, "nwinfo_lock_nr_cell", { lock_nr_pci: String(checked.pci), lock_nr_earfcn: String(checked.arfcn), lock_nr_cell_band: String(checked.band) });
-    const after = await this.lockState().catch(() => null);
-    // Overlapping NR bands can name the same channel and PCI. This form writes the band as well.
-    if (checked.rat === "NR" && after?.nrCell?.locked && after.nrCell.band !== checked.band) settleCheck(check, false);
-    else settleCellLock(check, checked, after);
+    const field = checked.rat === "LTE" ? "lock_lte_cell" : "lock_nr_cell";
+    const settle = (on: WriteCheck, reply: LockReply | null): void => {
+      const after = reply?.state ?? null;
+      // Overlapping NR bands can name the same channel and PCI. This form writes the band as well.
+      if (checked.rat === "NR" && after?.nrCell?.locked && after.nrCell.band !== checked.band) settleCheck(on, false);
+      else settleCellLock(on, checked, after);
+    };
+    const pace = this.#pace(MODELS.get(this.#rpc.http.baseUrl) ?? null);
+    await this.#cellWrite(
+      check,
+      pace,
+      field,
+      checked.rat === "LTE"
+        ? { lock_lte_pci: String(checked.pci), lock_lte_earfcn: String(checked.arfcn) }
+        : { lock_nr_pci: String(checked.pci), lock_nr_earfcn: String(checked.arfcn), lock_nr_cell_band: String(checked.band) },
+      (reply) => {
+        const trial = newWriteCheck();
+        settle(trial, reply);
+        return trial.readback === "match";
+      }
+    );
+    await this.#conclude(check, pace, settle);
+  }
+
+  /** A cell lock or its removal: one form, whose read-back is asked only where the router denied it. */
+  #cellWrite(check: WriteCheck, pace: Pace, field: "lock_lte_cell" | "lock_nr_cell", args: Record<string, string>, took: (reply: LockReply) => boolean, accepted?: () => void): Promise<void> {
+    // Not read before the write. A denied form left the lock alone, so the first reading after it is what was there
+    let before: string | null = null;
+    const unchanged = ({ state }: LockReply): boolean => {
+      const cell = JSON.stringify(field === "lock_lte_cell" ? state.lteCell : state.nrCell);
+      return (before ??= cell) === cell;
+    };
+    return this.#oneForm<LockReply>(
+      { check, kind: field === "lock_lte_cell" ? "lte-cell-lock" : "nr-cell-lock", pace, sleep: this.#sleep, read: () => this.#readLocks().catch(() => null), took, unchanged, ...(accepted ? { accepted } : {}) },
+      field === "lock_lte_cell" ? "nwinfo_lock_lte_cell" : "nwinfo_lock_nr_cell",
+      args
+    );
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
@@ -780,25 +1294,25 @@ class ZwrtSession implements DriverSessionHandle {
       }
       restore?.requireBandWrite?.();
     }
+    const pace = this.#pace(MODELS.get(this.#rpc.http.baseUrl) ?? null);
     // The reset is not on record as clearing an LTE cell lock: the page's own unlock (zeros) first
     if ((!cells || cells.includes("LTE")) && before.lteCell?.locked === true) {
-      await this.#write(check, "nwinfo_lock_lte_cell", { lock_lte_pci: "0", lock_lte_earfcn: "0" });
-      acceptedLockStep(check, "lteCell");
+      await this.#cellWrite(check, pace, "lock_lte_cell", { lock_lte_pci: "0", lock_lte_earfcn: "0" }, (reply) => reply.state.lteCell?.locked === false, () => acceptedLockStep(check, "lteCell"));
     }
     if (cells && !cells.includes("NR")) {
-      return settleUnlock(check, await this.lockState().catch(() => null), { nr: false, mode: false, cells });
+      return await this.#conclude(check, pace, (on, reply) => settleUnlock(on, reply?.state ?? null, { nr: false, mode: false, cells }));
     }
+    askBeforeMore(check);
     await this.#write(check, "nwinfo_reset_band_cell_setting", {});
     acceptedLockStep(check, "lteBands", "nrBands", "nrNsaBands", "nrCell");
     const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
-    if (resetMode) await this.#write(check, "nwinfo_set_netselect", { net_select: NET_SELECT.auto });
-    const reply = await this.#readLocks().catch(() => null);
-    const after = reply?.state ?? null;
-    settleUnlock(check, after && resetReading(before, after), { nr: true, mode: resetMode, cells, before });
-    // Some models omit a field entirely. A field seen before the reset needs a readable answer.
-    if (check.readback === "match" && (reply?.unreadableCell || (hasNrCell && !after?.nrCell) || (hasLteCell && !after?.lteCell))) {
-      settleCheck(check, null);
-    }
+    if (resetMode) await this.#writeMode("auto", check, pace, textOf((await this.#commonInfo().catch(() => null))?.["model_name"]));
+    await this.#conclude(check, pace, (on, reply) => {
+      const after = reply?.state ?? null;
+      settleUnlock(on, after && resetReading(before, after), { nr: true, mode: resetMode, cells, before });
+      // Some models omit a field entirely. A field seen before the reset needs a readable answer.
+      if (on.readback === "match" && (reply?.unreadableCell || (hasNrCell && !after?.nrCell) || (hasLteCell && !after?.lteCell))) settleCheck(on, null);
+    });
   }
 
   /** `undefined`: not asked yet; `null`: this firmware has no field encryption. */
@@ -917,7 +1431,10 @@ class ZwrtSession implements DriverSessionHandle {
 
   async #smsMarkRead(indices: ReadonlyArray<number>, check: WriteCheck): Promise<void> {
     const ids = storedIndices(indices);
-    for (let i = 0; i < ids.length; i += SMS_ID_BATCH) await this.#smsWrite(check, "zwrt_wms_modify_tag", { id: zteIdList(ids.slice(i, i + SMS_ID_BATCH)), tag: 0 });
+    for (let i = 0; i < ids.length; i += SMS_ID_BATCH) {
+      askBeforeMore(check);
+      await this.#smsWrite(check, "zwrt_wms_modify_tag", { id: zteIdList(ids.slice(i, i + SMS_ID_BATCH)), tag: 0 });
+    }
     settleSmsListing(check, await this.#smsList().catch(() => null), ids, "read");
   }
 
@@ -925,6 +1442,7 @@ class ZwrtSession implements DriverSessionHandle {
   async #smsDelete(indices: ReadonlyArray<number>, check: WriteCheck): Promise<void> {
     const ids = storedIndices(indices);
     for (let i = 0; i < ids.length; i += SMS_ID_BATCH) {
+      askBeforeMore(check);
       await this.#smsWrite(check, "zwrt_wms_delete_sms", { id: zteIdList(ids.slice(i, i + SMS_ID_BATCH)) });
       // The wait ends with the session, so a cut leaves none of it to wake while the logout goes out
       const status = await awaitZteCommand(() => this.#smsStatus(ZTE_SMS_CMD_DELETE), { timeoutMs: SMS_DELETE_SETTLE_MS, intervalMs: SMS_DELETE_POLL_MS, sleep: (ms) => this.#rpc.http.sleep(ms) });
@@ -951,7 +1469,8 @@ class ZwrtSession implements DriverSessionHandle {
     enabled: async () => dataSwitchOf(await this.#wwan()),
     set: async (enabled, check, wait) => {
       const current = await this.#wwan().catch(() => null);
-      const kept = current === null ? {} : { connect_mode: enabled ? 1 : (intOf(current["connect_mode"]) ?? 1), roam_enable: intOf(current["roam_enable"]) ?? 0 };
+      // Switching off while the router dials by hand (`connect_mode` 0) is refused with the two others beside it: its page sends the switch alone
+      const kept = current === null || (!enabled && intOf(current["connect_mode"]) === 0) ? {} : { connect_mode: enabled ? 1 : (intOf(current["connect_mode"]) ?? 1), roam_enable: intOf(current["roam_enable"]) ?? 0 };
       await this.#write(check, "set_wwaniface", { source_module: "web", cid: 1, ...kept, enable: enabled ? 1 : 0 }, "zwrt_data");
       if (!enabled) await awaitConnection(async () => connectedOf((await this.#wwan())["connect_status"]), false, wait);
       settleDataSwitch(check, enabled, dataSwitchOf(await this.#wwan().catch(() => null)));
@@ -973,7 +1492,7 @@ class ZwrtSession implements DriverSessionHandle {
    */
   readonly cellular: DriverCellular = {
     read: () => this.#cellularRead(),
-    setNetworkMode: (mode, check) => this.#setNetworkMode(mode, check),
+    setNetworkMode: (mode, check, wait) => this.#setNetworkMode(mode, check, wait),
     setSimSlot: (slot, check) => this.#setSimSlot(slot, check),
     setRoaming: (enabled, check) => this.#setRoaming(enabled, check),
     setApn: (choice, check) => this.#setApn(choice, check),
@@ -1002,7 +1521,7 @@ class ZwrtSession implements DriverSessionHandle {
     // Chosen by the router: the automatic profile it marks as in use
     const automatic = apn && !apn.manual ? (zwrtApnProfiles((await this.#rpc.call(APN, "getAutoApnList").catch(() => ({}) as Record<string, unknown>))["apnListArray"]).find((profile) => profile.enabled) ?? null) : null;
     return {
-      networkMode: zteModeOf(netinfo["net_select"]),
+      networkMode: zwrtModeOf(netinfo["net_select"]),
       dataRoaming: roaming === 0 ? false : roaming === 1 ? true : null,
       // The router says how it chooses, not which operator it was told to stay on
       ...(selection === null ? {} : { operator: { selection: selection === "manual_select" ? ("manual" as const) : ("auto" as const), plmn: null } }),
@@ -1023,12 +1542,12 @@ class ZwrtSession implements DriverSessionHandle {
     };
   }
 
-  async #setNetworkMode(mode: NetworkMode, check: WriteCheck): Promise<void> {
-    const name = ZTE_MODE_NAMES[mode];
-    if (name === undefined) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
-    await this.#write(check, "nwinfo_set_netselect", { net_select: name });
+  async #setNetworkMode(mode: NetworkMode, check: WriteCheck, wait?: DriverWait): Promise<void> {
+    const model = MODELS.get(this.#rpc.http.baseUrl) ?? null;
+    const outcome = await this.#writeMode(mode, check, this.#pace(model), model, wait ? (ms) => wait.sleep(ms) : undefined);
+    if (outcome) return settleCheck(check, outcome.took);
     const after = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo").catch(() => null);
-    settleCheck(check, after === null || textOf(after["net_select"]) === null ? null : zteModeOf(after["net_select"]) === mode);
+    settleCheck(check, after === null || textOf(after["net_select"]) === null ? null : zwrtModeOf(after["net_select"]) === mode);
   }
 
   /** `nwinfo_manual_scan`, then `nwinfo_m_netselect_status` until the search is over, then the list. Nothing is disconnected first: the modem drops the data call by itself while it searches. */
@@ -1057,16 +1576,33 @@ class ZwrtSession implements DriverSessionHandle {
   }
 
   /**
-   * Back to automatic is `nwinfo_set_netselect` with `net_select_mode`. One operator is
+   * Back to automatic is the current network mode sent again, as the router wrote it (recorded on an
+   * MC7530CA and a G5 TS), then `net_select_mode` by name (one project's code). One operator is
    * `nwinfo_manual_register` with a row of the router's last search (its code, and its technology as
    * the router wrote it), then `nwinfo_m_netselect_result` until the router says how it went.
    */
   async #selectOperator(selection: OperatorSelection, check: WriteCheck, wait: DriverWait): Promise<void> {
     if (selection.mode === "auto") {
-      await this.#write(check, "nwinfo_set_netselect", { net_select_mode: "auto_select" });
-      const after = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo").catch(() => null);
-      const mode = after === null ? null : textOf(after["net_select_mode"]);
-      settleCheck(check, mode === null ? null : mode === "auto_select");
+      const read = async (): Promise<{ mode: string | null; how: string | null } | null> => {
+        const netinfo = await this.#rpc.call("zte_nwinfo_api", "nwinfo_get_netinfo").catch(() => null);
+        return netinfo && { mode: textOf(netinfo["net_select"]), how: textOf(netinfo["net_select_mode"]) };
+      };
+      const before = await read();
+      const byName: RadioWrite = { name: "auto-select", method: "nwinfo_set_netselect", args: { net_select_mode: "auto_select" } };
+      const outcome = await this.#inForms({
+        check,
+        kind: "operator-auto",
+        writes: before?.mode ? [{ name: "resend-mode", method: "nwinfo_set_netselect", args: { net_select: before.mode } }, byName] : [byName],
+        pace: this.#pace(MODELS.get(this.#rpc.http.baseUrl) ?? null),
+        sleep: (ms) => wait.sleep(ms),
+        read,
+        took: (now) => now.how === "auto_select",
+        unchanged: (now) => now.how === (before?.how ?? null),
+        unclear: (now) => now.how === null,
+        // Neither form asks for anything but automatic: there is no earlier choice to send again
+        restore: null,
+      });
+      settleCheck(check, outcome.state === null || outcome.state.how === null ? null : outcome.took);
       return;
     }
     this.#guard();
@@ -1125,8 +1661,11 @@ class ZwrtSession implements DriverSessionHandle {
   }
 
   async #useApnProfile(check: WriteCheck, id: string | number, manual: boolean): Promise<void> {
+    askBeforeMore(check);
     await this.#write(check, "enable_manu_apn_id", { profileId: id }, APN);
-    if (!manual) await this.#write(check, "set_apn_mode", { apn_mode: 1 }, APN);
+    if (manual) return;
+    askBeforeMore(check);
+    await this.#write(check, "set_apn_mode", { apn_mode: 1 }, APN);
   }
 
   /** Back to automatic, or to the profile that was in use before (made the one in use again; its contents were never touched). */
@@ -1260,6 +1799,8 @@ function lockOf(payload: Record<string, unknown>): { waitSec: number | null } | 
 
 export const zteZwrtProtocol: DriverProtocol = {
   family: FAMILY,
+
+  forgetConnection: () => MODELS.clear(),
 
   async detect(http: LanHttp): Promise<boolean> {
     // Only ZTE's firmware carries the zwrt_web object; any other ubus answers it with an error

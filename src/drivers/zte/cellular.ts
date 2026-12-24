@@ -59,6 +59,62 @@ export function zteModeOf(value: unknown): NetworkMode | null {
   return null;
 }
 
+/** One spelling of a network mode on zWRT: what is sent, and the form's name in a write's record. */
+export interface ZwrtModeName {
+  form: string;
+  token: string;
+}
+
+/**
+ * How zWRT firmware spells the network modes (`net_select`), the one FengSui always sent first. The
+ * models differ: automatic is `NETWORK_auto` on the G5 TS, `WL_AND_NSA` on the MC7530CA and
+ * `AUTO_AND_5G` on the MC7500, which writes its other names in capitals. The G5 TS also has
+ * `4G_AND_5G`, "4G + 5G", apart from `LTE_AND_5G`, its NSA. `docs/dev/sources.md` names the sources.
+ */
+const ZWRT_MODE_NAMES: Readonly<Partial<Record<NetworkMode, ReadonlyArray<ZwrtModeName>>>> = {
+  auto: [
+    { form: "wl-5g", token: "WL_AND_5G" },
+    { form: "network-auto", token: "NETWORK_auto" },
+    { form: "wl-nsa", token: "WL_AND_NSA" },
+    { form: "auto-5g", token: "AUTO_AND_5G" },
+  ],
+  nr_sa: [
+    { form: "mixed", token: "Only_5G" },
+    { form: "upper", token: "ONLY_5G" },
+  ],
+  lte: [
+    { form: "mixed", token: "Only_LTE" },
+    { form: "upper", token: "ONLY_LTE" },
+  ],
+  nr_nsa: [{ form: "plain", token: "LTE_AND_5G" }],
+  nr_lte: [{ form: "plain", token: "4G_AND_5G" }],
+  lte_wcdma: [{ form: "plain", token: "WCDMA_AND_LTE" }],
+  wcdma: [{ form: "plain", token: "Only_WCDMA" }],
+};
+
+/** The spellings on record for a model, by the names above. */
+const ZWRT_MODEL_NAMES: ReadonlyArray<{ model: RegExp; forms: ReadonlyArray<string> }> = [
+  { model: /^(?:MC8520|G5 ?TS)\b/i, forms: ["network-auto"] },
+  { model: /^MC7530CA\b/i, forms: ["wl-nsa"] },
+  { model: /^MC7500\b/i, forms: ["auto-5g", "upper"] },
+];
+
+/** The spellings of a mode, the one on record for this model first (`null`: a model nobody read). Empty: zWRT has no such mode. */
+export function zwrtModeNames(mode: NetworkMode, model: string | null): ZwrtModeName[] {
+  const names = ZWRT_MODE_NAMES[mode] ?? [];
+  const own = (model !== null && ZWRT_MODEL_NAMES.find((entry) => entry.model.test(model))?.forms) || [];
+  return [...names.filter((name) => own.includes(name.form)), ...names.filter((name) => !own.includes(name.form))];
+}
+
+/** The mode a zWRT router reports (`net_select`), in any of its spellings; `null` for a name FengSui has no mode for. */
+export function zwrtModeOf(value: unknown): NetworkMode | null {
+  const text = textOf(value)?.toUpperCase();
+  if (!text) return null;
+  if (text === "AUTO") return "auto";
+  for (const [mode, names] of Object.entries(ZWRT_MODE_NAMES)) if (names.some((name) => name.token.toUpperCase() === text)) return mode as NetworkMode;
+  return null;
+}
+
 /** A row of ZTE's scan list, with the two numbers its register form sends back as they came (`Rat`, `nSubrat`). */
 export interface ZteScanRow {
   choice: OperatorChoice;

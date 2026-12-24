@@ -1658,3 +1658,61 @@ RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），�
 - 短信、接入点、切 SIM 卡：甲里有接口（`nradio/cellular/sms/*`、`nradio/cellular/apn/*`、`nradio/system/sim/mode`），属于新功能，另做。
 - 型号和版本在概览页上的中文字样、重启请求的写法、流量计数什么时候清零：公开资料不够，等真机，保持原样。
 - `/api/` 下 5G 单频段锁和解锁带 `scstype` 的写法：没有公开出处，没有加。
+
+## 44. 中兴 zWRT：锁定之后的等待、读数、几种写法的写入（2026-12-24）
+
+本节都依据公开资料，未在真机上验证。只取接口名、参数名、取值和应答格式，没有复制代码或测试数据。各仓库读于 2026-12-24。
+
+**出处**
+
+| 简称 | 链接与提交 | 许可证 |
+|---|---|---|
+| 面板 | [papatsonis/zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng/tree/a4b80258cb13) `a4b80258cb13` | AGPL-3.0 |
+| MC7500 文档 | [OurKode/ZTE-MC7500](https://github.com/OurKode/ZTE-MC7500/tree/bd7495e69048) `bd7495e69048` | MIT |
+| G5TS 记录 | [KevinTan2025/ZTE-G5TS](https://github.com/KevinTan2025/ZTE-G5TS/tree/126a87bf2477) `126a87bf2477` | MIT |
+| MC7530CA 记录 | [maigougou/cellular-modem-monitor](https://github.com/maigougou/cellular-modem-monitor/tree/3af29c3db656) `3af29c3db656` | MIT |
+| zte-cpe-rs（附 G5TS 网页脚本） | [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs/tree/120336c80efb) `120336c80efb` | GPL-3.0 |
+| G5TC 脚本 | [tpoechtrager/ZTE-Web-Script](https://github.com/tpoechtrager/ZTE-Web-Script/tree/3206010bb289) `3206010bb289` | 未声明 |
+| G5 Max Pro 代码 | [Patryk-S-W/zte-g5-max-pro-snippet](https://github.com/Patryk-S-W/zte-g5-max-pro-snippet/tree/869bb0352500) `869bb0352500` | MIT |
+| U60 Pro 方法清单 | [scoltzero/u60pro-devui-remix](https://github.com/scoltzero/u60pro-devui-remix/tree/c6ec497f1ff5) `c6ec497f1ff5` | MIT |
+| zwrt-datad | [33333s/zwrt-datad](https://github.com/33333s/zwrt-datad/tree/059ebbbed701) `059ebbbed701` | MIT |
+| open-u60-pro | [jesther-ai/open-u60-pro](https://github.com/jesther-ai/open-u60-pro/tree/5596b8dfe6dd) `5596b8dfe6dd` | MIT |
+
+**读数和单一写法**
+
+- **锁定之后什么时候核对**：面板的代码最多等 7 秒，MC7510 等 30 秒，锁完断一下连接是正常的。烽燧每秒读一次、共 8 次（MC7510 每 2 秒一次、共 16 次），读到新值就停。一次写入总共最多等 60 秒，留在 90 秒的会话里。
+- **`get_device_info` 的 `deviceInfoList` 是字符串数组**：U60 Pro 的方法清单写明了类型，G5TS 的网页也用数组。MC8512 照旧发逗号串，因为它的遥测已在真机上验证，请求不改。
+- **关移动数据**：`connect_mode` 为 0 时，带着它发 `enable: 0` 会被拒（状态 2，G5TS 记录，真机）。这时只发 `source_module`、`cid`、`enable`，和 G5TS 网页一样。
+- **4G 辅载波的信号**：`ltecasig` 每行依次是 RSRP、RSRQ、SINR、RSSI，另有后面几列；第 1 行对应 `lteca` 的第 2 行，因为 `lteca` 第 1 行是主载波（面板，代码）。行数对不上，或 RSRP 不高于 -140 时，不给信号。
+- **`lteca` 的 11 列写法**：只有 zwrt-datad 的说明提到，没有样本。列数本身能分清，所以每行都至少 11 列时按 `nrca` 的长格式读，其余照旧。MC8512 不用这两条，显示和以前一样。
+- **制式的名字**：自动有 `WL_AND_5G`、`NETWORK_auto`（G5TS 记录）、`WL_AND_NSA`（MC7530CA 记录）、`AUTO_AND_5G`（MC7500 文档）；MC7500 另写 `ONLY_5G`、`ONLY_LTE`。`4G_AND_5G` 在 G5TS 记录里是「4G + 5G」，和 NSA（`LTE_AND_5G`）是两项，所以读成「5G + 4G」，不读成 NSA。
+- **G5TS 锁 4G 小区**：zte-cpe-rs 说不能锁，G5TS 记录在 B05 真机上锁成过。只改了「支持的设备」里的说明，写入照旧。
+
+**有几种写法的写入**
+
+按顺序各发一次，读回来决定；都没成又变了样，就把原来的频段或制式写回一次。设备报告里，`applied` 是读回和要求一致，`refused` 是路由器拒绝且设置没变，`no_effect` 是路由器说收下了、等够时间后仍没变。报告里的错误码只收纯数字，所以 `ubus-2`、`rpc-32002` 这类不会出现，只看得到 `refused`。
+
+| 写入 | 写法 | 发什么 | 出处 | 报告里出现时说明什么 |
+|---|---|---|---|---|
+| 5G 频段（SA） | `sa-list` | `nwinfo_set_sa_bandlock {nr5g_sa_band_lock:"78"}` | G5TS 网页；MC7500 文档（真机）；G5 Max Pro 代码 | `applied`：和 G5TS、MC7500 一类；`refused` / `no_effect`：没有这条，或这条不管用 |
+| | `type-0` | `nwinfo_set_nrbandlock {nr5g_band:"78", nr5g_type:"0"}` | MC7530CA 记录（真机）；U60 Pro 的几个项目 | `applied`：和 U60 Pro、MC7530CA 一类；MC7500 的 `MC8830` 固件应是 `refused` |
+| | `type-sa` | 同上，`nr5g_type:"SA"` | 面板（自称在 MC8512 等型号试过）；G5TC 脚本 | MC8512 先发这条。`applied`：证实面板的说法；`unknown`：读不清，或动到了单独的 NSA 频段，不再试别的 |
+| 4G 频段 | `list` | `nwinfo_set_lte_ext_band {lte_band:"1,3"}` | 多数型号 | `applied`：`lte_band` 变成所选频段 |
+| | `mask` | `nwinfo_set_gwl_bandlock {is_lte_band:"1", lte_band_mask:"5", is_gw_band:"0", gw_band_mask:"0"}`，十进制掩码，B64 以上不发 | G5TC 脚本；面板（MC8512 先试它） | `applied`：`lte_band_lock` 变成所选频段；MC7500 会拒绝 |
+| 自动选网 | `resend-mode` | `nwinfo_set_netselect {net_select:当前制式原文}` | MC7530CA 记录、G5TS 记录（都是真机） | `applied`：`net_select_mode` 回到 `auto_select` |
+| | `auto-select` | `nwinfo_set_netselect {net_select_mode:"auto_select"}` | open-u60-pro（自己注明没验证） | `applied`：重发制式不够，要这一条 |
+| 制式：自动 | `wl-5g` / `network-auto` / `wl-nsa` / `auto-5g` | `net_select` 为 `WL_AND_5G` / `NETWORK_auto` / `WL_AND_NSA` / `AUTO_AND_5G` | 见上 | 路由器会原样存下发去的字，`applied` 只说明它收下了，不证明制式真的变了 |
+| 制式：仅 5G、仅 4G | `mixed` / `upper` | `Only_5G`、`Only_LTE` / `ONLY_5G`、`ONLY_LTE` | MC7500 文档（大写） | 同上 |
+| 锁小区，和只有一种名字的制式 | `plain` | 平常的写法 | - | 只在它被 `-32002` 拒绝后才出现在记录里 |
+| 以上各项 | 名字加 `-zmode0` | 同一请求，加 `Z-Mode: 0` 和空的 `Z-Tag` | MC7530CA 记录（真机） | 只在不带头的写法被 `-32002` 拒绝、而设置还读得到时才发。`applied`：这台要带头 |
+
+先发哪一种：5G 频段在 MC8512 上是 `type-sa`、`type-0`、`sa-list`；在 MC8520 / G5TS / MC7500 上先 `sa-list`；其余先 `type-0`。制式先发这个型号有记录的名字。上次成功的写法下次先发。MC8512 的制式和流量上限已在真机上验证，只发原来那一种。
+
+**旧版与新版**：第 26 节引用的 MC7500 文档（提交 `5f71ad347051…`）有新版 [`bd7495e69048`](https://github.com/OurKode/ZTE-MC7500/tree/bd7495e69048)。新版针对 `MC8830` 固件撤回了掩码写法和 `nwinfo_set_nrbandlock`，网页用的是 `nwinfo_set_lte_ext_band` 和 `nwinfo_set_sa_bandlock`；字段含义（列表与掩码）不受影响，第 26 节的读法不用改。
+
+**没有做的**
+
+- NSA 频段锁（`nr5g_type:"1"`，读 `nr5g_nsa_band_lock`）和把 MC7500、MC7510、MC7520、MC7530CA、MC8532B、G5TC、G5 Max 加进型号表：留到后面。
+- MC7500 改射频前的开发者登录：要再交一次密码，没有加。那台上带方法名的 `Z-Tag` 离开这次登录没有用，也没有加。
+- [Kajkac/ZTE-MC-Home-assistant-repo](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo/tree/d9a8a8a00b57) `d9a8a8a00b57`（GPL-3.0）用小写 `"sa"`，只有代码，型号是 G5 Ultra，没有给应答，没有加。
+- MC8512 搜网为空、解锁后报不符：没有原始应答，等真机。

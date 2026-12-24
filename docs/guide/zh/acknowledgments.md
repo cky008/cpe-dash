@@ -80,6 +80,16 @@ order: 23
 
 感谢 [jesther-ai/open-u60-pro](https://github.com/jesther-ai/open-u60-pro)：烽燧为中兴 zWRT 接口的短信、移动数据、SIM 卡、漫游、手动选网与接入点（APN）做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
+感谢 [KevinTan2025/ZTE-G5TS](https://github.com/KevinTan2025/ZTE-G5TS)：烽燧为中兴 zWRT 接口的移动数据开关、网络制式的名字、回到自动选网与 G5TS 的 4G 锁小区做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [maigougou/cellular-modem-monitor](https://github.com/maigougou/cellular-modem-monitor)：烽燧为中兴 zWRT 接口的5G 频段锁、网络制式的名字、回到自动选网与 MC7530CA 写入时带的请求头做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [Patryk-S-W/zte-g5-max-pro-snippet](https://github.com/Patryk-S-W/zte-g5-max-pro-snippet)：烽燧为中兴 zWRT 接口的5G 频段锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [scoltzero/u60pro-devui-remix](https://github.com/scoltzero/u60pro-devui-remix)：烽燧为中兴 zWRT 接口的电池读数的请求与 5G 频段锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [33333s/zwrt-datad](https://github.com/33333s/zwrt-datad)：烽燧为中兴 zWRT 接口的较长的 4G 载波列表做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
 感谢 [Zisbusy/PortableWiFi-Web](https://github.com/Zisbusy/PortableWiFi-Web)：烽燧为中兴 goform 接口的电池、SIM 卡与 PIN、漫游、套餐、固件更新、手动选网、接入点（APN）与 USSD 做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [xcfstudio/LinkUI-ZXIC](https://github.com/xcfstudio/LinkUI-ZXIC)：烽燧为中兴 goform 接口的电池与接入点（APN）做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。

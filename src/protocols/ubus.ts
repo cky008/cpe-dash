@@ -37,8 +37,9 @@ export class UbusRpc {
     this.#options = options;
   }
 
-  #request(timeoutMs: number | undefined): { query?: Array<[string, string]>; referer?: string; timeoutMs?: number } {
+  #request(timeoutMs: number | undefined, headers?: Readonly<Record<string, string>>): { query?: Array<[string, string]>; referer?: string; timeoutMs?: number; headers?: Readonly<Record<string, string>> } {
     return {
+      ...(headers ? { headers } : {}),
       ...(this.#options.stamp ? { query: [["t", String(Date.now())]] as Array<[string, string]> } : {}),
       ...(this.#options.referer !== undefined ? { referer: this.#options.referer } : {}),
       ...(timeoutMs !== undefined ? { timeoutMs } : {}),
@@ -52,10 +53,10 @@ export class UbusRpc {
     return result[1];
   }
 
-  /** One call; resolves its payload (`undefined` for a bare `[0]`). `timeoutMs`: how long this one request may take. */
-  async call(object: string, method: string, args: Record<string, unknown> = {}, timeoutMs?: number): Promise<unknown> {
+  /** One call; resolves its payload (`undefined` for a bare `[0]`). `timeoutMs`: how long this one request may take; `headers`: what it carries besides. */
+  async call(object: string, method: string, args: Record<string, unknown> = {}, timeoutMs?: number, headers?: Readonly<Record<string, string>>): Promise<unknown> {
     const id = this.#id++;
-    const answer = await this.http.postJson(this.#options.path, { jsonrpc: "2.0", id, method: "call", params: [this.session, object, method, args] }, this.#request(timeoutMs));
+    const answer = await this.http.postJson(this.#options.path, { jsonrpc: "2.0", id, method: "call", params: [this.session, object, method, args] }, this.#request(timeoutMs, headers));
     if (!isPlainObject(answer)) throw new CpeAnswerFormatError(`${object}.${method}: not an object`);
     const error = fieldOf(answer, "error");
     if (isPlainObject(error)) throw new CpeApiError(`rpc${intOf(fieldOf(error, "code")) ?? ""}`, `${object}.${method} refused`);

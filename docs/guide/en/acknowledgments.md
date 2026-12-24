@@ -80,6 +80,16 @@ Thanks to [Stantastic/ZTE-SMS-Gateway](https://github.com/Stantastic/ZTE-SMS-Gat
 
 Thanks to [jesther-ai/open-u60-pro](https://github.com/jesther-ai/open-u60-pro): FengSui consulted the interface notes it collects when adding SMS, mobile data, the SIM card, roaming, operator selection and the access point (APN) for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
 
+Thanks to [KevinTan2025/ZTE-G5TS](https://github.com/KevinTan2025/ZTE-G5TS): FengSui consulted the interface notes it collects when adding the mobile data switch, the network mode's names, the way back to an automatic operator and the G5TS's 4G cell lock for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [maigougou/cellular-modem-monitor](https://github.com/maigougou/cellular-modem-monitor): FengSui consulted the interface notes it collects when adding the 5G band lock, the network mode's names, the way back to an automatic operator and the MC7530CA's write headers for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [Patryk-S-W/zte-g5-max-pro-snippet](https://github.com/Patryk-S-W/zte-g5-max-pro-snippet): FengSui consulted the interface notes it collects when adding the 5G band lock for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [scoltzero/u60pro-devui-remix](https://github.com/scoltzero/u60pro-devui-remix): FengSui consulted the interface notes it collects when adding the battery request and the 5G band lock for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [33333s/zwrt-datad](https://github.com/33333s/zwrt-datad): FengSui consulted the interface notes it collects when adding the longer list of 4G carriers for ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
+
 Thanks to [Zisbusy/PortableWiFi-Web](https://github.com/Zisbusy/PortableWiFi-Web): FengSui consulted the interface notes it collects when adding the battery, SIM card and PIN, roaming, data plan, firmware updates, operator selection, the access point (APN) and USSD of ZTE's goform interface. FengSui contains none of its code and does not depend on it.
 
 Thanks to [xcfstudio/LinkUI-ZXIC](https://github.com/xcfstudio/LinkUI-ZXIC): FengSui consulted the interface notes it collects when adding the battery and the access point (APN) of ZTE's goform interface. FengSui contains none of its code and does not depend on it.

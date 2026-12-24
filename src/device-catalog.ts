@@ -632,8 +632,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     family: "zte-zwrt",
     models: ["G5TS"],
     features: ["cellLock"],
-    zh: "4G 小区可能锁不上：有项目实测它的接口不接受 4G 小区锁定；5G 小区可以锁",
-    en: "a 4G cell lock may be refused: a project found its interface takes none; 5G cells lock",
+    zh: "4G 小区不一定锁得上，公开资料说法不一：一个项目说它的接口不接受，另一个项目在 B05 固件的真机上锁成功过；5G 小区可以锁",
+    en: "a 4G cell lock may not work, and public records disagree: one project says its interface takes none, another locked a 4G cell on a real router with firmware B05; 5G cells lock",
   },
   {
     family: "zte-goform",

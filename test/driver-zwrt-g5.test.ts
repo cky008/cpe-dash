@@ -6,7 +6,11 @@ import { deviceReportOf } from "../src/core.ts";
 import { CellularMcpTools } from "../src/mcp-cellular-tools.ts";
 import { SectionUnavailableError } from "../src/cpe-domain.ts";
 import { cellularOf, daemonOn, fullSession, newCheck, noWait } from "./helpers/driver-daemon.ts";
+import { passLanWaits } from "./helpers/lan-waits.ts";
 import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
+
+// Nothing in this file waits for a setting to show
+passLanWaits();
 
 /**
  * What the G5 series answers where it differs from the U60 Pro's way: as the G5 TS's own page and the
@@ -173,7 +177,7 @@ describe("zte-zwrt on the G5 series", () => {
     const fx = daemonOn("zte-zwrt", r.mock.fetchImpl, "http://192.168.0.1", ZWRT_PASSWORD);
     try {
       await fx.core.controls.lockBands({ nrBands: [78] });
-      assert.deepEqual(r.calls.filter((call) => call.method.startsWith("nwinfo_set_")).map((call) => call.method), ["nwinfo_set_sa_bandlock"]);
+      assert.deepEqual(r.calls.filter((call) => call.method.startsWith("nwinfo_set_")).map((call) => call.method), ["nwinfo_set_nrbandlock"]);
     } finally { await fx.cleanup(); }
   });
 
@@ -194,7 +198,7 @@ describe("zte-zwrt on the G5 series", () => {
     Object.assign(r.netinfo, { nr5g_sa_band_lock:"41", nr5g_nsa_band_lock:"78" });
     const check = newCheck();
     await r.client.withSession((s) => s.setBandLock({keepLte:true,lte:"all",nr:"all",networkMode:null}, check));
-    assert.deepEqual(methods(r.calls).filter(name => name.startsWith("nwinfo_set_")), ["nwinfo_set_sa_bandlock"]);
+    assert.deepEqual(methods(r.calls).filter(name => name.startsWith("nwinfo_set_")), ["nwinfo_set_nrbandlock"]);
     assert.equal(check.readback, "match");
   });
 

@@ -8,7 +8,11 @@ import { DriverCpeClient } from "../src/drivers/client.ts";
 import { DriverLoginMethodError, sha256Hex } from "../src/drivers/login.ts";
 import { ZWRT_ANONYMOUS, ZWRT_DEVICE_INFO, parseZwrtLockState, parseZwrtTelemetry, withZwrtStatus, zteZwrtProtocol, zwrtLoginPassword } from "../src/drivers/zte/zwrt.ts";
 import { LanRouterMock } from "./helpers/lan-router.ts";
+import { passLanWaits } from "./helpers/lan-waits.ts";
 import { ZWRT_PASSWORD, ZWRT_SALT, ZWRT_SESSION, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
+
+// Nothing in this file waits for a setting to show
+passLanWaits();
 
 const PASSWORD = ZWRT_PASSWORD;
 const SALT = ZWRT_SALT;
@@ -252,7 +256,7 @@ describe("zte-zwrt: writes", () => {
     const { client, mock } = zwrtRouter();
     mock.handler = ((inner) => (req) => {
       const body = JSON.parse(req.body) as { id: number; params: unknown[] };
-      return body.params[2] === "nwinfo_set_lte_ext_band" ? { json: { jsonrpc: "2.0", id: body.id, result: [0, { result: 3 }] } } : inner(req);
+      return body.params[2] === "nwinfo_set_lte_ext_band" || body.params[2] === "nwinfo_set_gwl_bandlock" ? { json: { jsonrpc: "2.0", id: body.id, result: [0, { result: 3 }] } } : inner(req);
     })(mock.handler);
     await assert.rejects(client.withSession((s) => s.setBandLock({ lte: [1], nr: null, networkMode: null }, newCheck())), (err: unknown) => err instanceof CpeApiError && err.code === "result3");
   });

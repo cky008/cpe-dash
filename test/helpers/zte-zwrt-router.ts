@@ -22,7 +22,16 @@ export interface ZwrtCall {
   args: Record<string, unknown>;
 }
 
+/** What a router says instead of the stand-in's usual answer: a JSON-RPC error, a ubus status, or a payload. */
+export interface ZwrtAnswer {
+  error?: number;
+  status?: number;
+  payload?: unknown;
+}
+
 export interface ZwrtRouterOptions {
+  /** Answers a signed-in call before the stand-in does (`undefined`: the stand-in answers). */
+  intercept?: (call: ZwrtCall, headers: Record<string, string>) => ZwrtAnswer | undefined;
   /** The modem accepts cell locks, but no status field for this radio reaches its web interface. */
   omitCell?: "LTE" | "NR";
   bandDefaults?: { lte: string; nr: string; nsa?: string };
@@ -145,11 +154,11 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     return state.key ? (zwrtDecryptField(state.key, text) ?? "") : text;
   };
   type RpcBody = { id: number; params: [string, string, string, Record<string, unknown>] };
-  const answer = (body: RpcBody): { json: unknown } => {
+  const answer = (body: RpcBody, headers: Record<string, string>): { json: unknown } => {
     const [session, object, method, args] = body.params;
     calls.push({ session, object, method, args });
     const reply = (payload: unknown, status = 0) => ({ json: { jsonrpc: "2.0", id: body.id, result: payload === null ? [status] : [status, payload] } });
-    if (opts.fail === `${object}.${method}`) return reply(null, opts.status ?? 6);
+    if (opts.fail?.split(",").includes(`${object}.${method}`)) return reply(null, opts.status ?? 6);
     if (method === "web_login_info") return reply({ zte_web_sault: ZWRT_SALT });
     if (method === "web_login") {
       if (opts.login) return reply(opts.login);
@@ -157,6 +166,9 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
     }
     if (session !== ZWRT_SESSION) return reply(null, 6);
     if (method === "web_logout") state.key = null;
+    const own = opts.intercept?.({ session, object, method, args }, headers);
+    if (own?.error !== undefined) return { json: { jsonrpc: "2.0", id: body.id, error: { code: own.error, message: "Access denied" } } };
+    if (own) return reply(own.payload ?? null, own.status ?? 0);
     if (method === "web_crt_get") {
       if (!encrypting) return reply(null, 3);
       // PEM on one line, as the router hands it out
@@ -308,7 +320,7 @@ export function zwrtRouter(opts: ZwrtRouterOptions = {}) {
   const mock = new LanRouterMock((req) => {
     const body = JSON.parse(req.body) as RpcBody | RpcBody[];
     // A batch: one answer per call, in one array
-    return Array.isArray(body) ? { json: body.map((one) => answer(one).json) } : answer(body);
+    return Array.isArray(body) ? { json: body.map((one) => answer(one, req.headers).json) } : answer(body, req.headers);
   });
   const client = new DriverCpeClient({ protocol: zteZwrtProtocol, cpeUrl: "http://192.168.0.1", cpePassword: ZWRT_PASSWORD, fetchImpl: mock.fetchImpl, requestTimeoutMs: 2000 });
   return { mock, calls, netinfo, client, state };

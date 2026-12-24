@@ -27,7 +27,11 @@ import { mockConnection } from "./helpers/connection.ts";
 import { TPLINK_PASSWORD, TPLINK_URL, tplinkRouter } from "./helpers/tplink-router.ts";
 import { TOZED_PASSWORD, TOZED_URL, tozedRouter } from "./helpers/tozed-router.ts";
 import { ZTE_PASSWORD, zteRouter } from "./helpers/zte-goform-router.ts";
+import { passLanWaits } from "./helpers/lan-waits.ts";
 import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
+
+// Nothing in this file waits for a setting to show
+passLanWaits();
 
 /**
  * A router of a driver family in the running daemon: the scheduler's queue, gate, breaker and
@@ -81,6 +85,9 @@ function runtimeFixture(opts: RuntimeOptions = {}) {
     },
   };
 }
+
+/** Every call a zWRT router's 5G band lock goes out with: a router that refuses it refuses them all. */
+const NR_BAND_WRITES = "zte_nwinfo_api.nwinfo_set_nrbandlock,zte_nwinfo_api.nwinfo_set_sa_bandlock";
 
 /** The gate's part of the status. */
 const gateOf = ({ model, verification, confirmed, writes }: DeviceAccessSnapshot) => ({ model, verification, confirmed, writes });
@@ -3514,7 +3521,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         ? zwrt.calls.filter(c => c.method === "nwinfo_set_lte_ext_band").length
         : fx.state.executedCommands.filter(c => c.startsWith('AT+QNWPREFCFG="lte_band",')).length;
       const fail = () => {
-        opts.fail = "zte_nwinfo_api.nwinfo_set_sa_bandlock";
+        opts.fail = NR_BAND_WRITES;
         errors.push('AT+QNWPREFCFG="nr5g_band",');
       };
       try {
@@ -5161,7 +5168,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
           dropAfter = "";
         }
         try { return await z.mock.fetchImpl(input, init); }
-        finally { opts.fail = ""; }
+        finally { if (z.calls.at(-1)?.method === "web_logout") opts.fail = ""; }
       };
       const setup = () => runtimeFixture({ dir, family: "zte-zwrt", fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
       let fx = setup();
@@ -5174,7 +5181,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
           z.netinfo["lte_band"] = "1,3";
           z.netinfo["nr5g_sa_band_lock"] = "41";
           await controls.lockBands({ lteBands: [3], nrBands: [78] });
-          dropAfter = "nwinfo_set_sa_bandlock";
+          dropAfter = "nwinfo_set_nrbandlock";
           await controls.lockBands({ nrBands: "all" });
         } else if (operation === "full" || operation === "unknown") {
           z.netinfo["lte_band"] = "3";
@@ -5415,14 +5422,14 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       z.netinfo["lte_band"] = "1,3";
       z.netinfo["nr5g_sa_band_lock"] = "41";
       const dir = tempDir("fengsui-zwrt-later-");
-      let dropAfter = gap !== "after" ? "" : first === "lte" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_sa_bandlock";
+      let dropAfter = gap !== "after" ? "" : first === "lte" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_nrbandlock";
       const fetchImpl: typeof fetch = async (input, init) => {
         if (dropAfter && z.calls.at(-1)?.method === dropAfter) {
           opts.fail = "zte_nwinfo_api.nwinfo_get_netinfo";
           dropAfter = "";
         }
         try { return await z.mock.fetchImpl(input, init); }
-        finally { opts.fail = ""; }
+        finally { if (z.calls.at(-1)?.method === "web_logout") opts.fail = ""; }
       };
       const setup = () => runtimeFixture({ dir, family: "zte-zwrt", fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
       let fx = setup();
@@ -5539,7 +5546,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
           assert.equal(z.netinfo["lte_band"], first === "nr" && !open ? short.lte : everyBand.lte);
           assert.equal(z.netinfo["nr5g_sa_band_lock"], first === "lte" && !open ? short.nr : everyBand.nr);
           const changed = z.calls.slice(n).filter(c => /^nwinfo_(set_|reset_)/.test(c.method)).map(c => c.method);
-          assert.deepEqual(changed, open ? [] : [first === "nr" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_sa_bandlock"]);
+          assert.deepEqual(changed, open ? [] : [first === "nr" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_nrbandlock"]);
         } finally { await heal.stop(); await fx.cleanup(); }
       });
     }
@@ -5750,7 +5757,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
             dropAfter = "";
           }
           try { return await z.mock.fetchImpl(input, init); }
-          finally { opts.fail = ""; }
+          finally { if (z.calls.at(-1)?.method === "web_logout") opts.fail = ""; }
         };
         const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
         const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
@@ -5767,7 +5774,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
               current = item;
             },
           });
-          dropAfter = first === "lte" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_sa_bandlock";
+          dropAfter = first === "lte" ? "nwinfo_set_lte_ext_band" : "nwinfo_set_nrbandlock";
           const lock = await fx.core.controls.lockBands({ ...(first === "nr" ? {} : { lteBands: [1, 3, 7] }), ...(first === "lte" ? {} : { nrBands: [41, 78] }) });
           assert.equal(dropAfter, "");
           assert.equal(fx.core.scheduler.genericWrites.at(-1)?.readback, "unknown");
@@ -5795,7 +5802,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         await fx.core.controls.lockBands(side === "lte" ? { lteBands: [1,3,7] } : { nrBands: [41,78] });
         const lock = await fx.core.controls.lockBands({ lteBands: [3], nrBands: [78] });
         opts.bandDefaults = everyBand;
-        opts.fail = "zte_nwinfo_api.nwinfo_set_sa_bandlock";
+        opts.fail = NR_BAND_WRITES;
         await heal.downAfter(lock, 3);
         assert.equal(z.netinfo["lte_band"], side === "lte" ? everyBand.lte : "1,3");
         assert.ok(!heal.rolledBack());
@@ -5828,7 +5835,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       z.netinfo["lte_band"] = lte ? old : "";
       z.netinfo["nr5g_sa_band_lock"] = lte ? "" : old;
       if (nsa) z.netinfo["nr5g_nsa_band_lock"] = "41";
-      if (refused === "nr") opts.fail = "zte_nwinfo_api.nwinfo_set_sa_bandlock";
+      if (refused === "nr") opts.fail = NR_BAND_WRITES;
       else Object.defineProperty(z.netinfo, lte ? "lte_band" : "nr5g_sa_band_lock", { get: () => old, set: () => { /* accepted but ignored */ } });
       const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl: z.mock.fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
       const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });
@@ -6055,12 +6062,12 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
       z.netinfo["nr5g_sa_band_lock"] = "41";
       let missing = silent;
       const fetchImpl: typeof fetch = async (input, init) => {
-        if (missing && z.calls.at(-1)?.method === "nwinfo_set_sa_bandlock") {
+        if (missing && z.calls.at(-1)?.method === "nwinfo_set_nrbandlock") {
           opts.fail = "zte_nwinfo_api.nwinfo_get_netinfo";
           missing = false;
         }
         try { return await z.mock.fetchImpl(input, init); }
-        finally { opts.fail = ""; }
+        finally { if (z.calls.at(-1)?.method === "web_logout") opts.fail = ""; }
       };
       const fx = runtimeFixture({ family: "zte-zwrt", fetchImpl, url: "http://192.168.0.1", username: "", password: ZWRT_PASSWORD });
       const heal = safetyNet(fx, () => { z.state.wwan["connect_status"] = "disconnected"; });

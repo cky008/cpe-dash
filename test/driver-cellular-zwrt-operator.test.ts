@@ -7,7 +7,11 @@ import { CpeApiError } from "../src/session-errors.ts";
 import { FENGSUI_APN_PROFILE } from "../src/drivers/cellular.ts";
 import { OPERATOR_POLLS, zwrtApnProfiles, zwrtScanRows } from "../src/drivers/zte/cellular.ts";
 import { cellularOf, daemonOn, newCheck, noWait } from "./helpers/driver-daemon.ts";
+import { passLanWaits } from "./helpers/lan-waits.ts";
 import { ZWRT_PASSWORD, zwrtRouter } from "./helpers/zte-zwrt-router.ts";
+
+// Nothing in this file waits for a setting to show
+passLanWaits();
 
 /**
  * Choosing the operator and the access point on a ZTE router with zWRT. Mock routers only: made-up
@@ -134,7 +138,7 @@ describe("zte-zwrt: choosing the operator", () => {
     netinfo["net_select_mode"] = "manual_select";
     const check = newCheck();
     await client.withSession((s) => cellularOf(s).selectOperator({ mode: "auto" }, check, noWait));
-    assert.deepEqual(callsOf(calls, "nwinfo_set_netselect"), [{ net_select_mode: "auto_select" }]);
+    assert.deepEqual(callsOf(calls, "nwinfo_set_netselect"), [{ net_select: "WL_AND_5G" }, { net_select_mode: "auto_select" }]);
     assert.deepEqual([check.readback, netinfo["net_select"], netinfo["net_select_mode"]], ["match", "WL_AND_5G", "auto_select"]);
   });
 });
