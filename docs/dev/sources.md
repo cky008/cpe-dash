@@ -1450,3 +1450,78 @@ MCP 根据 IPv4 选择设备时，只采用唯一的在线匹配，写入前再�
 - 登录开关为 `1` 的老固件：网页脚本里是「密码的 Base64 文本的 SHA-256」，和烽燧现在发的不同。要改登录，另行决定。
 - MC888、MC889 的 5G 锁定，MF79U 一类的 4G 频段锁，MC7010 与 MC888 Pro 的接入点、漫游和流量上限字段：各有不止一种写法，以后一起做。
 - MC8020 的 5G 小区锁定和进制、走 goform 的 MC8512 / U60 Pro 的 4G 频段格式、MF289F 和 MF286 的锁定：公开资料不够，等真机。
+
+## 40. OpenWrt 模组：广和通与移远的 AT 指令（2026-12-24）
+
+本节都依据公开资料，未在真机上验证。
+
+只取事实（指令、字段顺序、编号、取值），没有复制代码或测试数据。出处编号见后面的表。
+
+**写入**
+
+| 项目 | 指令与字段 | 公开资料怎么说，烽燧怎么做 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 广和通 5G 频段编号 | `AT+GTACT` | 4G 是 `100 + 频段`；5G 是 `50` 后面接频段号：`501`、`5041`、`5078`、`50258`。读写都按这个；没改的那一组照模组报的原样写回。旧的 `500 + 频段` 仍然读得懂，不再写 | F1、F2、F3；FM350 应答见 F6、F11、F12 |
+| 空的优先项 | `AT+GTACT?` | 仅 SA、仅 4G 时第二、三项可能是空的（如 `14,6,,…`）。照样接受，写回时照样留空 | F12、C2 |
+| 广和通解除锁定 | `AT+GTACT=?` | 应答按制式列出模组有的频段，写回这份名单就是「全部频段」。`17,6,2` 在不含 3G 的制式里写了 3G 优先，手册说这是错的。读不到名单、或排法认不出时，仍发 `17,6,2` | F3；C4 的更新记录说在 FM350 上写回名单成功 |
+| RM500U、RG500U、RG200U | `AT+QNWPREFCFG` 的 `lte_band`、`nr5g_band`、`mode_pref`；`AT+QNWLOCK="common/lte"` / `"common/5g",<个数>,<频点>,<PCI>` | 没有 `nsa_nr5g_band` 和 `nr5g_disable_mode`；`0` 是全部频段；制式用一个词（`NR5G-SA`、`NR5G-NSA`）；锁小区先写个数，再写频点、PCI | Q7（只有手册） |
+| EC20 / 21 / 25、EG21 / 25、EG91 / 95、EM05 | `AT+QCFG="band"`；`AT+QNWLOCK="common/lte",<动作>,<频点>,<PCI>` | 频段是十六进制掩码，2G / 3G 那一项写 0（不改）；动作 `2` 是频点加 PCI，`0` 是解锁；应答末尾的状态 `1` 表示还没完成，这时不算成功 | Q9（只有手册） |
+
+RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），所以只按 `ATI` 报的型号选一种，不换着试。认不出的型号照旧。
+
+**读取**
+
+| 项目 | 指令与字段（从 0 数） | 公开资料怎么说，烽燧怎么做 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 广和通小区 | `AT+GTCCINFO?` | 当前小区：8 频段、9 带宽、10 信噪比、11 接收电平、12 RSRP、13 RSRQ。4G 邻区：8 带宽、9 电平、10 RSRP、11 RSRQ；5G 邻区第 8 列是信噪比，后三列相同。RSRP：4G 编号减 140，5G 减 156；RSRQ：4G 编号 / 2 − 20，5G 编号 / 2 − 43.5；`255` 是没有。5G 信噪比编号 / 2 − 23，4G 每格 0.5 dB。FM350 的信噪比单位资料不一致，留空 | F1、F2、F3、F6、F8、F9 |
+| 5G 带宽 | 同上，第 9 列 | FM350 是 MHz 的 5 倍，其他型号直接是 MHz | F1、F2、F3、C9 |
+| 频点和 PCI 的进制 | 同上，第 6、7 列 | 高通平台是十六进制，FM350 是十进制；TAC 和小区 ID 都是十六进制。用同一行的频段核对频点，落在频段里的那种读法算数；分不出时按型号 | F6、F7、F8、F9、C2 |
+| 广和通载波聚合 | `AT+GTCAINFO?` | 行首有 `SCC 1:`、`SCC1:`、`LTE SCC1:` 几种。末列 RSRP 在 FM350 上是 dBm，在 FM150、FM190W 上是编号：负数当 dBm，正数按编号换算 | F6、F7、F9 |
+| 广和通温度 | `AT+MTSM=1`；FM350 用 `AT+GTSENRDTEMP=1` | 只认 `+MTSM:` 应答行。FM350 应答是传感器编号和千分之一度；没有应答时再问 `AT+MTSM=1` | F1、F2、F3（只有手册） |
+| 移远 4G 邻区 | `AT+QENG="neighbourcell"` | 连着 4G 时是 RSRQ、RSRP、RSSI、SINR；连着 3G / 2G 时 RSRP 在前。RM500U 一直是 RSRP 在前 | Q3、Q5、Q6、Q7、Q9 |
+| 移远辅载波 | `AT+QCAINFO` | 5G 短行：频点、带宽、频段、PCI；长行多一个状态和三个上行字段；后面可能有 RSRP、RSRQ、信噪比（百分之一 dB）。状态 `2` 才是激活，只列这些。4G 信噪比：新固件直接是 dB（−10 到 30），旧固件和 RM500U 是五分之一 dB（0 到 250，从 −20 dB 起）；RM5xxQ 上 0 到 30 分不清，留空 | Q1、Q3、Q5、Q6、Q7；切换固件见 Q8、Q10、Q13 |
+| 移远 5G 带宽 | `+QENG`、`+QCAINFO` 的带宽编号 | 9–14 是 70、80、90、100、200、400，15 是 35，16 是 45；RM500U 直接是 MHz。n257 以下超过 100 MHz 的不显示 | Q3、Q5、Q6、Q7、Q15 |
+| 移远温度 | `AT+QTEMP` | 数值可能也带引号 | Q3 |
+| 移远 4G 发射功率 | `+QENG` 的 `tx_power` | 高通平台是十分之一 dBm，RM500U 是 dBm | Q3、Q5、Q7 |
+| 移远各天线 RSRP | `AT+QRSRP` | 4G、5G 同时在线时可能各有一行，行尾写制式，分给对应的小区。没写制式的一行照旧给两边 | Q3 |
+
+| 编号 | 资料 |
+| :--- | :--- |
+| Q1 | [RG50xQ / RM5xxQ AT 手册 V1.1](https://forums.quectel.com/uploads/short-url/yjZinbt9Ee3Dib8TSOSuShVsBjk.pdf)，2020-11-06 |
+| Q3 | [同上，V1.2](https://quectel.com/content/uploads/2024/05/Quectel_RG50xQRM5xxQ_Series_AT_Commands_Manual_V1.2.pdf)，2021-08-09 |
+| Q5 | [RG520N / RG525F / RG5x0F / RM5x0N AT 手册 V1.1](https://dl.photonicat.com/pdfs/5G-RM520N/)，2025-02-20 |
+| Q6 | [RG65xE / RG650V / RM550V / RM551E AT 手册 V1.0](https://dl.photonicat.com/pdfs/5G-RM551E/) |
+| Q7 | [RGx00U / RM500U AT 手册 V1.1](https://dl.photonicat.com/pdfs/5G-RM500U/) |
+| Q8 | RM502Q-AE 固件说明 [V1304](https://forums.quectel.com/uploads/short-url/xGd27fyUblQkeBU6Zz1lNDWj6CQ.pdf)、[V1104](https://forums.quectel.com/uploads/short-url/qrrWMuY73uNwSmQfjPjJ93r5vSz.pdf) |
+| Q9 | [EC2x / EG2x / EG9x / EM05 AT 手册 V2.2](https://dl.photonicat.com/pdfs/4G-EM05/) |
+| Q10 | [RM500Q-GL 固件说明 V1105](https://forums.quectel.com/uploads/short-url/upApHXTmhXkHz9o3rbV547cQd9z.pdf)，2021-08-17 |
+| Q13 | [RM500Q-AE 固件说明 V1102_01.200](https://device.report/m/65cdd7d2225b1898ac4514acbaf3116c0d06f2a5f6b093a7e3ae9ec0bd326834)，2024-03-11 |
+| Q15 | 移远论坛主题 60823（RM520N 应答） |
+| F1 | [FM350 AT 手册 V2.10](https://dl.photonicat.com/pdfs/5G-FM350/Fibocom_FM350_AT%20Commands%20User%20Manual_V2.10.pdf) |
+| F2 | [FG650 / FM650 AT 手册 V3.8.5](https://www.waveshare.net/w/upload/4/44/FIBOCOM_FM650_Series_AT_Commands_V3.8.5.pdf)，2021-04-07 |
+| F3 | [MBB AT 手册 V2.4](https://raw.githubusercontent.com/KFOq/Doc/main/Fibocom_AT%20Commands%20User%20Manual_MBB_V2.4.pdf)（FM190、FG190、FG131、FG370） |
+| F6 | [OpenWrt 论坛 142682](https://forum.openwrt.org/t/142682)（FM350） |
+| F7 | [eko.one.pl 主题 11328](https://eko.one.pl/forum/viewtopic.php?id=11328)（FM150） |
+| F8 | 4PDA 主题 1057776（FM350） |
+| F9 | [OpenWrt 论坛 204468](https://forum.openwrt.org/t/204468)（FM190W） |
+| F11、F12 | ddimension/wwand 的 issue [43](https://github.com/ddimension/wwand/issues/43)、[45](https://github.com/ddimension/wwand/issues/45)（FM350-GL） |
+
+| 项目 | 提交 | 许可证 |
+| :--- | :--- | :--- |
+| C2 [fildunsky/luci-app-5gmodem](https://github.com/fildunsky/luci-app-5gmodem) | `1acf49604f` | 没有写明 |
+| C4 [LianXia233/modem-pro-unified](https://github.com/LianXia233/modem-pro-unified) | `ef3daaaef6` | MIT |
+| C9 [LianXia233/luci-app-fm350](https://github.com/LianXia233/luci-app-fm350) | `5ce79b7e5a` | GPL-3.0 |
+| [ddimension/wwand](https://github.com/ddimension/wwand)（F11、F12） | `8aa449b490` | GPL-2.0 |
+
+**没做的**
+
+- 广和通 `AT+GTACT` 各平台的制式和频段组写法、FG650 / FG370 锁 5G 小区的五项写法：需要换着写法试，留到下一步。所以 FM350 在制式 `17` 下锁频段仍可能被模组拒绝，3G 频段写回时仍会丢。
+- FM350 锁小区要不要继续开放、移远锁小区要不要再核对当前小区：等主人决定，现在的做法没变。
+- 广和通锁小区何时生效、FM350 信噪比的单位、移远当前 4G 小区的 SINR 换算：资料互相矛盾，等真机。
+
+**还不清楚的**
+
+- RM5xxQ 从哪个固件起换成新的带宽表。旧固件上 80、90、100 MHz 会显示低一档。
+- RM500U 没有锁小区时怎么答，手册没给例子。应答只有 `OK` 时按没锁算。
+- EC2x 不报告自己支持哪些频段，所以解锁后的「全部频段」核对不了，显示未知。手册还说锁小区前要先设成仅 4G、解锁要重启模组才彻底，烽燧没有替用户做这两步。
+- EC200U、EG915U、EM12、EM160R 没有找到自己的写法，照旧。

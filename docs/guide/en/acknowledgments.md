@@ -156,6 +156,12 @@ Thanks to [openwrt/luci](https://github.com/openwrt/luci): FengSui consulted the
 
 Thanks to [fildunsky/luci-app-5gmodem](https://github.com/fildunsky/luci-app-5gmodem): FengSui consulted the interface notes it collects when adding carrier aggregation for Fibocom modules. FengSui contains none of its code and does not depend on it.
 
+Thanks to [ddimension/wwand](https://github.com/ddimension/wwand): FengSui consulted the interface notes it collects when adding the FM350's band and temperature readings for OpenWrt routers with a cellular module. FengSui contains none of its code and does not depend on it.
+
+Thanks to [LianXia233/modem-pro-unified](https://github.com/LianXia233/modem-pro-unified): FengSui consulted the interface notes it collects when adding band locks and signal readings of Fibocom modules for OpenWrt routers with a cellular module. FengSui contains none of its code and does not depend on it.
+
+Thanks to [LianXia233/luci-app-fm350](https://github.com/LianXia233/luci-app-fm350): FengSui consulted the interface notes it collects when adding the FM350's band lock for OpenWrt routers with a cellular module. FengSui contains none of its code and does not depend on it.
+
 Thanks to [dr-dolomite/QManager-RM520N](https://github.com/dr-dolomite/QManager-RM520N): FengSui consulted the interface notes it collects when adding traffic counters for Quectel modules. FengSui contains none of its code and does not depend on it.
 
 Thanks to [tcpqueue/quectel-rgmii-toolkit-Rust](https://github.com/tcpqueue/quectel-rgmii-toolkit-Rust): FengSui consulted the interface notes it collects when adding traffic counters for Quectel modules. FengSui contains none of its code and does not depend on it.

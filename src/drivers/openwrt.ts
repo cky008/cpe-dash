@@ -33,7 +33,7 @@ import {
   parseQuectelTempSensors,
   parseQuectelCaInfo,
   parseQuectelNeighbours,
-  parseQuectelRsrp,
+  parseQuectelRsrpByRat,
   QUECTEL_MODES,
   QUECTEL_SELECTABLE,
   QUECTEL_MODE_LIST,
@@ -44,6 +44,16 @@ import {
   quectelCounterOf,
   counterTraffic,
   parseQuectelLteCellLock,
+  type QuectelLine,
+  quectelLineOf,
+  UNISOC_MODES,
+  unisocModeOf,
+  parseUnisocBands,
+  parseUnisocOptions,
+  parseUnisocCellLock,
+  parseQcfgLteBands,
+  qcfgBandCommand,
+  parseLteLineCellLock,
 } from "../protocols/at/quectel.ts";
 import {
   fibocomNrCellLockCommand,
@@ -51,15 +61,27 @@ import {
   FIBOCOM_RAT_OF_MODE,
   FIBOCOM_MODE_OF_RAT,
   FIBOCOM_MODE_LIST,
+  type FibocomSupported,
+  fibocomActCommand,
+  fibocomBandCode,
+  fibocomBandOf,
+  fibocomOpenCommand,
   parseFibocomAct,
+  parseFibocomActForm,
+  parseFibocomSupported,
   parseFibocomCaInfo,
   parseFibocomCcInfo,
+  parseFibocomTemp,
+  parseFm350Temp,
+  FM350_TEMPERATURE,
+  isFm350,
 } from "../protocols/at/fibocom.ts";
-import { bandsToList, checkCellLock, checkLockBands, listToBands, coversBandForm, sameBandForm } from "./bands.ts";
+import { ALL_BANDS_64_HEX } from "../band-mask.ts";
+import { bandsToHex, bandsToList, checkCellLock, checkLockBands, listToBands, coversBandForm, sameBandForm } from "./bands.ts";
 import { settleNothingToRead } from "./cellular.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, wrongPassword } from "./login.ts";
-import { type LockPart, RollbackExpired, acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleCellLocks, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
+import { type LockPart, RollbackExpired, acceptedLockStep, awaitConnection, noteSent, sameBands, settleBandLock, settleCellLock, settleCellLocks, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { type AssembledSms, assembleSegments, settleSmsCount, storedIndices } from "./sms.ts";
 import type { LanHttp } from "../protocols/transport.ts";
 import { UBUS_ANONYMOUS_SESSION, UbusRpc } from "../protocols/ubus.ts";
@@ -80,7 +102,7 @@ import type {
   DriverTelemetry,
 } from "./types.ts";
 import type { CellLockState, DriverNeighbour, DriverNetworkMode } from "../protocols/readings.ts";
-import { bandOf, fieldOf, iccidOf, imeiOf, imsiOf, intOf, isPlainObject, labelOf, pciOf, temperatureOf, textOf } from "../protocols/values.ts";
+import { bandOf, fieldOf, iccidOf, imeiOf, imsiOf, intOf, isPlainObject, labelOf, pciOf, textOf } from "../protocols/values.ts";
 
 /**
  * OpenWrt routers with Quectel (RM500, RM520, RG500, RG520, RM551...) or Fibocom (FM650, FM350,
@@ -98,13 +120,18 @@ import { bandOf, fieldOf, iccidOf, imeiOf, imsiOf, intOf, isPlainObject, labelOf
  *    - Bandwidth & SCS lookup tables per 3GPP & Quectel AT specifications.
  *    - Controls: `AT+QNWPREFCFG` for mode and colon-delimited band locking,
  *      `AT+QNWLOCK="common/4g"` / `AT+QNWLOCK="common/5g"` for cell locking, and `AT+CFUN=1,1` for reboot.
+ *    - Two lines take other forms, chosen by the model `ATI` names and never tried in turn (`quectelLineOf`):
+ *      RM500U / RG500U / RG200U have one 5G band list, one-word modes and cell locks led by a count;
+ *      EC2x / EG2x / EG9x / EM05 take band masks (`AT+QCFG="band"`) and one cell led by an action.
  *
  * 3. Fibocom modules:
- *    - Telemetry: `ATI`, `AT+GMR` / `AT+CGMR`, `AT+GTCCINFO?` (serving & neighbours), `AT+MTSM=1`,
+ *    - Telemetry: `ATI`, `AT+GMR` / `AT+CGMR`, `AT+GTCCINFO?` (serving & neighbours), `AT+MTSM=1`
+ *      (`AT+GTSENRDTEMP=1` on an FM350),
  *      `AT+GTCAINFO?` (secondary carriers: the notes name it; its answer layout is in
  *      docs/dev/sources.md §18.4).
- *    - Serving cell RSRP conversion: LTE `idx - 140` dBm; NR `idx - 156` dBm.
- *    - Controls: `AT+GTACT` band locking with `+100` for LTE and `+500` for NR,
+ *    - RSRP conversion: LTE `idx - 140` dBm; NR `idx - 156` dBm.
+ *    - Controls: `AT+GTACT` band locking with 100 + band for LTE and `50` + the band number for NR
+ *      (`5078`); an unlock writes back the bands `AT+GTACT=?` lists,
  *      `AT+GTCELLLOCK` for 4G/5G cell locking, and `AT+CFUN=1,1` for reboot.
  *
  * 4. SMS, either make (3GPP TS 27.005): `AT+CPMS?` counts the storage the modem is set to, `AT+CMGF=0`
@@ -303,6 +330,10 @@ function fibocomBands(act: ReturnType<typeof parseFibocomAct>): Pick<DriverLockS
   };
 }
 
+function fibocomBandsOf(codes: ReadonlyArray<string> | undefined): number[] | null {
+  return codes?.flatMap((code) => fibocomBandOf(code)?.band ?? []) ?? null;
+}
+
 // --------------------------------------------------------------------------
 // Session Implementation
 // --------------------------------------------------------------------------
@@ -402,13 +433,13 @@ export class OpenwrtSession implements DriverSessionHandle {
       this.#identity = { ...this.#identity!, variant: "fibocom" };
       return await this.#fibocomTelemetry();
     }
-    const serving = parseQuectelServingCell(servingRaw);
+    const serving = parseQuectelServingCell(servingRaw, this.#line);
     const caRaw = await this.#ubus.execAt("AT+QCAINFO").catch(() => "");
-    const carriers = parseQuectelCaInfo(caRaw);
+    const carriers = parseQuectelCaInfo(caRaw, this.#identity?.model ?? null);
     const rsrpRaw = await this.#ubus.execAt("AT+QRSRP").catch(() => "");
-    const rxChains = parseQuectelRsrp(rsrpRaw);
-    if (rxChains && serving.lte) serving.lte.rxRsrpDbm = rxChains;
-    if (rxChains && serving.nr) serving.nr.rxRsrpDbm = rxChains;
+    const rxChains = parseQuectelRsrpByRat(rsrpRaw);
+    if (rxChains.lte && serving.lte) serving.lte.rxRsrpDbm = rxChains.lte;
+    if (rxChains.nr && serving.nr) serving.nr.rxRsrpDbm = rxChains.nr;
 
     const tempRaw = await this.#ubus.execAt("AT+QTEMP").catch(() => "");
     const temp = parseQuectelTemp(tempRaw);
@@ -480,11 +511,12 @@ export class OpenwrtSession implements DriverSessionHandle {
 
   async #fibocomTelemetry(): Promise<DriverTelemetry> {
     const ccInfoRaw = await this.#ubus.execAt("AT+GTCCINFO?").catch(() => "");
-    const cc = parseFibocomCcInfo(ccInfoRaw);
+    const model = this.#identity?.model ?? null;
+    const cc = parseFibocomCcInfo(ccInfoRaw, model);
     const carriers = cc.mode === "NONE" ? [] : parseFibocomCaInfo(await this.#ubus.execAt("AT+GTCAINFO?").catch(() => ""));
-    const tempRaw = await this.#ubus.execAt("AT+MTSM=1").catch(() => "");
-    const tempMatch = tempRaw.match(/(-?\d+(?:\.\d+)?)/);
-    const temp = tempMatch ? temperatureOf(tempMatch[1]) : null;
+    // The FM350's manual has a command of its own; `AT+MTSM` is asked where that gives nothing
+    const temp = (isFm350(model) ? parseFm350Temp(await this.#ubus.execAt(FM350_TEMPERATURE).catch(() => "")) : null)
+      ?? parseFibocomTemp(await this.#ubus.execAt("AT+MTSM=1").catch(() => ""));
 
     return {
       model: this.#identity!.model,
@@ -557,14 +589,19 @@ export class OpenwrtSession implements DriverSessionHandle {
     if (!this.#identity) await this.initModem();
     if (this.#brand === "fibocom") {
       const ccInfoRaw = await this.#ubus.execAt("AT+GTCCINFO?").catch(() => "");
-      return parseFibocomCcInfo(ccInfoRaw).neighbours;
+      return parseFibocomCcInfo(ccInfoRaw, this.#identity?.model ?? null).neighbours;
     }
     const neighRaw = await this.#ubus.execAt('AT+QENG="neighbourcell"').catch(() => "");
-    return parseQuectelNeighbours(neighRaw);
+    return parseQuectelNeighbours(neighRaw, this.#line);
+  }
+
+  /** Which of Quectel's command forms the module takes. */
+  get #line(): QuectelLine {
+    return quectelLineOf(this.#identity?.model ?? null);
   }
 
   nrDisableForMode(mode: DriverNetworkMode): 0 | 1 | 2 | null {
-    return this.#brand === "quectel" ? QUECTEL_MODES[mode].disable : null;
+    return this.#brand === "quectel" && this.#line !== "unisoc" ? QUECTEL_MODES[mode].disable : null;
   }
 
   // The preference fields are explicit lists even when every band is
@@ -627,12 +664,14 @@ export class OpenwrtSession implements DriverSessionHandle {
         ...fibocomBands(act),
         lteCell,
         nrCell,
-        supportedLte: null,
-        supportedNr: null,
+        supportedLte: fibocomBandsOf(this.#fibocomSupported?.lte),
+        supportedNr: fibocomBandsOf(this.#fibocomSupported?.nr),
       };
     }
 
     // Quectel Lock State
+    if (this.#line === "unisoc") return await this.#unisocLockState();
+    if (this.#line === "lte") return await this.#lteLineLockState();
     const caps = await this.#readCapabilities();
     const lteCaps = caps?.lte;
     const nrCaps = caps?.nr;
@@ -681,10 +720,88 @@ export class OpenwrtSession implements DriverSessionHandle {
     };
   }
 
+  /** A UNISOC module: one 5G list for SA and NSA, one word for the mode, a line per locked cell. */
+  async #unisocLockState(): Promise<DriverLockState> {
+    const ask = (setting: string): Promise<string> => this.#ubus.execAt(setting).catch(() => "");
+    const options = await ask("AT+QNWPREFCFG=?");
+    const supportedLte = parseUnisocOptions(options, "lte_band");
+    const supportedNr = parseUnisocOptions(options, "nr5g_band");
+    const lte = parseUnisocBands(await ask('AT+QNWPREFCFG="lte_band"'), "lte_band");
+    const nr = parseUnisocBands(await ask('AT+QNWPREFCFG="nr5g_band"'), "nr5g_band");
+    const mode = unisocModeOf(await ask('AT+QNWPREFCFG="mode_pref"'));
+    return {
+      lteBands: supportedLte && sameBands("all", lte, supportedLte) ? "all" : lte,
+      nrBands: supportedNr && sameBands("all", nr, supportedNr) ? "all" : nr,
+      lteCell: parseUnisocCellLock(await ask('AT+QNWLOCK="common/lte"'), "LTE"),
+      nrCell: parseUnisocCellLock(await ask('AT+QNWLOCK="common/5g"'), "NR"),
+      networkMode: mode === "auto" || mode === "lte" || mode === "nr_sa" || mode === "nr_nsa" ? mode : null,
+      supportedLte,
+      supportedNr,
+    };
+  }
+
+  /** A 4G module of the EC2x manual: its LTE band mask and its one cell lock. It has no 5G. */
+  async #lteLineLockState(): Promise<DriverLockState> {
+    return {
+      lteBands: parseQcfgLteBands(await this.#ubus.execAt('AT+QCFG="band"').catch(() => "")),
+      nrBands: null,
+      lteCell: parseLteLineCellLock(await this.#ubus.execAt('AT+QNWLOCK="common/lte"').catch(() => "")),
+      nrCell: null,
+      networkMode: null,
+      supportedLte: null,
+      supportedNr: null,
+    };
+  }
+
+  /**
+   * The read-back after every band was asked for. A module that does not name its bands answers with a list
+   * that nothing can be compared with: it counts as not read, never as a match or as a refusal.
+   */
+  async #lockStateAfter(all: { lte: boolean; nr: boolean }): Promise<DriverLockState | null> {
+    const after = await this.lockState().catch(() => null);
+    if (!after) return null;
+    const checkable = (asked: boolean, bands: DriverLockState["lteBands"], supported: number[] | null) => (asked && Array.isArray(bands) && !supported?.length ? null : bands);
+    return { ...after, lteBands: checkable(all.lte, after.lteBands, after.supportedLte), nrBands: checkable(all.nr, after.nrBands, after.supportedNr) };
+  }
+
+  /** The band lock of the two Quectel lines with forms of their own. `lte` and `nr` are checked bands. */
+  async #lockLineBands(line: "unisoc" | "lte", target: DriverBandLockTarget, lte: number[] | "all", nr: number[] | "all" | null, previous: DriverLockState | undefined, check: WriteCheck): Promise<void> {
+    const send = async (label: string, cmd: string): Promise<void> => {
+      noteSent(check, FAMILY, label);
+      if (isAtError(await this.#ubus.execAt(cmd))) throw new CpeApiError("at-error", `${label} refused`);
+    };
+    if (line === "lte") {
+      if (Array.isArray(nr)) throw new CpeControlValidationError("This module is 4G only: it has no 5G bands to lock. Nothing was sent.");
+      if (target.networkMode !== null) throw new CpeControlValidationError("FengSui has no network mode setting for this 4G module: leave the network mode out. Nothing was sent.");
+      if (!target.keepLte) {
+        await send("AT+QCFG/band", qcfgBandCommand(lte === "all" ? ALL_BANDS_64_HEX : bandsToHex(lte)));
+        acceptedLockStep(check, "lteBands");
+      }
+      settleBandLock(check, { lte, nr: null, networkMode: null }, await this.#lockStateAfter({ lte: lte === "all", nr: false }));
+      return;
+    }
+    if (!target.keepLte) {
+      await send("AT+QNWPREFCFG/lte_band", `AT+QNWPREFCFG="lte_band",${lte === "all" ? "0" : bandsToList(lte, ":")}`);
+      acceptedLockStep(check, "lteBands");
+    }
+    if (nr !== null) {
+      await send("AT+QNWPREFCFG/nr5g_band", `AT+QNWPREFCFG="nr5g_band",${nr === "all" ? "0" : bandsToList(nr, ":")}`);
+      acceptedLockStep(check, "nrBands");
+    }
+    if (target.networkMode !== null && previous?.networkMode !== target.networkMode) {
+      await send("AT+QNWPREFCFG/mode_pref", `AT+QNWPREFCFG="mode_pref",${UNISOC_MODES[target.networkMode]}`);
+      acceptedLockStep(check, "preference");
+    }
+    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.#lockStateAfter({ lte: lte === "all", nr: nr === "all" }));
+  }
+
+  /** The lists an unlock wrote back as "every band" in this session: its read-back compares with them. */
+  #fibocomSupported: FibocomSupported | null = null;
+
   /** The command uses a new GTACT reading for its preferences. This is the last
    * chance to respect a manual band or mode edit before the combined write. */
   async #fibocomForm(restore: DriverRestore | undefined, previous: DriverLockState | undefined) {
-    const act = parseFibocomAct(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
+    const act = parseFibocomActForm(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
     if (restore && previous) {
       if (!act) throw new RollbackExpired();
       restore.recheck({ ...previous, ...fibocomBands(act) });
@@ -709,19 +826,20 @@ export class OpenwrtSession implements DriverSessionHandle {
       }
       const current = await this.#fibocomForm(target.restore, previous);
       if (!current) throw new CpeAnswerFormatError("The module did not report the radio settings needed to change bands. Nothing was sent.");
-      const nrBands = nr ?? current.nr;
-      const bands: number[] = [];
-      if (lte !== "all") for (const b of lte) bands.push(100 + b);
-      if (nrBands !== "all") for (const b of nrBands) bands.push(500 + b);
-      const rat = mode !== null ? FIBOCOM_RAT_OF_MODE[mode] : current.rat;
-      const prefix = `${rat},${current.preferRat},${current.preferBand}`;
-      const gtactCmd = bands.length > 0 ? `AT+GTACT=${prefix},${bands.join(",")}` : `AT+GTACT=${prefix}`;
+      const codes = lte === "all" ? [] : lte.map((band) => fibocomBandCode("LTE", band));
+      if (nr === null) codes.push(...current.nrCodes);
+      else if (nr !== "all") codes.push(...nr.map((band) => fibocomBandCode("NR", band)));
+      const rat = (mode === null ? undefined : FIBOCOM_RAT_OF_MODE[mode]) ?? current.rat;
+      const gtactCmd = fibocomActCommand(rat, current, codes);
       noteSent(check, FAMILY, "AT+GTACT");
       const answer = await this.#ubus.execAt(gtactCmd);
       if (isAtError(answer)) throw new CpeApiError("at-error", "AT+GTACT refused the band lock");
       settleBandLock(check, { lte, nr, networkMode: mode }, await this.lockState().catch(() => null));
       return;
     }
+
+    const line = this.#line;
+    if (line !== "qualcomm") return await this.#lockLineBands(line, target, lte, nr, previous, check);
 
     // Quectel Band Lock. "all" is the module's own capability list, written back as it reports it
     const nsa = target.nrNsa === undefined ? nr
@@ -781,6 +899,16 @@ export class OpenwrtSession implements DriverSessionHandle {
     }
 
     // Quectel Cell Lock
+    const line = this.#line;
+    if (line === "unisoc" || (line === "lte" && checked.rat === "LTE")) {
+      // The second field is a count on the first line (one cell) and an action on the other (2: channel and PCI)
+      const lte = checked.rat === "LTE";
+      noteSent(check, FAMILY, lte ? "AT+QNWLOCK/lte" : "AT+QNWLOCK/5g");
+      const answer = await this.#ubus.execAt(`AT+QNWLOCK="common/${lte ? "lte" : "5g"}",${line === "unisoc" ? 1 : 2},${checked.arfcn},${checked.pci}`);
+      if (isAtError(answer)) throw new CpeApiError("at-error", `QNWLOCK ${lte ? "4G" : "5G"} refused`);
+      settleCellLock(check, checked, await this.lockState().catch(() => null), "pair");
+      return;
+    }
     if (checked.rat === "LTE") {
       const cmd = `AT+QNWLOCK="common/4g",1,${checked.arfcn},${checked.pci}`;
       noteSent(check, FAMILY, "AT+QNWLOCK/4g");
@@ -807,8 +935,10 @@ export class OpenwrtSession implements DriverSessionHandle {
     const checked = targets.map((target) => checkCellLock(target));
     if (this.#brand !== "quectel") throw new CpeControlValidationError("This module locks one cell at a time");
     if (checked.some((cell) => cell.rat !== "LTE")) throw new CpeControlValidationError("This module locks one 5G cell at a time; several cells are 4G only");
-    noteSent(check, FAMILY, "AT+QNWLOCK/4g");
-    const answer = await this.#ubus.execAt(`AT+QNWLOCK="common/4g",${checked.length},${checked.map((cell) => `${cell.arfcn},${cell.pci}`).join(",")}`);
+    const line = this.#line;
+    if (line === "lte") throw new CpeControlValidationError("This module locks one cell at a time");
+    noteSent(check, FAMILY, line === "unisoc" ? "AT+QNWLOCK/lte" : "AT+QNWLOCK/4g");
+    const answer = await this.#ubus.execAt(`AT+QNWLOCK="common/${line === "unisoc" ? "lte" : "4g"}",${checked.length},${checked.map((cell) => `${cell.arfcn},${cell.pci}`).join(",")}`);
     if (answer.includes("ERROR")) throw new CpeApiError("at-error", "QNWLOCK 4G refused the cells");
     settleCellLocks(check, checked, await this.lockState().catch(() => null));
   }
@@ -835,14 +965,34 @@ export class OpenwrtSession implements DriverSessionHandle {
       // Establish what to keep before releasing even the first cell.
       const act = cells ? null : await this.#fibocomForm(restore, previous);
       if (!cells && !act && !canResetMode()) throw new CpeAnswerFormatError("Cannot preserve the module's network mode. Nothing was sent.");
+      // The module's own band lists, read before the first write: every band is then what it says it has
+      const supported = !cells && canResetMode() ? parseFibocomSupported(await this.#ubus.execAt("AT+GTACT=?").catch(() => "")) : null;
+      const open = supported && fibocomOpenCommand(this.#identity?.model ?? null, act, supported);
       await clear("AT+GTCELLLOCK", "AT+GTCELLLOCK=0", "lteCell", "nrCell");
       if (!cells) {
         const reset = canResetMode();
         if (!reset && !act) throw new CpeAnswerFormatError("Cannot preserve the module's network mode. The band setting was left alone.");
-        const prefix = !reset && act ? [act.rat, act.preferRat, act.preferBand].join(",") : "17,6,2";
-        await clear("AT+GTACT", `AT+GTACT=${prefix}`);
+        if (reset && open) this.#fibocomSupported = supported;
+        await clear("AT+GTACT", !reset && act ? fibocomActCommand(act.rat, act, []) : (open ?? "AT+GTACT=17,6,2"));
       }
       return settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: false, cells });
+    }
+
+    const line = this.#line;
+    if (line !== "qualcomm") {
+      if (!cells || cells.includes("LTE")) await clear("AT+QNWLOCK/lte", 'AT+QNWLOCK="common/lte",0', "lteCell");
+      if (line === "unisoc" && (!cells || cells.includes("NR"))) await clear("AT+QNWLOCK/5g", 'AT+QNWLOCK="common/5g",0', "nrCell");
+      if (cells) return settleUnlock(check, await this.lockState().catch(() => null), { nr: line === "unisoc", mode: false, cells });
+      if (line === "lte") {
+        // The network mode is not touched: FengSui never sets one on these modules
+        await clear("AT+QCFG/band", qcfgBandCommand(ALL_BANDS_64_HEX), "lteBands");
+        return settleUnlock(check, await this.#lockStateAfter({ lte: true, nr: false }), { nr: false, mode: false });
+      }
+      await clear("AT+QNWPREFCFG/lte_band", 'AT+QNWPREFCFG="lte_band",0', "lteBands");
+      await clear("AT+QNWPREFCFG/nr5g_band", 'AT+QNWPREFCFG="nr5g_band",0', "nrBands");
+      const reset = canResetMode();
+      if (reset && previous?.networkMode !== "auto") await clear("AT+QNWPREFCFG/mode_pref", 'AT+QNWPREFCFG="mode_pref",AUTO', "preference");
+      return settleUnlock(check, await this.#lockStateAfter({ lte: true, nr: true }), { nr: true, mode: reset });
     }
 
     // Before even the first cell release, establish the exact defaults
@@ -1071,7 +1221,9 @@ export class OpenwrtSession implements DriverSessionHandle {
     if (!this.#identity) await this.initModem();
     const quectel = this.#brand === "quectel";
     let networkMode: NetworkMode | null;
-    if (quectel) {
+    if (quectel && this.#line === "unisoc") {
+      networkMode = unisocModeOf(await this.#ubus.execAt('AT+QNWPREFCFG="mode_pref"').catch(() => ""));
+    } else if (quectel) {
       networkMode = quectelModeOf(await this.#ubus.execAt('AT+QNWPREFCFG="mode_pref"').catch(() => ""), await this.#ubus.execAt('AT+QNWPREFCFG="nr5g_disable_mode"').catch(() => ""));
     } else {
       const act = parseFibocomAct(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
@@ -1099,16 +1251,22 @@ export class OpenwrtSession implements DriverSessionHandle {
       const rat = FIBOCOM_RAT_OF_MODE[mode as DriverNetworkMode];
       if (rat === undefined) throw new CpeControlValidationError("This module's AT+GTACT is documented for automatic (4G + 5G) and 5G standalone only");
       // One command carries the mode and every locked band: the bands go back as the module reports them
-      const current = parseFibocomAct(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
+      const current = parseFibocomActForm(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
       if (!current) throw new CpeAnswerFormatError("The module did not report its AT+GTACT setting, which the mode is written together with: nothing was sent");
-      const bands = [...(current.lte === "all" ? [] : current.lte.map((b) => 100 + b)), ...(current.nr === "all" ? [] : current.nr.map((b) => 500 + b))];
-      await this.#atWrite(check, "AT+GTACT", `AT+GTACT=${[rat, current.preferRat, current.preferBand, ...bands].join(",")}`);
+      await this.#atWrite(check, "AT+GTACT", fibocomActCommand(rat, current, [...current.lteCodes, ...current.nrCodes]));
       const after = parseFibocomAct(await this.#ubus.execAt("AT+GTACT?").catch(() => ""));
       settleCheck(check, after === null ? null : after.rat === rat);
       return;
     }
     const target = QUECTEL_SELECTABLE[mode];
     if (target === undefined) throw new CpeControlValidationError(`This module has no "${mode}" network mode`);
+    const word = UNISOC_MODES[mode];
+    if (this.#line === "unisoc" && word !== undefined) {
+      await this.#atWrite(check, "AT+QNWPREFCFG/mode_pref", `AT+QNWPREFCFG="mode_pref",${word}`);
+      const set = unisocModeOf(await this.#ubus.execAt('AT+QNWPREFCFG="mode_pref"').catch(() => ""));
+      settleCheck(check, set === null ? null : set === mode);
+      return;
+    }
     if (target.disable !== null) await this.#atWrite(check, "AT+QNWPREFCFG/nr5g_disable_mode", `AT+QNWPREFCFG="nr5g_disable_mode",${target.disable}`);
     await this.#atWrite(check, "AT+QNWPREFCFG/mode_pref", `AT+QNWPREFCFG="mode_pref",${target.pref}`);
     const after = quectelModeOf(await this.#ubus.execAt('AT+QNWPREFCFG="mode_pref"').catch(() => ""), await this.#ubus.execAt('AT+QNWPREFCFG="nr5g_disable_mode"').catch(() => ""));

@@ -1,8 +1,8 @@
 import { splitAtCsv } from "./common.ts";
 import type { NetworkMode } from "../../cellular.ts";
 import { type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../readings.ts";
-import { arfcnOf, bandOf, hexIntOf, identityOf, intOf, pciOf, plmnOf, rsrpOf, rsrqOf, rssiOf, sinrOf } from "../values.ts";
-
+import { arfcnOf, bandOf, channelBandwidthOf, hexIntOf, identityOf, intOf, pciOf, plmnOf, rsrpOf, rsrqOf, sinrOf, temperatureOf } from "../values.ts";
+import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
 
 /**
  * Fibocom modules' own AT commands (FM650, FM350, FM160, FG370…): serving and neighbour cells, carriers,
@@ -34,46 +34,138 @@ export const FIBOCOM_MODE_OF_RAT: Readonly<Record<number, DriverNetworkMode>> = 
 
 export const FIBOCOM_MODE_LIST: ReadonlyArray<NetworkMode> = ["auto", "nr_sa"];
 
+/** The FM350 (MediaTek) answers several commands its own way: decimal channels, NR widths times five, its own temperature command. */
+export function isFm350(model: string | null): boolean {
+  return model !== null && /FM350/i.test(model);
+}
+
+export interface FibocomAct {
+  rat: number;
+  /** The preferences, `null` where the module leaves the field empty (5G only or 4G only): written back empty. */
+  preferRat: number | null;
+  preferBand: number | null;
+  lte: number[] | "all";
+  nr: number[] | "all";
+}
+
+/** The same answer as a write needs it. */
+export interface FibocomActForm extends FibocomAct {
+  /** The band codes as the module wrote them, so a group that is not changed goes back exactly as it was. */
+  lteCodes: string[];
+  nrCodes: string[];
+}
+
+/** The longest `AT+GTACT` answer read: every band of every group fits several times over. */
+const MAX_ACT_CHARS = 2048;
+
 /**
- * `+GTACT: <rat>,<prefer_rat>,<prefer_band>[,<band>…]`: LTE bands as 100 + band, NR bands as 500 +
- * band; a RAT with no band listed has every band. `null` when the answer is not one.
+ * `+GTACT: <rat>,<prefer_rat>,<prefer_band>[,<band>…]`: LTE bands as 100 + band, NR bands as `50`
+ * and the band number; a RAT with no band listed has every band. `null` when the answer is not one.
  */
-export function parseFibocomAct(raw: string): { rat: number; preferRat: number; preferBand: number; lte: number[] | "all"; nr: number[] | "all" } | null {
-  const match = /\+GTACT:\s*([0-9]{1,3}(?:\s*,\s*[0-9]{1,4}){2,80})/.exec(raw.slice(0, 1024));
-  if (!match?.[1]) return null;
-  const nums = match[1].split(",").map((n) => Number.parseInt(n.trim(), 10));
-  const [rat, preferRat, preferBand, ...bands] = nums;
-  if (rat === undefined || preferRat === undefined || preferBand === undefined) return null;
-  const lte = bands.filter((n) => n > 100 && n < 200).map((n) => n - 100);
-  const nr = bands.filter((n) => n > 500 && n < 1000).map((n) => n - 500);
-  return { rat, preferRat, preferBand, lte: lte.length > 0 ? lte : "all", nr: nr.length > 0 ? nr : "all" };
+export function parseFibocomActForm(raw: string): FibocomActForm | null {
+  const line = /\+GTACT:([^\r\n]*)/.exec(raw.slice(0, MAX_ACT_CHARS))?.[1];
+  if (line === undefined) return null;
+  const [ratText, preferRatText, preferBandText, ...rest] = line.split(",").map((field) => field.trim());
+  if (ratText === undefined || preferRatText === undefined || preferBandText === undefined) return null;
+  if (!/^\d{1,3}$/.test(ratText) || !/^\d{0,4}$/.test(preferRatText) || !/^\d{0,4}$/.test(preferBandText)) return null;
+  const lteCodes: string[] = [];
+  const nrCodes: string[] = [];
+  for (const code of rest) {
+    if (!/^\d{0,5}$/.test(code)) break;
+    const found = fibocomBandOf(code);
+    if (found?.rat === "LTE") lteCodes.push(code);
+    else if (found) nrCodes.push(code);
+  }
+  const bands = (codes: string[]): number[] | "all" => (codes.length === 0 ? "all" : codes.map((code) => fibocomBandOf(code)?.band ?? 0));
+  const field = (text: string): number | null => (text === "" ? null : Number.parseInt(text, 10));
+  return { rat: Number.parseInt(ratText, 10), preferRat: field(preferRatText), preferBand: field(preferBandText), lte: bands(lteCodes), nr: bands(nrCodes), lteCodes, nrCodes };
+}
+
+/** The settings of an `AT+GTACT?` answer, for showing and comparing. */
+export function parseFibocomAct(raw: string): FibocomAct | null {
+  const form = parseFibocomActForm(raw);
+  return form && { rat: form.rat, preferRat: form.preferRat, preferBand: form.preferBand, lte: form.lte, nr: form.nr };
+}
+
+/** A band as `AT+GTACT` writes it: 100 + band for LTE, `50` and the band number for NR (`501`, `5078`, `50258`). */
+export function fibocomBandCode(rat: DriverRat, band: number): string {
+  return rat === "LTE" ? String(100 + band) : `50${band}`;
+}
+
+/** The `AT+GTACT` write: an empty preference stays empty, and empty fields nothing follows are left off. */
+export function fibocomActCommand(rat: number, act: Pick<FibocomAct, "preferRat" | "preferBand">, codes: ReadonlyArray<string>): string {
+  const fields = [String(rat), act.preferRat === null ? "" : String(act.preferRat), act.preferBand === null ? "" : String(act.preferBand), ...codes];
+  while (fields.at(-1) === "") fields.pop();
+  return `AT+GTACT=${fields.join(",")}`;
+}
+
+/** The band codes a module says it supports, per group, and the RAT selections it takes. */
+export interface FibocomSupported {
+  rats: number[];
+  umts: string[];
+  lte: string[];
+  nr: string[];
+}
+
+/**
+ * `AT+GTACT=?`: nine lists in brackets, in the manuals' order: RATs, first and second preference, GSM,
+ * UMTS, LTE, CDMA, EVDO and NR bands. `null` unless all nine are there and the 4G and 5G lists hold
+ * 4G and 5G codes only: the lists are written back, so a layout that differs is not taken for this one.
+ */
+export function parseFibocomSupported(raw: string): FibocomSupported | null {
+  const start = raw.indexOf("+GTACT:");
+  if (start < 0) return null;
+  const text = raw.slice(start + 7, start + 7 + MAX_ACT_CHARS);
+  const groups = [...text.matchAll(/\(([^()]*)\)/g)].map((match) => (match[1] ?? "").split(",").map((code) => code.trim()).filter((code) => code !== ""));
+  if (groups.length !== 9 || groups.some((codes) => codes.some((code) => !/^\d{1,5}$/.test(code)))) return null;
+  const [rats = [], , , , umts = [], lte = [], , , nr = []] = groups;
+  if (lte.some((code) => fibocomBandOf(code)?.rat !== "LTE") || nr.some((code) => fibocomBandOf(code)?.rat !== "NR")) return null;
+  return { rats: rats.map(Number), umts, lte, nr };
+}
+
+/**
+ * The `AT+GTACT` write that opens every band, from the module's own lists. An FM350 takes its bands
+ * with the 3G list first and RAT 20 (it refuses them under 17); the others take RAT 17 (4G + 5G) with
+ * the preferences empty, which names no 3G preference in a mode without 3G. `null`: neither fits these lists.
+ */
+export function fibocomOpenCommand(model: string | null, act: FibocomAct | null, supported: FibocomSupported): string | null {
+  const { rats, umts, lte, nr } = supported;
+  if (lte.length === 0 || nr.length === 0) return null;
+  if (isFm350(model) || act?.rat === 20) {
+    return rats.includes(20) && umts.length > 0 ? fibocomActCommand(20, { preferRat: 6, preferBand: 3 }, [...umts, ...lte, ...nr]) : null;
+  }
+  return rats.includes(17) ? fibocomActCommand(17, { preferRat: null, preferBand: null }, [...lte, ...nr]) : null;
 }
 
 /** LTE channel bandwidths in resource blocks, as Fibocom's carrier list writes them, and their width in MHz. */
 export const LTE_RB_MHZ: Readonly<Record<string, number>> = { "6": 1.4, "15": 3, "25": 5, "50": 10, "75": 15, "100": 20 };
 
-/** A Fibocom band code: `100 + band` for LTE, `500 + band` (or `5000 + band`) for NR. */
+/**
+ * A Fibocom band code: `100 + band` for LTE, `50` and the band number for NR (`501`, `5078`, `50258`).
+ * `500 + band` (`578`) is read too, in case a firmware writes it: no code of the first kind looks like it.
+ */
 export function fibocomBandOf(code: string | undefined): { rat: DriverRat; band: number } | null {
-  if (code === undefined || !/^\d{3,4}$/.test(code)) return null;
+  if (code === undefined || !/^\d{3,5}$/.test(code)) return null;
   const n = Number.parseInt(code, 10);
-  const found: { rat: DriverRat; band: number } | null = n > 100 && n < 200 ? { rat: "LTE", band: n - 100 } : n >= 5000 ? { rat: "NR", band: n - 5000 } : n > 500 && n < 1000 ? { rat: "NR", band: n - 500 } : null;
-  return found && bandOf(found.band) !== null ? found : null;
+  if (n > 100 && n < 200) return { rat: "LTE", band: n - 100 };
+  const band = /^50\d{1,3}$/.test(code) ? Number.parseInt(code.slice(2), 10) : code.length === 3 ? n - 500 : 0;
+  return bandOf(band) !== null && (code.startsWith("50") || nrBandInfo(band) !== undefined) ? { rat: "NR", band } : null;
 }
 
 /**
- * The secondary carriers of `AT+GTCAINFO?`: one `SCC <n>:` line each, `state, ul_cfg, band, pci,
- * earfcn, dl_bw, ul_bw, dl_mimo, ul_mimo, dl_mod, ul_mod, rsrp`, and only those whose state is `2`
- * (activated). The `PCC:` line is the serving cell `AT+GTCCINFO?` already gave. An LTE carrier's
- * bandwidth is in resource blocks; an NR carrier's is coded differently from one firmware to the
- * next, so it is left out. The RSRP is in dBm.
+ * The secondary carriers of `AT+GTCAINFO?`: one `SCC <n>:` line each (`LTE SCC1:` / `NR SCC1:` on some
+ * modules), `state, ul_cfg, band, pci, earfcn, dl_bw, ul_bw, dl_mimo, ul_mimo, dl_mod, ul_mod, rsrp` (an NR
+ * line may have no `ul_mod`), and only those whose state is `2` (activated). The `PCC:` line is the serving
+ * cell `AT+GTCCINFO?` already gave. An LTE carrier's bandwidth is in resource blocks; an NR carrier's is coded differently from one firmware to the
+ * next, so it is left out. The RSRP is in dBm (FM350) or an index (the Qualcomm modules): a real RSRP is
+ * never positive, so the sign tells them apart.
  */
 export function parseFibocomCaInfo(text: string): DriverCarrier[] {
   const carriers: DriverCarrier[] = [];
   for (const raw of text.split(/\r?\n/)) {
     const line = raw.trim();
-    if (!line.toUpperCase().startsWith("SCC")) continue;
-    const colon = line.indexOf(":");
-    if (colon < 0 || !/^SCC\s?\d{1,2}$/i.test(line.slice(0, colon).trim())) continue;
+    const colon = line.slice(0, 24).indexOf(":");
+    if (colon < 0 || !/^(?:(?:LTE|NR) )?SCC ?\d{1,2}$/i.test(line.slice(0, colon).trim())) continue;
     const fields = line.slice(colon + 1).split(",").map((field) => field.trim());
     if (fields.length < 7 || fields[0] !== "2") continue;
     const band = fibocomBandOf(fields[2]);
@@ -84,13 +176,70 @@ export function parseFibocomCaInfo(text: string): DriverCarrier[] {
       arfcn: arfcnOf(fields[4], band.rat),
       pci: pciOf(fields[3], band.rat),
       bandwidthMhz: band.rat === "LTE" ? (LTE_RB_MHZ[fields[5] ?? ""] ?? null) : null,
-      rsrpDbm: fields.length >= 12 ? rsrpOf(fields.at(-1)) : null,
+      rsrpDbm: fields.length >= (band.rat === "NR" ? 11 : 12) ? carrierRsrpOf(fields.at(-1), band.rat) : null,
       rsrqDb: null,
       rssiDbm: null,
       sinrDb: null,
     });
   }
   return carriers;
+}
+
+/** An RSRP that is dBm when negative and the index of the 3GPP reporting range otherwise. */
+function carrierRsrpOf(value: string | undefined, rat: DriverRat): number | null {
+  const n = intOf(value);
+  return n === null || n < 0 ? rsrpOf(value) : indexedRsrp(n, rat);
+}
+
+/** RSRP from its index: LTE 0–97 from −140 dBm, NR 0–127 from −156 dBm (`255`: not known). */
+function indexedRsrp(index: number | null, rat: DriverRat): number | null {
+  if (index === null || index < 0 || index > (rat === "NR" ? 127 : 97)) return null;
+  return rsrpOf(index - (rat === "NR" ? 156 : 140));
+}
+
+/** RSRQ from its index: half-dB steps, LTE 0–34 from −20 dB, NR 0–127 from −43.5 dB. */
+function indexedRsrq(index: number | null, rat: DriverRat): number | null {
+  if (index === null || index < 0 || index > (rat === "NR" ? 127 : 34)) return null;
+  return rsrqOf(index / 2 - (rat === "NR" ? 43.5 : 20));
+}
+
+/**
+ * The signal-to-noise field: NR an index in half-dB steps from −23 dB, LTE half-dB steps around 0 (−100 to
+ * 100). The FM350's unit is not settled (the manual and its captures disagree), so it is left out there.
+ */
+function indexedSinr(index: number | null, rat: DriverRat, model: string | null): number | null {
+  if (index === null || isFm350(model)) return null;
+  if (rat === "NR") return index < 0 || index > 127 ? null : sinrOf(index / 2 - 23);
+  return index < -100 || index > 100 ? null : sinrOf(index / 2);
+}
+
+/** The bandwidth field: resource blocks on LTE; MHz on NR, five times that on an FM350 (`0` there: not known). */
+function ccBandwidth(value: string | undefined, rat: DriverRat, model: string | null): number | null {
+  if (rat === "LTE") return LTE_RB_MHZ[value ?? ""] ?? null;
+  const n = intOf(value);
+  if (n === null) return null;
+  if (isFm350(model)) return channelBandwidthOf(n / 5, "NR");
+  return n === 0 ? 5 : channelBandwidthOf(n, "NR");
+}
+
+/**
+ * How this answer writes channels and PCIs. Qualcomm modules write hexadecimal, the FM350 decimal, and most
+ * decimal channels are valid hexadecimal too, so the band next to the serving cell's channel decides: the
+ * reading that lies in it. Undecided (no band, or both fit), it is what the model is known for.
+ */
+function ccRadix(lines: ReadonlyArray<ReadonlyArray<string>>, model: string | null): 10 | 16 {
+  const votes = new Set<10 | 16>();
+  for (const fields of lines) {
+    const band = fibocomBandOf(fields[8]);
+    if (fields[0] !== "1" || !band) continue;
+    const range = band.rat === "LTE" ? lteBandInfo(band.band)?.dlEarfcn : nrBandInfo(band.band)?.dlArfcn;
+    const fits = (n: number | null): boolean => !!range && n !== null && n >= range[0] && n <= range[1];
+    const [decimal, hex] = [fits(intOf(fields[6])), fits(hexIntOf(fields[6]))];
+    if (decimal !== hex) votes.add(decimal ? 10 : 16);
+  }
+  const [vote] = votes;
+  if (votes.size === 1 && vote !== undefined) return vote;
+  return isFm350(model) && !lines.some((fields) => /[a-f]/i.test(`${fields[6]}${fields[7]}`)) ? 10 : 16;
 }
 
 export interface FibocomCcInfoParsed {
@@ -101,64 +250,58 @@ export interface FibocomCcInfoParsed {
   neighbours: DriverNeighbour[];
 }
 
-export function parseFibocomCcInfo(text: string): FibocomCcInfoParsed {
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("+GTCCINFO:") || /^[12],\d+,/.test(l));
+/**
+ * `AT+GTCCINFO?`, one line per cell: `1` serving or `2` neighbour, the RAT (`4` LTE, `9` NR), MCC, MNC, TAC,
+ * cell ID, channel, PCI; then a serving cell's band, bandwidth, signal-to-noise, reception level, RSRP and
+ * RSRQ, an LTE neighbour's bandwidth, level, RSRP and RSRQ, or an NR neighbour's signal-to-noise and the same
+ * three. TAC and cell ID are hexadecimal everywhere. The readings are indexes, not dBm.
+ */
+export function parseFibocomCcInfo(text: string, model: string | null = null): FibocomCcInfoParsed {
+  const lines = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter((l) => l.startsWith("+GTCCINFO:") || /^[12],\d+,/.test(l))
+    .map((l) => splitAtCsv(l.startsWith("+GTCCINFO:") ? l.slice(10).trim() : l))
+    .filter((fields) => fields.length >= 8);
+  const radix = ccRadix(lines, model);
   let lte: DriverCell | null = null;
   let nr: DriverCell | null = null;
   const neighbours: DriverNeighbour[] = [];
   let plmn: string | null = null;
 
-  for (const rawLine of lines) {
-    const cleaned = rawLine.startsWith("+GTCCINFO:") ? rawLine.slice(10).trim() : rawLine;
-    const fields = splitAtCsv(cleaned);
-    if (fields.length < 8) continue;
+  for (const fields of lines) {
     const isServing = fields[0] === "1";
-    const ratType = fields[1]; // "4" = LTE, "9" = NR
-    const isNr = ratType === "9";
-    const rat: DriverRat = isNr ? "NR" : "LTE";
+    const rat: DriverRat = fields[1] === "9" ? "NR" : "LTE";
+    if (isServing && plmn === null) plmn = plmnOf(fields[2] ?? "", fields[3] ?? "");
+    const arfcn = arfcnOf(radix === 16 ? hexIntOf(fields[6]) : fields[6], rat);
+    const pci = pciOf(fields[7], rat, radix);
+    // A 3G line has other columns: no signal is read from it
+    const known = fields[1] === "4" || fields[1] === "9";
+    const at = isServing ? 12 : 10;
+    const rsrpDbm = known ? indexedRsrp(intOf(fields[at]), rat) : null;
+    const rsrqDb = known ? indexedRsrq(intOf(fields[at + 1]), rat) : null;
+    const noise = isServing ? fields[10] : rat === "NR" ? fields[8] : undefined;
+    const sinrDb = known ? indexedSinr(intOf(noise), rat, model) : null;
 
-    const mcc = fields[2] ?? "";
-    const mnc = fields[3] ?? "";
-    if (isServing && plmn === null) plmn = plmnOf(mcc, mnc);
-
-    const tac = identityOf(fields[4], 16);
-    const cellId = identityOf(fields[5], 16);
-    const arfcn = arfcnOf(hexIntOf(fields[6]) ?? fields[6], rat);
-    const pci = pciOf(hexIntOf(fields[7]) ?? fields[7], rat);
-
-    const rssi = rssiOf(fields[8]);
-    const rsrq = rsrqOf(fields[9]);
-    const rawRsrp = intOf(fields[10]);
-    // LTE RSRP: idx - 140 dBm; NR RSRP: idx - 156 dBm
-    const rsrpDbm = rawRsrp !== null ? rsrpOf(isNr ? rawRsrp - 156 : rawRsrp - 140) : null;
-    const sinrDb = sinrOf(fields[11]);
-
-    if (isServing) {
-      const cell: DriverCell = {
-        ...emptyCell(),
-        cellId,
-        tac,
-        arfcn,
-        pci,
-        rssiDbm: rssi,
-        rsrqDb: rsrq,
-        rsrpDbm,
-        sinrDb,
-      };
-      if (isNr) nr = cell;
-      else lte = cell;
-    } else {
-      neighbours.push({
-        rat,
-        arfcn,
-        pci,
-        band: null,
-        rsrpDbm,
-        rsrqDb: rsrq,
-        rssiDbm: rssi,
-        sinrDb,
-      });
+    if (!isServing) {
+      neighbours.push({ rat, arfcn, pci, band: null, rsrpDbm, rsrqDb, rssiDbm: null, sinrDb });
+      continue;
     }
+    const band = known ? fibocomBandOf(fields[8]) : null;
+    const cell: DriverCell = {
+      ...emptyCell(),
+      cellId: identityOf(fields[5], 16),
+      tac: identityOf(fields[4], 16),
+      arfcn,
+      pci,
+      band: band?.rat === rat ? band.band : null,
+      bandwidthMhz: known ? ccBandwidth(fields[9], rat, model) : null,
+      rsrpDbm,
+      rsrqDb,
+      sinrDb,
+    };
+    if (rat === "NR") nr = cell;
+    else lte = cell;
   }
 
   let mode: "SA" | "NSA" | "LTE" | "NONE" = "NONE";
@@ -167,4 +310,18 @@ export function parseFibocomCcInfo(text: string): FibocomCcInfoParsed {
   else if (lte) mode = "LTE";
 
   return { mode, plmn, lte, nr, neighbours };
+}
+
+/** The module's temperature in `AT+MTSM=1`'s answer line, never a number of the command echoed before it. */
+export function parseFibocomTemp(text: string): number | null {
+  return temperatureOf(/\+MTSM:[ \t]*(-?\d{1,4}(?:\.\d{1,4})?)/.exec(text)?.[1]);
+}
+
+/** The FM350's command for one sensor: the hottest of its processor (`1`, `soc_max` in its manual). */
+export const FM350_TEMPERATURE = "AT+GTSENRDTEMP=1";
+
+/** Its answer: `+GTSENRDTEMP: <sensor>,<thousandths of a °C>`. */
+export function parseFm350Temp(text: string): number | null {
+  const raw = /\+GTSENRDTEMP:[ \t]*1[ \t]*,[ \t]*(-?\d{1,7})(?!\d)/.exec(text)?.[1];
+  return raw === undefined ? null : temperatureOf(Number.parseInt(raw, 10) / 1000);
 }

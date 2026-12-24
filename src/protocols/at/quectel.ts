@@ -5,6 +5,7 @@ import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNei
 import {
   arfcnOf,
   bandOf,
+  channelBandwidthOf,
   identityOf,
   intOf,
   numberOf,
@@ -18,6 +19,7 @@ import {
   temperatureOf,
   txPowerOf,
 } from "../values.ts";
+import { hexToBands, isAllBands64 } from "../../band-mask.ts";
 
 /**
  * Quectel modules' own AT commands (RM500, RM520, RG500, RG520, RM551…): serving cell, carriers,
@@ -35,7 +37,11 @@ export const QUECTEL_LTE_BANDWIDTH_MHZ: Readonly<Record<number, number>> = {
   5: 20,
 };
 
-/** Quectel 5G NR DL bandwidth code table (code -> MHz). */
+/**
+ * Quectel 5G NR DL bandwidth code table (code -> MHz), as the manuals print it since 2021 (RM5xxQ V1.2, RM520N,
+ * RM551E). An RM5xxQ on firmware older than that counts from an earlier table (9 = 80 … 11 = 100), and no record
+ * names the firmware that changed: its 80 to 100 MHz then read one step low.
+ */
 export const QUECTEL_NR_BANDWIDTH_MHZ: Readonly<Record<number, number>> = {
   0: 5,
   1: 10,
@@ -46,12 +52,25 @@ export const QUECTEL_NR_BANDWIDTH_MHZ: Readonly<Record<number, number>> = {
   6: 40,
   7: 50,
   8: 60,
-  9: 80,
-  10: 90,
-  11: 100,
-  12: 200,
-  13: 400,
+  9: 70,
+  10: 80,
+  11: 90,
+  12: 100,
+  13: 200,
+  14: 400,
+  15: 35,
+  16: 45,
 };
+
+/** The first millimetre-wave band: no band below it is wider than 100 MHz. */
+const FIRST_FR2_BAND = 257;
+
+/** An NR bandwidth field in MHz: a code of the table, or on a UNISOC module the width itself. */
+function nrBandwidthOf(value: unknown, band: number | null, line: QuectelLine): number | null {
+  const code = intOf(value);
+  const mhz = code === null ? null : line === "unisoc" ? channelBandwidthOf(code, "NR") : (QUECTEL_NR_BANDWIDTH_MHZ[code] ?? null);
+  return mhz !== null && mhz > 100 && band !== null && band < FIRST_FR2_BAND ? null : mhz;
+}
 
 /** Quectel QCAINFO LTE Resource Block count table (RB -> MHz). */
 export const QUECTEL_RB_TO_MHZ: Readonly<Record<number, number>> = {
@@ -74,6 +93,20 @@ export function quectelLteSinr(rawVal: unknown): number | null {
   return sinrOf(n);
 }
 
+/**
+ * The Quectel lines whose settings differ, told by the model `ATI` names (their AT manuals): the UNISOC 5G
+ * modules (RM500U, RG500U, RG200U), the 4G modules EC2x / EG2x / EG9x / EM05, and every other module,
+ * which takes the Qualcomm 5G modules' commands. A name that is not in the first two is not one of them.
+ */
+export type QuectelLine = "qualcomm" | "unisoc" | "lte";
+
+export function quectelLineOf(model: string | null): QuectelLine {
+  const name = (model ?? "").slice(0, 128);
+  if (/(?:^|[^A-Z0-9])(?:RM500U|RG[25]00U)/i.test(name)) return "unisoc";
+  // Two digits only: an EC200U or an EG915U is another line
+  return /(?:^|[^A-Z0-9])(?:EC2[015]|EG2[15]|EG9[15]|EM05)(?!\d)/i.test(name) ? "lte" : "qualcomm";
+}
+
 // --------------------------------------------------------------------------
 // Quectel AT Parsers
 // --------------------------------------------------------------------------
@@ -87,7 +120,7 @@ export interface QuectelServingCellParsed {
   nr: DriverCell | null;
 }
 
-export function parseQuectelServingCell(text: string): QuectelServingCellParsed {
+export function parseQuectelServingCell(text: string, line: QuectelLine = "qualcomm"): QuectelServingCellParsed {
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("+QENG:"));
   if (lines.length === 0) return { mode: "NONE", plmn: null, lte: null, nr: null };
 
@@ -118,8 +151,6 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
     const mcc = saLine[4] ?? "";
     const mnc = saLine[5] ?? "";
     const plmn = plmnOf(mcc, mnc);
-    const bwCode = intOf(saLine[11]);
-    const bwMhz = bwCode !== null ? (QUECTEL_NR_BANDWIDTH_MHZ[bwCode] ?? null) : null;
     const nr: DriverCell = {
       ...emptyCell(),
       cellId: identityOf(saLine[6], 16),
@@ -127,7 +158,7 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
       tac: identityOf(saLine[8], 16),
       arfcn: arfcnOf(saLine[9], "NR"),
       band: bandOf(saLine[10]),
-      bandwidthMhz: bwMhz,
+      bandwidthMhz: nrBandwidthOf(saLine[11], bandOf(saLine[10]), line),
       rsrpDbm: rsrpOf(saLine[12]),
       rsrqDb: rsrqOf(saLine[13]),
       sinrDb: sinrOf(saLine[14]),
@@ -156,12 +187,11 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
       rssiDbm: rssiOf(lteLine[lteOffset + 12]),
       sinrDb: quectelLteSinr(lteLine[lteOffset + 13]),
       cqi: smallIntOf(lteLine[lteOffset + 14], 15),
-      ...quectelLteUplink(lteLine, lteOffset),
+      ...quectelLteUplink(lteLine, lteOffset, line),
     };
 
-    // nsaNrLine: ["NR5G-NSA", mcc, mnc, pcid, rsrp, sinr, rsrq, arfcn, band, dlBwCode, scs]
-    const nrDlBwCode = intOf(nsaNrLine[9]);
-    const nrBwMhz = nrDlBwCode !== null ? (QUECTEL_NR_BANDWIDTH_MHZ[nrDlBwCode] ?? null) : null;
+    // nsaNrLine: ["NR5G-NSA", mcc, mnc, pcid, rsrp, sinr, rsrq, arfcn, band, dlBwCode, scs]; a UNISOC module
+    // has the cell ID where the others have the bandwidth, and names no bandwidth
     const nr: DriverCell = {
       ...emptyCell(),
       pci: pciOf(nsaNrLine[3], "NR"),
@@ -170,7 +200,7 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
       rsrqDb: rsrqOf(nsaNrLine[6]),
       arfcn: arfcnOf(nsaNrLine[7], "NR"),
       band: bandOf(nsaNrLine[8]),
-      bandwidthMhz: nrBwMhz,
+      bandwidthMhz: line === "unisoc" ? null : nrBandwidthOf(nsaNrLine[9], bandOf(nsaNrLine[8]), line),
     };
     return { mode: "NSA", plmn, lte, nr };
   }
@@ -196,7 +226,7 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
       rssiDbm: rssiOf(lteLine[lteOffset + 12]),
       sinrDb: quectelLteSinr(lteLine[lteOffset + 13]),
       cqi: smallIntOf(lteLine[lteOffset + 14], 15),
-      ...quectelLteUplink(lteLine, lteOffset),
+      ...quectelLteUplink(lteLine, lteOffset, line),
     };
     return { mode: "LTE", plmn, lte, nr: null };
   }
@@ -206,14 +236,14 @@ export function parseQuectelServingCell(text: string): QuectelServingCellParsed 
 
 /**
  * The LTE line's uplink fields (notes library B §3.2, `+QENG: "LTE"`): `UL_bandwidth` (idx 8, the same
- * code as the downlink's) and `tx_power` (idx 16: tenths of a dBm when its magnitude is above 40).
+ * code as the downlink's) and `tx_power` (idx 16: tenths of a dBm, on a UNISOC module whole dBm).
  */
-export function quectelLteUplink(line: ReadonlyArray<string>, offset: number): Pick<DriverCell, "ulBandwidthMhz" | "puschTxDbm"> {
+export function quectelLteUplink(line: ReadonlyArray<string>, offset: number, module: QuectelLine = "qualcomm"): Pick<DriverCell, "ulBandwidthMhz" | "puschTxDbm"> {
   const code = intOf(line[offset + 7]);
   const raw = numberOf(line[offset + 15]);
   return {
     ulBandwidthMhz: code !== null ? (QUECTEL_LTE_BANDWIDTH_MHZ[code] ?? null) : null,
-    puschTxDbm: raw === null ? null : txPowerOf(Math.abs(raw) > 40 ? raw / 10 : raw),
+    puschTxDbm: raw === null ? null : txPowerOf(module === "unisoc" ? raw : raw / 10),
   };
 }
 
@@ -266,48 +296,79 @@ export function parseQuectelTempSensors(text: string): TemperatureSensor[] {
   return out.slice(0, 16);
 }
 
-export function parseQuectelCaInfo(text: string): DriverCarrier[] {
+/** The modules whose every manual gives `+QCAINFO`'s LTE signal-to-noise in whole dB (RM5x0N, RG5x0N / F, RM55x, RG65x). */
+function plainCaSinr(model: string | null): boolean {
+  return /(?:^|[^A-Z0-9])(?:RM5\d0N|RG5\d0[NF]|RG525F|RG65\dE|RG650V|RM550V|RM551E)/i.test((model ?? "").slice(0, 128));
+}
+
+/**
+ * The LTE signal-to-noise of a `+QCAINFO` line: whole dB (−10 to 30) on newer firmware, fifths of a dB from
+ * −20 dB (0 to 250) on older ones and on UNISOC modules. 0 to 30 is either on an RM5xxQ: left out there.
+ */
+function caLteSinr(value: unknown, model: string | null): number | null {
+  const n = intOf(value);
+  if (n === null) return null;
+  if (n < 0 || (n <= 30 && plainCaSinr(model))) return n < -10 ? null : sinrOf(n);
+  return n <= 250 && (n > 30 || quectelLineOf(model) === "unisoc") ? sinrOf(n / 5 - 20) : null;
+}
+
+/**
+ * The secondary carriers of `AT+QCAINFO`, the activated ones (state `2`; `1` is configured but not in use):
+ * - LTE: channel, bandwidth in resource blocks, band, state, PCI, RSRP, RSRQ, RSSI, signal-to-noise;
+ * - NR beside an LTE cell, short: channel, bandwidth code, band, PCI (no state), then RSRP, RSRQ and SNR;
+ * - NR, long: channel, code, band, state, PCI, three uplink fields, then RSRP, RSRQ and SNR.
+ * The NR readings are there only when the module is set to show them, the SNR in hundredths of a dB.
+ */
+export function parseQuectelCaInfo(text: string, model: string | null = null): DriverCarrier[] {
   const carriers: DriverCarrier[] = [];
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("+QCAINFO:"));
   for (const rawLine of lines) {
-    const content = rawLine.slice(9).trim(); // after "+QCAINFO: "
-    const fields = splitAtCsv(content);
-    if (fields.length < 5) continue;
-    const type = fields[0]?.toUpperCase(); // "PCC" or "SCC"
-    if (type !== "SCC") continue; // secondary carriers only
-    const arfcnRaw = fields[1];
-    const bwRaw = intOf(fields[2]);
-    const bandRaw = fields[3] ?? "";
-    const pciRaw = fields[5];
-    const rsrpRaw = fields[6];
-    const rsrqRaw = fields[7];
-    const rssiRaw = fields[8];
-    const sinrRaw = fields[9];
-
-    const isNr = bandRaw.toUpperCase().includes("NR5G");
-    const rat: DriverRat = isNr ? "NR" : "LTE";
-    let bwMhz: number | null = null;
-    if (bwRaw !== null) {
-      if (isNr) bwMhz = QUECTEL_NR_BANDWIDTH_MHZ[bwRaw] ?? bwRaw;
-      else bwMhz = QUECTEL_RB_TO_MHZ[bwRaw] ?? bwRaw;
+    const fields = splitAtCsv(rawLine.slice(9).trim());
+    if (fields.length < 5 || fields[0]?.toUpperCase() !== "SCC") continue; // secondary carriers only
+    const bandName = fields[3] ?? "";
+    const band = bandOf(bandName);
+    if (bandName.toUpperCase().includes("NR5G")) {
+      const long = fields.length >= 9;
+      if (long && fields[4] !== "2") continue;
+      const at = long ? 9 : 5;
+      const snr = numberOf(fields[at + 2]);
+      carriers.push({
+        rat: "NR",
+        arfcn: arfcnOf(fields[1], "NR"),
+        band,
+        bandwidthMhz: nrBandwidthOf(fields[2], band, quectelLineOf(model)),
+        pci: pciOf(fields[long ? 5 : 4], "NR"),
+        rsrpDbm: rsrpOf(fields[at]),
+        rsrqDb: rsrqOf(fields[at + 1]),
+        rssiDbm: null,
+        sinrDb: snr === null ? null : sinrOf(snr / 100),
+      });
+      continue;
     }
-
+    if (fields[4] !== "2") continue;
+    const blocks = intOf(fields[2]);
     carriers.push({
-      rat,
-      arfcn: arfcnOf(arfcnRaw, rat),
-      band: bandOf(bandRaw),
-      bandwidthMhz: bwMhz,
-      pci: pciOf(pciRaw, rat),
-      rsrpDbm: rsrpOf(rsrpRaw),
-      rsrqDb: rsrqOf(rsrqRaw),
-      rssiDbm: rssiOf(rssiRaw),
-      sinrDb: isNr ? sinrOf(sinrRaw) : quectelLteSinr(sinrRaw),
+      rat: "LTE",
+      arfcn: arfcnOf(fields[1], "LTE"),
+      band,
+      bandwidthMhz: blocks === null ? null : (QUECTEL_RB_TO_MHZ[blocks] ?? blocks),
+      pci: pciOf(fields[5], "LTE"),
+      rsrpDbm: rsrpOf(fields[6]),
+      rsrqDb: rsrqOf(fields[7]),
+      rssiDbm: rssiOf(fields[8]),
+      sinrDb: caLteSinr(fields[9], model),
     });
   }
   return carriers;
 }
 
-export function parseQuectelNeighbours(text: string): DriverNeighbour[] {
+/**
+ * `AT+QENG="neighbourcell"`. An LTE neighbour of an LTE cell (`neighbourcell intra` / `inter`) lists RSRQ
+ * before RSRP, then RSSI and SINR; one of a 3G or 2G cell (`neighbourcell` alone) lists RSRP first, then the
+ * selection level. A UNISOC module lists RSRP first always, with the SINR (whole dB) after the level beside
+ * an LTE cell and before it beside a 5G one.
+ */
+export function parseQuectelNeighbours(text: string, line: QuectelLine = "qualcomm"): DriverNeighbour[] {
   const neighbours: DriverNeighbour[] = [];
   const lines = text.split(/\r?\n/).map((l) => l.trim()).filter((l) => l.startsWith("+QENG:"));
   for (const rawLine of lines) {
@@ -327,13 +388,15 @@ export function parseQuectelNeighbours(text: string): DriverNeighbour[] {
       const sinrDb = sinrOf(fields[6]);
       if (arfcn !== null || pci !== null) neighbours.push({ rat, arfcn, pci, band: null, rsrpDbm, rsrqDb, rssiDbm: null, sinrDb });
     } else {
-      // "+QENG: neighbourcell intra,LTE,earfcn,pci,rsrp,rsrq,rssi,sinr"
       const arfcn = arfcnOf(fields[2], "LTE");
       const pci = pciOf(fields[3], "LTE");
-      const rsrpDbm = rsrpOf(fields[4]);
-      const rsrqDb = rsrqOf(fields[5]);
-      const rssiDbm = rssiOf(fields[6]);
-      const sinrDb = quectelLteSinr(fields[7]);
+      const besideLte = tag !== "neighbourcell";
+      const rsrqFirst = besideLte && line !== "unisoc";
+      const rsrpDbm = rsrpOf(fields[rsrqFirst ? 5 : 4]);
+      const rsrqDb = rsrqOf(fields[rsrqFirst ? 4 : 5]);
+      const rssiDbm = rsrqFirst ? rssiOf(fields[6]) : null;
+      // Beside a 3G cell the UNISOC line goes on with four thresholds and has no SINR
+      const sinrDb = rsrqFirst ? quectelLteSinr(fields[7]) : line !== "unisoc" ? null : besideLte ? sinrOf(fields[7]) : fields.length <= 9 ? sinrOf(fields[6]) : null;
       if (arfcn !== null || pci !== null) neighbours.push({ rat, arfcn, pci, band: null, rsrpDbm, rsrqDb, rssiDbm, sinrDb });
     }
   }
@@ -345,6 +408,23 @@ export function parseQuectelRsrp(text: string): Array<number | null> | null {
   if (!match) return null;
   const chains = [rsrpOf(match[1]), rsrpOf(match[2]), rsrpOf(match[3]), rsrpOf(match[4])];
   return chains.some((v) => v !== null) ? chains : null;
+}
+
+/**
+ * `AT+QRSRP` per RAT: with 4G and 5G at once the module answers a line for each, the RAT (`LTE` / `NR5G`) last.
+ * A line that names no RAT is the one cell's there is, so it stands for both.
+ */
+export function parseQuectelRsrpByRat(text: string): { lte: Array<number | null> | null; nr: Array<number | null> | null } {
+  const lines = text.split(/\r?\n/).filter((line) => line.includes("+QRSRP:"));
+  const ofRat = (rat: RegExp): Array<number | null> | null => {
+    const line = lines.find((l) => rat.test(l.trim()));
+    return line === undefined ? null : parseQuectelRsrp(line);
+  };
+  const lte = ofRat(/,\s*"?LTE"?$/i);
+  const nr = ofRat(/,\s*"?NR5G"?$/i);
+  if (lte || nr) return { lte, nr };
+  const one = lines.some((l) => /,\s*"?(?:LTE|NR5G)"?$/i.test(l.trim())) ? null : parseQuectelRsrp(text);
+  return { lte: one, nr: one };
 }
 
 /** `mode_pref` and `nr5g_disable_mode` of each network mode (`disable: null`: left as it is). */
@@ -383,7 +463,7 @@ export function parseQuectelTemp(text: string): number | null {
   const lines = text.split(/\r?\n/);
   const temps: number[] = [];
   for (const line of lines) {
-    const match = line.match(/\+QTEMP:\s*(?:"[^"]+",)?(-?\d+(?:\.\d+)?)/);
+    const match = line.match(/\+QTEMP:\s*(?:"[^"]+"\s*,\s*)?"?(-?\d+(?:\.\d+)?)/);
     if (match && match[1]) {
       const t = temperatureOf(match[1]);
       if (t !== null) temps.push(t);
@@ -455,4 +535,100 @@ export function parseQuectelLteCellLock(text: string): CellLockState | null {
   const [first, ...others] = cells;
   if (!first) return null;
   return { locked: true, arfcn: first.arfcn, pci: first.pci, band: null, ...(others.length > 0 ? { others } : {}) };
+}
+
+// --------------------------------------------------------------------------
+// The UNISOC 5G modules (RGx00U & RM500U AT manual V1.1, §5.10 and §5.14)
+// --------------------------------------------------------------------------
+
+/** `mode_pref` of each network mode on a UNISOC module: one word each, there is no `nr5g_disable_mode`. */
+export const UNISOC_MODES: Readonly<Record<DriverNetworkMode, string> & Partial<Record<NetworkMode, string>>> = { auto: "AUTO", nr_sa: "NR5G-SA", nr_nsa: "NR5G-NSA", lte: "LTE", wcdma: "WCDMA" };
+
+/** The answer lines of `prefix` whose first field is `key`, as the fields after it. */
+function settingLines(text: string, prefix: string, key: string): string[][] {
+  const out: string[][] = [];
+  for (const raw of text.slice(0, 4096).split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line.startsWith(prefix)) continue;
+    const [name, ...rest] = splitAtCsv(line.slice(prefix.length).trim());
+    if (name?.toLowerCase() === key) out.push(rest);
+  }
+  return out;
+}
+
+/** The mode a UNISOC module is set to; `null` for a combination FengSui has no name for (`NR5G:LTE`). */
+export function unisocModeOf(text: string): NetworkMode | null {
+  const pref = settingLines(text, "+QNWPREFCFG:", "mode_pref")[0]?.[0]?.toUpperCase();
+  return (Object.keys(UNISOC_MODES) as NetworkMode[]).find((mode) => UNISOC_MODES[mode] === pref) ?? null;
+}
+
+/** A band list setting (`"lte_band"` / `"nr5g_band"`): `0` is every band the module supports. */
+export function parseUnisocBands(text: string, key: "lte_band" | "nr5g_band"): number[] | "all" | null {
+  const value = settingLines(text, "+QNWPREFCFG:", key)[0]?.[0];
+  return value === "0" ? "all" : bandItems(value);
+}
+
+function bandItems(value: string | undefined): number[] | null {
+  if (value === undefined || !/^\d{1,3}(?:[:, ]+\d{1,3})*$/.test(value)) return null;
+  const bands = value.split(/[:, ]+/).map((item) => bandOf(item));
+  return bands.some((band) => band === null) ? null : (bands as number[]);
+}
+
+/** The bands `AT+QNWPREFCFG=?` offers for a setting; `null` when it names none this way (a range, another layout). */
+export function parseUnisocOptions(text: string, key: "lte_band" | "nr5g_band"): number[] | null {
+  const options = settingLines(text, "+QNWPREFCFG:", key)[0]?.join(",").trim();
+  if (options === undefined || !options.startsWith("(") || !options.endsWith(")")) return null;
+  // The list may name `0` too, the value that means every band
+  return bandItems(options.slice(1, -1).trim().replace(/^0[:, ]+/, ""));
+}
+
+/**
+ * `AT+QNWLOCK="common/lte"` / `"common/5g"` on a UNISOC module: one `<channel>,<PCI>` line per locked cell.
+ * An `OK` that lists none is no lock (the command lists the locked cells; the manual shows no example of it).
+ * `null`: no answer, an error, or a line that is no pair.
+ */
+export function parseUnisocCellLock(text: string, rat: DriverRat): CellLockState | null {
+  const lines = settingLines(text, "+QNWLOCK:", rat === "LTE" ? "common/lte" : "common/5g");
+  if (lines.length === 0) return !text.includes("+QNWLOCK:") && /(?:^|[\r\n])OK[ \t]*(?:[\r\n]|$)/.test(text.slice(0, 4096)) ? { locked: false } : null;
+  if (lines.length === 1 && lines[0]?.length === 1 && lines[0][0] === "0") return { locked: false };
+  const cells: Array<{ arfcn: number; pci: number }> = [];
+  for (const fields of lines) {
+    const arfcn = arfcnOf(fields[0], rat);
+    const pci = pciOf(fields[1], rat);
+    if (fields.length !== 2 || arfcn === null || pci === null) return null;
+    cells.push({ arfcn, pci });
+  }
+  const [first, ...others] = cells;
+  return first ? { locked: true, ...first, band: null, ...(others.length > 0 ? { others } : {}) } : null;
+}
+
+// --------------------------------------------------------------------------
+// The 4G modules EC2x / EG2x / EG9x / EM05 (AT manual V2.2 §6.13, QCFG manual V1.6 §5.4)
+// --------------------------------------------------------------------------
+
+/** The LTE group of `AT+QCFG="band"`: `"band",<GSM + 3G mask>,<LTE mask>,<TD-SCDMA mask>`, hexadecimal. */
+export function parseQcfgLteBands(text: string): number[] | "all" | null {
+  const value = settingLines(text, "+QCFG:", "band")[0]?.[1];
+  if (value === undefined) return null;
+  if (isAllBands64(value)) return "all";
+  const bands = hexToBands(value);
+  return bands?.length ? bands : null;
+}
+
+/** The write of that group alone: `0` leaves the other two as they are. */
+export function qcfgBandCommand(lteMaskHex: string): string {
+  return `AT+QCFG="band",0,${lteMaskHex},0`;
+}
+
+/**
+ * `AT+QNWLOCK="common/lte"` on these modules: `<action>,<EARFCN>,<PCI>,<status>`, action 0 off, 1 the
+ * channel, 2 the channel and the PCI. Status `1` is a change the module has not finished (an unlock waits
+ * for its restart): neither locked nor unlocked can be claimed then.
+ */
+export function parseLteLineCellLock(text: string): CellLockState | null {
+  const [action, arfcn, pci, status] = settingLines(text, "+QNWLOCK:", "common/lte")[0] ?? [];
+  if (status !== undefined && status !== "0") return null;
+  if (action === "0") return { locked: false };
+  if (action !== "1" && action !== "2") return null;
+  return { locked: true, arfcn: arfcnOf(arfcn, "LTE", { zeroIsNone: false }), pci: action === "2" ? pciOf(pci, "LTE") : null, band: null };
 }

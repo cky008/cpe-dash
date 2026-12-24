@@ -34,12 +34,25 @@ export interface OpenwrtRouterOptions {
   qengError?: boolean;
   /** Synthetic serving-cell reply for a missing or unrecognised radio reading. */
   servingReply?: string;
+  /** What `AT+QRSRP` and `AT+MTSM=1` answer (left out: the defaults). */
+  antennaReply?: string;
+  temperatureReply?: string;
   /** Commands (by prefix) the module answers `ERROR` to. */
   atErrors?: ReadonlyArray<string>;
   refuseCommand?: (cmd: string) => boolean;
   /** Override one capability reply without dropping a preference read. */
   capabilityReply?: (reply: string) => string;
   noNsaReadback?: boolean;
+  /**
+   * A Quectel module of another line, by its own settings: `unisoc` (RM500U: `common/lte` led by a count, no
+   * `nsa_nr5g_band`, no `nr5g_disable_mode`) or `lte` (EC25: `QCFG="band"` masks, `common/lte` led by an
+   * action). Every other lock setting is an `ERROR`.
+   */
+  quectelLine?: "unisoc" | "lte";
+  /** The lists `AT+QNWPREFCFG=?` answers on a UNISOC module (left out: `ERROR`). */
+  unisocOptions?: { lte: string; nr: string };
+  /** The nine lists `AT+GTACT=?` answers (left out: `ERROR`). */
+  fibocomSupported?: string;
   /** The parts the modem's message storage starts with (`false`: a module without SMS commands). */
   sms?: StoredPdu[] | false;
   /** QModem is installed: its UCI section, and `qmodem.send_at` / `qmodem.send_raw_pdu`. */
@@ -84,6 +97,8 @@ export interface OpenwrtRouterState {
   nrDisableMode: string;
   lock4g: string;
   lock5g: string;
+  /** `AT+QCFG="band"` of a 4G module: its three masks. */
+  qcfgBand: [string, string, string];
   fibocomAct: string;
   fibocomCellLock: string;
   /** `none`: the module is searching (no serving cell, so the WAN is down). */
@@ -122,6 +137,7 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
     nrDisableMode: "0",
     lock4g: "0",
     lock5g: "0",
+    qcfgBand: ["0xbff", "0x5", "0x0"],
     fibocomAct: "17,6,2,101,103,541,578",
     fibocomCellLock: "0",
     serving: "sa",
@@ -169,6 +185,51 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
       return state.sms.length < before ? "OK\n" : "+CMS ERROR: 321\n";
     }
     return "ERROR\n";
+  };
+
+  /** The lock settings of the other Quectel lines (`null`: not a lock setting). */
+  const lineAnswer = (cmd: string): string | null => {
+    if (!opts.quectelLine || !/^AT\+(QNWPREFCFG|QNWLOCK|QCFG)/.test(cmd)) return null;
+    const cells = (standard: string, value: string): string => {
+      const fields = value === "0" ? [] : value.split(",");
+      const lines = fields.flatMap((_, i) => (i % 2 === 0 ? [`+QNWLOCK: "${standard}",${fields[i]},${fields[i + 1]}`] : []));
+      return `${lines.join("\r\n")}\r\n\r\nOK\r\n`;
+    };
+    if (opts.quectelLine === "lte") {
+      if (cmd === 'AT+QCFG="band"') return `+QCFG: "band",${state.qcfgBand.join(",")}\r\n\r\nOK\r\n`;
+      const bands = /^AT\+QCFG="band",0,([0-9a-f]+),0$/.exec(cmd)?.[1];
+      if (bands !== undefined) {
+        // Every band asked for: the module lists the ones it has
+        state.qcfgBand[1] = bands === "7fffffffffffffff" ? "0x1e00b0e18df" : `0x${bands}`;
+        return "OK\r\n";
+      }
+      if (cmd === 'AT+QNWLOCK="common/lte"') return `+QNWLOCK: "common/lte",${state.lock4g === "0" ? "0,0,0,0" : state.lock4g}\r\n\r\nOK\r\n`;
+      const cell = /^AT\+QNWLOCK="common\/lte",(0|2,\d+,\d+)$/.exec(cmd)?.[1];
+      if (cell !== undefined) {
+        state.lock4g = cell === "0" ? "0" : `${cell},0`;
+        return "OK\r\n";
+      }
+      return "ERROR\r\n";
+    }
+    if (cmd === "AT+QNWPREFCFG=?") {
+      return opts.unisocOptions ? `+QNWPREFCFG: "gw_band",(1:8)\r\n+QNWPREFCFG: "lte_band",(${opts.unisocOptions.lte})\r\n+QNWPREFCFG: "nr5g_band",(${opts.unisocOptions.nr})\r\n\r\nOK\r\n` : "ERROR\r\n";
+    }
+    const setting = /^AT\+QNWPREFCFG="(lte_band|nr5g_band|mode_pref)"(?:,([A-Z0-9:-]+))?$/.exec(cmd);
+    if (setting) {
+      const key = ({ lte_band: "lteBand", nr5g_band: "nrBand", mode_pref: "modePref" } as const)[setting[1] as "lte_band" | "nr5g_band" | "mode_pref"];
+      if (setting[2] === undefined) return `+QNWPREFCFG: "${setting[1]}",${state[key]}\r\n\r\nOK\r\n`;
+      state[key] = setting[2] === "0" ? (key === "lteBand" ? "1:3:7:20" : "1:41:78") : setting[2];
+      return "OK\r\n";
+    }
+    const lock = /^AT\+QNWLOCK="common\/(lte|5g)"(?:,(\d)((?:,\d+,\d+)*))?$/.exec(cmd);
+    if (!lock) return "ERROR\r\n";
+    const slot = lock[1] === "lte" ? "lock4g" : "lock5g";
+    if (lock[2] === undefined) return cells(`common/${lock[1]}`, state[slot]);
+    const pairs = (lock[3] ?? "").slice(1);
+    // The count and the cells that follow it must agree, or the module refuses
+    if (Number(lock[2]) !== (pairs === "" ? 0 : pairs.split(",").length / 2)) return "ERROR\r\n";
+    state[slot] = pairs === "" ? "0" : pairs;
+    return "OK\r\n";
   };
 
   const mock = new LanRouterMock((req) => {
@@ -243,6 +304,8 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
       if (opts.servingReply !== undefined && (cmd === 'AT+QENG="servingcell"' || cmd === "AT+GTCCINFO?")) return reply(opts.servingReply);
       const sms = smsAnswer(cmd);
       if (sms !== null) return reply(sms);
+      const line = lineAnswer(cmd);
+      if (line !== null) return reply(line);
 
       // Identify
       if (cmd === "ATI") {
@@ -268,21 +331,21 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
         if (opts.qengError) return reply("ERROR\n");
         if (state.serving === "none") return reply('+QENG: "servingcell","SEARCH"\n\nOK\n');
         return reply(
-          '+QENG: "servingcell","NOCONN","NR5G-SA","TDD",460,00,01A2B3C,142,000A,627264,78,11,-82,-10,18,1,0\n\nOK\n'
+          '+QENG: "servingcell","NOCONN","NR5G-SA","TDD",460,00,01A2B3C,142,000A,627264,78,12,-82,-10,18,1,0\n\nOK\n'
         );
       }
       if (cmd === "AT+QCAINFO") {
         return reply(
-          '+QCAINFO: "PCC",627264,11,"NR5G BAND 78",1,142,-82,-10,-55,18\n+QCAINFO: "SCC",634000,11,"NR5G BAND 78",1,143,-85,-11,-58,16\n\nOK\n'
+          '+QCAINFO: "PCC",627264,12,"NR5G BAND 78",142,-82,-10,1800\n+QCAINFO: "SCC",634000,12,"NR5G BAND 78",2,143,0,-,-,-85,-11,1600\n\nOK\n'
         );
       }
       if (cmd === 'AT+QENG="neighbourcell"') {
         return reply(
-          '+QENG: "neighbourcell","NR5G",627264,145,-88,-12,12\n+QENG: "neighbourcell intra","LTE",1650,211,-90,-11,-60,10\n\nOK\n'
+          '+QENG: "neighbourcell","NR5G",627264,145,-88,-12,12\n+QENG: "neighbourcell intra","LTE",1650,211,-11,-90,-60,10,30,5,20,10,40\n\nOK\n'
         );
       }
       if (cmd === "AT+QRSRP") {
-        return reply("+QRSRP: -82,-84,-85,-86,NR5G\n\nOK\n");
+        return reply(opts.antennaReply ?? "+QRSRP: -82,-84,-85,-86,NR5G\n\nOK\n");
       }
       if (cmd === "AT+QGDCNT?") return reply(`+QGDCNT: ${state.counters.lte[0]},${state.counters.lte[1]}\n\nOK\n`);
       if (cmd === "AT+QGDNRCNT?") return reply(`+QGDNRCNT: ${state.counters.nr[0]},${state.counters.nr[1]}\n\nOK\n`);
@@ -403,8 +466,8 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
       if (cmd === "AT+GTCCINFO?") {
         if (state.serving === "none") return reply("OK\n");
         return reply(
-          '+GTCCINFO: 1,9,460,00,000A,01A2B3C,627264,142,-70,-10,74,18\n' +
-          '+GTCCINFO: 2,9,460,00,000A,01A2B3D,627264,143,-75,-12,68,14\n\nOK\n'
+          '+GTCCINFO: 1,9,460,00,000A,01A2B3C,99240,8E,5078,100,82,74,74,67\n' +
+          '+GTCCINFO: 2,9,460,00,000A,01A2B3D,99240,143,74,68,68,63\n\nOK\n'
         );
       }
       if (cmd === "AT+GTCAINFO?") {
@@ -413,11 +476,13 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
         return reply("+GTCAINFO:\nPCC:578,142,650000,100,4,1,3,1,-70\nSCC 1:2,0,578,211,649980,12,255,2,255,3,255,-77\nSCC 2:1,0,101,211,300,100,100,2,1,2,0,-90\n\nOK\n");
       }
       if (cmd === "AT+MTSM=1") {
-        return reply("+MTSM: 45.5\n\nOK\n");
+        return reply(opts.temperatureReply ?? "+MTSM: 45.5\n\nOK\n");
       }
+      if (cmd === "AT+GTSENRDTEMP=1") return reply("AT+GTSENRDTEMP=1\n+GTSENRDTEMP: 1,46200\n\nOK\n");
       if (cmd === "AT+GTACT?") {
         return reply(`+GTACT: ${state.fibocomAct}\n\nOK\n`);
       }
+      if (cmd === "AT+GTACT=?") return reply(opts.fibocomSupported === undefined ? "ERROR\n" : `+GTACT: ${opts.fibocomSupported}\n\nOK\n`);
       if (cmd.startsWith("AT+GTACT=")) {
         const parts = cmd.slice("AT+GTACT=".length);
         state.fibocomAct = parts;

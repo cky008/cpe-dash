@@ -156,6 +156,12 @@ order: 23
 
 感谢 [fildunsky/luci-app-5gmodem](https://github.com/fildunsky/luci-app-5gmodem)：烽燧为广和通模组的载波聚合做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
+感谢 [ddimension/wwand](https://github.com/ddimension/wwand)：烽燧为 OpenWrt 蜂窝模组的FM350 的频段与温度读数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [LianXia233/modem-pro-unified](https://github.com/LianXia233/modem-pro-unified)：烽燧为 OpenWrt 蜂窝模组的广和通模组的频段锁与信号读数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [LianXia233/luci-app-fm350](https://github.com/LianXia233/luci-app-fm350)：烽燧为 OpenWrt 蜂窝模组的FM350 的频段锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
 感谢 [dr-dolomite/QManager-RM520N](https://github.com/dr-dolomite/QManager-RM520N)：烽燧为移远模组的流量计数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [tcpqueue/quectel-rgmii-toolkit-Rust](https://github.com/tcpqueue/quectel-rgmii-toolkit-Rust)：烽燧为移远模组的流量计数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。

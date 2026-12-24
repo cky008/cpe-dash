@@ -49,7 +49,7 @@ describe("openwrt: helpers and parsing", () => {
   });
 
   it("parses Quectel 5G SA serving cell", () => {
-    const text = '+QENG: "servingcell","NOCONN","NR5G-SA","TDD",460,00,01A2B3C,142,000A,627264,78,11,-82,-10,18,1,0';
+    const text = '+QENG: "servingcell","NOCONN","NR5G-SA","TDD",460,00,01A2B3C,142,000A,627264,78,12,-82,-10,18,1,0';
     const parsed = parseQuectelServingCell(text);
     assert.equal(parsed.mode, "SA");
     assert.equal(parsed.plmn, "46000");
@@ -68,7 +68,7 @@ describe("openwrt: helpers and parsing", () => {
   it("parses Quectel 5G NSA (EN-DC) serving cells with SINR conversion", () => {
     const text =
       '+QENG: "servingcell","CONNECT","LTE","FDD",460,00,1A2B3C,456,100,1,3,3,1A2B,-80,-10,-55,20,15\n' +
-      '+QENG: "NR5G-NSA",460,00,142,-82,18,-10,627264,78,11,1';
+      '+QENG: "NR5G-NSA",460,00,142,-82,18,-10,627264,78,12,1';
     const parsed = parseQuectelServingCell(text);
     assert.equal(parsed.mode, "NSA");
     assert.equal(parsed.plmn, "46000");
@@ -94,9 +94,9 @@ describe("openwrt: helpers and parsing", () => {
 
   it("parses Quectel QCAINFO secondary carriers", () => {
     const text =
-      '+QCAINFO: "PCC",627264,11,"NR5G BAND 78",1,142,-82,-10,-55,18\n' +
-      '+QCAINFO: "SCC",634000,11,"NR5G BAND 78",1,143,-85,-11,-58,16\n' +
-      '+QCAINFO: "SCC",1650,50,"LTE BAND 3",1,211,-88,-12,-62,12';
+      '+QCAINFO: "PCC",627264,12,"NR5G BAND 78",142,-82,-10,1800\n' +
+      '+QCAINFO: "SCC",634000,12,"NR5G BAND 78",2,143,0,-,-,-85,-11,1600\n' +
+      '+QCAINFO: "SCC",1650,50,"LTE BAND 3",2,211,-88,-12,-62,12,0,-,-';
     const carriers = parseQuectelCaInfo(text);
     assert.equal(carriers.length, 2);
     assert.equal(carriers[0]?.rat, "NR");
@@ -149,9 +149,9 @@ describe("openwrt: helpers and parsing", () => {
   it("parses Fibocom GTCCINFO serving cells and neighbours with RSRP conversion", () => {
     // raw Rsrp 74: NR RSRP is 74 - 156 = -82 dBm; LTE raw Rsrp 60 is 60 - 140 = -80 dBm
     const text =
-      "+GTCCINFO: 1,9,460,00,000A,01A2B3C,627264,142,-70,-10,74,18\n" +
-      "+GTCCINFO: 1,4,460,00,000A,01A2B3D,1650,211,-65,-12,60,15\n" +
-      "+GTCCINFO: 2,9,460,00,000A,01A2B3E,627264,143,-75,-14,68,12";
+      "+GTCCINFO: 1,9,460,00,000A,01A2B3C,99240,8E,5078,100,82,74,74,67\n" +
+      "+GTCCINFO: 1,4,460,00,000A,01A2B3D,672,D3,103,100,20,60,60,20\n" +
+      "+GTCCINFO: 2,9,460,00,000A,01A2B3E,99240,143,70,68,68,63";
     const parsed = parseFibocomCcInfo(text);
     assert.equal(parsed.mode, "NSA");
     assert.equal(parsed.plmn, "46000");
@@ -461,7 +461,7 @@ describe("openwrt: session and Fibocom integration", () => {
       const check = newCheck();
       await s.setBandLock({ lte: "all", nr: [41, 78], networkMode: "nr_sa" }, check);
       // 14 is 5G standalone only; the preferences stay as the module reports them
-      assert.equal(state.fibocomAct, "14,6,2,541,578");
+      assert.equal(state.fibocomAct, "14,6,2,5041,5078");
       assert.deepEqual([check.readback, check.reason], ["match", null]);
       assert.equal((await s.lockState()).networkMode, "nr_sa");
       const before = state.executedCommands.length;
@@ -472,14 +472,14 @@ describe("openwrt: session and Fibocom integration", () => {
     await assert.rejects(refusing.client.withSession((s) => s.setBandLock({ lte: [1], nr: null, networkMode: null }, newCheck())), (err: unknown) => err instanceof CpeApiError && err.code === "at-error");
   });
 
-  it("executes Fibocom band lock with +100/+500 offsets and cell lock", async () => {
+  it("executes Fibocom band lock with 100 + band and 50-prefixed band codes, and cell lock", async () => {
     const { state, client } = openwrtRouter({ brand: "fibocom" });
     await client.withSession(async (s) => {
       // 1. Band lock: LTE 1, 3 (+100) -> 101, 103; NR 78 (+500) -> 578
       const bandCheck = newCheck();
       await s.setBandLock({ lte: [1, 3], nr: [78], networkMode: null }, bandCheck);
       assert.equal(bandCheck.readback, "match");
-      assert.equal(state.fibocomAct, "17,6,2,101,103,578");
+      assert.equal(state.fibocomAct, "17,6,2,101,103,5078");
 
       // 2. Cell lock (LTE Band 3)
       const cellCheck = newCheck();
@@ -565,7 +565,7 @@ describe("openwrt: telling the module's make apart", () => {
       const check = newCheck();
       await s.setBandLock({ lte: [1, 3], nr: [78], networkMode: null }, check);
       assert.equal(check.readback, "match");
-      assert.equal(state.fibocomAct, "17,6,2,101,103,578");
+      assert.equal(state.fibocomAct, "17,6,2,101,103,5078");
     });
     assert.ok(state.executedCommands.includes("AT+CGMM"), "asked the model when ATI named no make");
     assert.ok(!state.executedCommands.some((c) => c.startsWith("AT+QNWPREFCFG") || c.startsWith("AT+QENG")), "no Quectel command went out");
@@ -676,10 +676,10 @@ describe("openwrt: the router's and the module's status", () => {
       { kind: "other", name: "aoss-0-usr", celsius: 38 },
       { kind: "cpu", name: null, celsius: 41 },
     ]);
-    // The LTE line's uplink: its bandwidth code and its power, tenths of a dBm above ±40
+    // The LTE line's uplink: its bandwidth code and its power in tenths of a dBm
     const lte = parseQuectelServingCell('+QENG: "LTE","FDD",272,01,0800001E,211,300,1,3,5,2711,-82,-8,-56,19,14,85,-');
     assert.deepEqual([lte.lte?.ulBandwidthMhz, lte.lte?.bandwidthMhz, lte.lte?.puschTxDbm], [10, 20, 8.5]);
-    assert.equal(parseQuectelServingCell('+QENG: "LTE","FDD",272,01,0800001E,211,300,1,3,5,2711,-82,-8,-56,19,14,8,-').lte?.puschTxDbm, 8);
+    assert.equal(parseQuectelServingCell('+QENG: "LTE","FDD",272,01,0800001E,211,300,1,3,5,2711,-82,-8,-56,19,14,8,-').lte?.puschTxDbm, 0.8);
   });
 });
 
