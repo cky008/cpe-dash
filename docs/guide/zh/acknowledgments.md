@@ -163,7 +163,7 @@ order: 23
 
 感谢 [assad2008/5g-traffic-monitoring-system](https://gitee.com/assad2008/5g-traffic-monitoring-system)：烽燧为通则康威（联通 VN007+）的短信做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
-感谢 [aabichou/rezo](https://github.com/aabichou/rezo)：烽燧读通则康威路由器是否联网时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+感谢 [aabichou/rezo](https://github.com/aabichou/rezo)：烽燧读通则康威路由器是否联网，以及处理写入令牌、网络制式自己的那条命令和 S200、X31C 认的命令时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [mralinp/zlt-x28-openwrt](https://github.com/mralinp/zlt-x28-openwrt)：烽燧读通则康威路由器是否联网、为它做删除短信与 USSD 时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 

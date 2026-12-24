@@ -123,7 +123,8 @@ describe("tozed: a cell lock the modem failed", () => {
     assert.equal(lte.readback, "mismatch");
     const state = await router.client.withSession((s) => s.lockState());
     assert.deepEqual([state?.lteCell, state?.nrCell], [{ locked: false }, { locked: false }]);
-    // The router still holds the setting: an unlock clears it
+    // A failed setting left in the router (both radios): an unlock clears it. FengSui itself puts the 5G one back
+    router.state[160] = { ...router.state[160], nr_lock_sw: "1", nr_lock_freq: "650000", nr_lock_pci: "142", lock_5g_flag: "-1" };
     const unlock = newCheck();
     await router.client.withSession((s) => s.unlockAll(unlock));
     assert.deepEqual(unlock, { endpoints: ["tozed:cmd160.0", "tozed:cmd160.1"], readback: "match", reason: null });

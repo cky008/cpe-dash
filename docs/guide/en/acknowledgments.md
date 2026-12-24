@@ -163,7 +163,7 @@ Thanks to [shitalo/github-pic](https://github.com/shitalo/github-pic): FengSui c
 
 Thanks to [assad2008/5g-traffic-monitoring-system](https://gitee.com/assad2008/5g-traffic-monitoring-system): FengSui consulted the interface notes it collects when adding SMS for Tozed (China Unicom VN007+). FengSui contains none of its code and does not depend on it.
 
-Thanks to [aabichou/rezo](https://github.com/aabichou/rezo): FengSui consulted the interface notes it collects when reading whether a Tozed router is connected. FengSui contains none of its code and does not depend on it.
+Thanks to [aabichou/rezo](https://github.com/aabichou/rezo): FengSui consulted the interface notes it collects when reading whether a Tozed router is connected, and for the write token, the network mode's own command and the commands the S200 and X31C answer to. FengSui contains none of its code and does not depend on it.
 
 Thanks to [mralinp/zlt-x28-openwrt](https://github.com/mralinp/zlt-x28-openwrt): FengSui consulted the interface notes it collects when reading whether a Tozed router is connected, and when adding deleting SMS and USSD. FengSui contains none of its code and does not depend on it.
 

@@ -1935,3 +1935,69 @@ MC8020 的 PCI 和小区号仍按十六进制读。按十六进制超出范围�
 | C1 | [FUjr/QModem](https://github.com/FUjr/QModem) | `cf4185da37`，MPL-2.0（GitHub 没有识别出来） |
 | C5 | [tcpqueue/immortalwrt-openfi6c-25.12](https://github.com/tcpqueue/immortalwrt-openfi6c-25.12) | `6c579e09ef`，GitHub 没有识别出许可证 |
 | C8 | [nokia-steward/moler](https://github.com/nokia-steward/moler) | `a2127ba9ef`，BSD-3-Clause |
+
+## 49. 通则康威：锁 5G 小区、写入令牌与网络制式的几种写法（2026-12-24）
+
+接着第 38 节。**都没有在真机上验证。** 只取事实（命令号、字段名、取值），没有复制代码或测试数据。除了写明「没有公开出处」的，依据都是公开资料。
+
+写入记录里各个结果的通用意思：`applied` 是回读看到生效了；`refused` 是路由器答了拒绝；`no_effect` 是没有拒绝，但设置没变；`differs` 是设置变成了别的；`restore` 是把写入前的设置写回去。
+
+**锁 5G 小区**（`160`，`subcmd` 1，回读 `160`）
+
+| 写法 | 发什么 | 出处 | 报告里看到它时 |
+| :--- | :--- | :--- | :--- |
+| `plain` | `nr_lock_sw`、`nr_lock_freq`、`nr_lock_pci` | 没有可引用的公开出处，是烽燧原来的写法 | `applied`：这个型号不用带频段。`refused` / `no_effect`：看后面两种 |
+| `band` | 再加 `nr_lock_cell_band`，纯数字，不带 `n` | zlt-x28 `lib/models/cell_lock_5g.dart`、`docs/API.md`；celldeck `domain/BandLockCodec.kt`（S200） | `applied`：要带频段，以后可以按型号先发它。`refused` / `no_effect`：还缺别的字段，或者不是写法的问题 |
+| `band-scs` | 再加 `nr_lock_scs`：目标就是路由器当前的小区时，填 `160` 里 `current_scs_5g` 报的编号，否则留空 | celldeck `domain/BandLockCodec.kt`（S200 固件 8.1，只有这一处） | `applied`：要带子载波间隔。`refused` / `no_effect`：三种都不对，要看路由器管理页自己发什么 |
+
+- 先后：`160` 里有 `nr_lock_scs` 就先发 `band-scs`；有 `nr_lock_cell_band`，或者型号是 X28 PRO、S200，就先发 `band`；其余先发 `plain`。型号名怎么写没有 X28 PRO 的原始应答可以对，按常见写法认，认不出就看字段。
+- 回读：开关、频点、PCI 都对，`lock_5g_flag` 不是 `-1`；路由器报了频段的，频段也要对。
+- 解锁：同一种写法，字段全部留空。`160` 里有频段字段，或者记得上次是带频段的写法锁上的，才会有第二种。解锁不会把锁写回去。
+- 锁之前读不到 `160` 的，只发 `plain`。
+- 三种都没锁上、路由器却存下了一个失败的锁（`-1`）时，会写回锁之前的样子。
+
+**写入令牌**（`233` 给了令牌的路由器不走这里，和以前一样只发一次）
+
+| 写法 | 发什么 | 出处 | 报告里看到它时 |
+| :--- | :--- | :--- | :--- |
+| `no-token` | `token` 为空 | 烽燧原来的写法 | `applied`：这个固件不查令牌。`refused`：很可能要令牌 |
+| `token-232` | `token` 为 `232` 新给的，每次写入前现要一个 | 未经真机验证，没有公开出处。相近的公开记录只有 rezo（X31C）：写入带的是登录时 `232` 给的那一个，不是新要的 | `applied`：令牌要从 `232` 拿。`refused` / `no_effect`：令牌另有来源，或者不是令牌的问题 |
+
+- 用在锁频段、锁小区、解锁、网络制式、移动数据。重启、发短信、USSD 不换，仍然只发一次、令牌为空。
+- 和锁 5G 小区、网络制式的几种写法同时出现时，名字连在一起，比如 `band-token-232`。
+- 「令牌只能用一次」见 X28Pro-Panel `ModemClient.kt`，所以每次都重新要。
+
+**网络制式**（只在 `218` 和 `256` 都显示制式时才有两种）
+
+| 写法 | 发什么 | 出处 | 报告里看到它时 |
+| :--- | :--- | :--- | :--- |
+| `code-256` | `256`，`networkMode` 十六进制 | 第 38 节；X31C 另见 rezo `box_client.py` | `applied`：制式在 `256` |
+| `pair-218` | `218`，`networkMode` 和 `mode5g`，十进制 | 烽燧原来的写法 | `applied`：`218` 改了，`256` 也跟着显示要的制式。只有 `218` 变、`256` 没跟上的记「未知」，不记住写法 |
+
+- 怎样判断：`218` 里是认得的一对值，又没有载波聚合、飞行模式这些开关，就是 `218`，不再问 `256`，也只有一种写法。否则去读 `256`：读到制式就以它为准；`218` 也有 `mode5g` 的，才把 `218` 当第二种。
+- 依据：X28 PRO 和 X31C 的 `218` 是拨号、飞行模式、载波聚合那一页，X31C 的这一页还带制式，而两台的客户端都写 `256`（ModemBar、ZLT-X28-Pro、zlt-x28 `lib/models/network_set_mode.dart`、rezo `docs/api-reference.html`）。
+- 同一个命令上从不换记法。每一处各自回读、各自写回。
+- 判定：两处都显示制式时，两处都读成要的制式才算一致，两处都不是才算不一致，一处是一处不是记「未知」，也不记住写法。没有记录说明这类路由器两处怎么联动，分不清它按哪一处走。`218` 本来就读着是要的制式时，不算 `pair-218` 生效的证据。`256` 被改成第三个值、`218` 又生效时不把 `256` 写回去：两处可能是联动的，写回可能把刚生效的改掉。
+
+**权限不够**：应答是 `LIMITED_ACCESS` 或 `NO_PERMISSION` 时不试别的写法；前面的写法改动过的设置先写回一次，再报错。后一个词见 celldeck `net/ZltProtocol.kt`。
+
+**读数**：`205`、`207` 答 `Parameters of the CMD can't identify` 时，改读 `1002`、`1001`，字段名相同。S200 见 celldeck `model/RouterCommands.kt`、`model/RouterModel.kt`；X31C 见 rezo `box_client.py`。其他原因的失败不改读。
+
+**重启**：发出 `6` 之后连接断了（`ECONNRESET`、`UND_ERR_SOCKET`）或一直没有应答，算已发出，由之后的轮询看有没有真的重启，绝不再发。连不上（比如 `ECONNREFUSED`）仍然报错。这一条是对第 38 节「重启成功时什么都不回」的补充，断开连接本身没有公开记录。
+
+**等待**：这几项设置没有公开记录说要等几秒才读得到，所以不等。一次写入最多三种写法乘两种令牌，加一次写回；连同写回，从会话开始算最多 70 秒（一次会话里先锁频段再设制式时共用这 70 秒），时间不够就不再发下一种，留给写回。拿不到 `232` 令牌的那一轮什么都没发，不进记录。
+
+| 项目 | 提交 | 许可证 |
+| :--- | :--- | :--- |
+| [mattDev0/celldeck](https://github.com/mattDev0/celldeck) | `10727e4a90` | MIT |
+| [ARASHz4/zlt-x28](https://github.com/ARASHz4/zlt-x28) | `69ee87330a` | 没有写明 |
+| [aabichou/rezo](https://github.com/aabichou/rezo) | `b2e6c2264e` | MIT |
+| [AbadanVpn/X28Pro-Panel](https://github.com/AbadanVpn/X28Pro-Panel) | `f30e108156` | 没有写明 |
+| [Ariiima/ZLT-X28-Pro](https://github.com/Ariiima/ZLT-X28-Pro) | `42f9fdcf31` | MIT |
+| [SajjadSamaei/ModemBar](https://github.com/SajjadSamaei/ModemBar) | `a38f0ca138` | MIT |
+
+**没做的**：
+
+- 登录时 `232` 给的那个令牌接着用于写入（rezo 的写法）：烽燧用的是新要的，没有把登录的那个留下来。
+- 锁 4G 小区带 `bandValue`、网络制式带 `redCap`（S200 固件 8.1）；用 UUID 当命令号的固件；S200 的附近基站（`1004`）和移动数据读取（`1021`）。
+- 锁频段以后要不要重启才生效：没有第二种写法，等真机。
