@@ -26,7 +26,8 @@ jobs:
     name: Quality gate (Node ${{ matrix.node }})
     # A fixed runner image, not ubuntu-latest, so a new image (and its Chrome) arrives as a reviewed edit of this line
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Stops a job that hangs: the gate itself takes 16 to 19 minutes here, and every hook and test has its own timeout
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
