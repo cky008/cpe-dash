@@ -86,7 +86,7 @@ describe("openwrt: the cellular settings", () => {
     const check = newCheck();
     await client.withSession((s) => cellularOf(s).setNetworkMode("nr_sa", check));
     assert.equal(state.fibocomAct, "14,6,2,101,103,541,578");
-    assert.deepEqual(check, { endpoints: ["openwrt:AT+GTACT"], readback: "match", reason: null });
+    assert.deepEqual(check, { endpoints: ["openwrt:AT+GTACT"], readback: "match", reason: null, forms: [{ endpoint: "openwrt:AT+GTACT", form: "as-read", result: "applied", code: null }] });
     await assert.rejects(client.withSession((s) => cellularOf(s).setNetworkMode("lte", newCheck())), /automatic \(4G \+ 5G\) and 5G standalone only/);
     assert.equal(state.fibocomAct, "14,6,2,101,103,541,578");
   });

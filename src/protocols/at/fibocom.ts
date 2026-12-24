@@ -1,6 +1,6 @@
 import { splitAtCsv } from "./common.ts";
 import type { NetworkMode } from "../../cellular.ts";
-import { type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../readings.ts";
+import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../readings.ts";
 import { arfcnOf, bandOf, channelBandwidthOf, hexIntOf, identityOf, intOf, pciOf, plmnOf, rsrpOf, rsrqOf, sinrOf, temperatureOf } from "../values.ts";
 import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
 
@@ -10,27 +10,62 @@ import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
  */
 
 /**
- * `AT+GTCELLLOCK` for one 5G cell by channel and PCI. FM6 modules (FM650) take the channel and the PCI alone, as
- * NRadio's own firmware sends them; the others (FM150, FM160, FG160, FM350…) take the subcarrier spacing and the band
- * as the module's codes too (the FM160 / FG160 AT manual V1.3 §5.16): the spacing `0` for 15 kHz and `1` for 30 kHz,
- * the band as "50" followed by its number (n1 `501`, n78 `5078`, n258 `50258`). `null`: a spacing with no code on
- * record (anything but 15 and 30 kHz), so nothing is sent.
+ * `AT+GTCELLLOCK` for one 5G cell by channel and PCI, in the written forms on record: the channel and the
+ * PCI alone (`pair`: FM650 / FG650, and the FG370, whose manual says it takes no spacing or band), or with
+ * the subcarrier spacing (`0` for 15 kHz, `1` for 30 kHz) and the band after them, the band as "50" followed by its number
+ * (`coded-band`: n1 `501`, n78 `5078`, n258 `50258`; the FM160 / FG160 AT manual V1.3 §5.16, the FM190 / FG190 / FG131
+ * manual V2.4 §9.1.14) or as the plain number (`plain-band`: `78`, MediaTek modules).
  */
-export function fibocomPairOnly(model: string | null): boolean {
-  return model !== null && /^FM6/i.test(model.trim());
+export type FibocomNrCellForm = "pair" | "coded-band" | "plain-band";
+
+/** `null`: a spacing with no code on record (anything but 15 and 30 kHz), which only `pair` can do without. */
+export function fibocomNrCellLockCommand(form: FibocomNrCellForm, cell: { arfcn: number; pci: number; band: number; scsKhz: number | null }): string | null {
+  const pair = `AT+GTCELLLOCK=1,1,0,${cell.arfcn},${cell.pci}`;
+  if (form === "pair") return pair;
+  const scs = cell.scsKhz === 15 ? 0 : cell.scsKhz === 30 ? 1 : null;
+  return scs === null ? null : `${pair},${scs},${form === "coded-band" ? "50" : ""}${cell.band}`;
 }
 
-export function fibocomNrCellLockCommand(model: string | null, cell: { arfcn: number; pci: number; band: number; scsKhz: number | null }): string | null {
-  if (fibocomPairOnly(model)) return `AT+GTCELLLOCK=1,1,0,${cell.arfcn},${cell.pci}`;
-  const scs = cell.scsKhz === 15 ? 0 : cell.scsKhz === 30 ? 1 : null;
-  if (scs === null) return null;
-  return `AT+GTCELLLOCK=1,1,0,${cell.arfcn},${cell.pci},${scs},50${cell.band}`;
+/** What `AT+GTCELLLOCK?` says, and the command that writes it back (`null`: several cells, more than one command holds). */
+export interface FibocomCellLock {
+  lteCell: CellLockState;
+  nrCell: CellLockState;
+  restore: string | null;
+}
+
+/**
+ * `+GTCELLLOCK: 1,<RAT: 0 LTE, 1 NR>,<type: 0 PCI, 1 channel only>,<channel>[,<PCI>[,<scs>,<band>]]`, as the
+ * lock writes it, or `+GTCELLLOCK: 0`. `null`: an answer that names no lock setting, which is not "unlocked".
+ * The band is read in either notation: no plain NR band number is as high as the lowest coded one (`501`).
+ */
+export function parseFibocomCellLock(text: string): FibocomCellLock | null {
+  const match = /\+GTCELLLOCK:\s*(1,\s*([01]),\s*([01]),\s*(\d+)(?:,\s*(\d+)(?:,\s*(\d+),\s*(\d+))?)?)/.exec(text);
+  if (!match) {
+    return /\+GTCELLLOCK:[ \t]*0[ \t]*(?:[\r\n]|$)/.test(text) ? { lteCell: { locked: false }, nrCell: { locked: false }, restore: "AT+GTCELLLOCK=0" } : null;
+  }
+  const rat: DriverRat = match[2] === "1" ? "NR" : "LTE";
+  const cell: CellLockState = { locked: true, arfcn: intOf(match[4]), pci: match[3] === "0" && match[5] !== undefined ? pciOf(match[5], rat) : null, band: null };
+  const code = match[7];
+  if (rat === "NR" && code !== undefined) {
+    cell.band = bandOf(/^50\d/.test(code) ? code.slice(2) : code);
+    cell.scsKhz = match[6] === "0" ? 15 : match[6] === "1" ? 30 : null;
+  }
+  const restore = text.split("+GTCELLLOCK:").length === 2 ? `AT+GTCELLLOCK=${(match[1] ?? "").replace(/\s/g, "")}` : null;
+  return rat === "NR" ? { lteCell: { locked: false }, nrCell: cell, restore } : { lteCell: cell, nrCell: { locked: false }, restore };
 }
 
 /** `AT+GTACT`'s RAT selection as the modes FengSui names (the two the command is documented for). */
 export const FIBOCOM_RAT_OF_MODE: Readonly<Partial<Record<DriverNetworkMode, number>>> = { auto: 17, nr_sa: 14 };
 
 export const FIBOCOM_MODE_OF_RAT: Readonly<Record<number, DriverNetworkMode>> = { 17: "auto", 14: "nr_sa" };
+
+/**
+ * The mode an `AT+GTACT?` RAT stands for. An FM350 takes its 4G and 5G bands under RAT 20 (3G + 4G + 5G) only,
+ * so that is its automatic mode too; on the others RAT 20 stays a selection FengSui has no name for.
+ */
+export function fibocomModeOf(rat: number, model: string | null): DriverNetworkMode | null {
+  return rat === 20 && isFm350(model) ? "auto" : (FIBOCOM_MODE_OF_RAT[rat] ?? null);
+}
 
 export const FIBOCOM_MODE_LIST: ReadonlyArray<NetworkMode> = ["auto", "nr_sa"];
 
@@ -51,6 +86,7 @@ export interface FibocomAct {
 /** The same answer as a write needs it. */
 export interface FibocomActForm extends FibocomAct {
   /** The band codes as the module wrote them, so a group that is not changed goes back exactly as it was. */
+  umtsCodes: string[];
   lteCodes: string[];
   nrCodes: string[];
 }
@@ -68,6 +104,7 @@ export function parseFibocomActForm(raw: string): FibocomActForm | null {
   const [ratText, preferRatText, preferBandText, ...rest] = line.split(",").map((field) => field.trim());
   if (ratText === undefined || preferRatText === undefined || preferBandText === undefined) return null;
   if (!/^\d{1,3}$/.test(ratText) || !/^\d{0,4}$/.test(preferRatText) || !/^\d{0,4}$/.test(preferBandText)) return null;
+  const umtsCodes: string[] = [];
   const lteCodes: string[] = [];
   const nrCodes: string[] = [];
   for (const code of rest) {
@@ -75,10 +112,12 @@ export function parseFibocomActForm(raw: string): FibocomActForm | null {
     const found = fibocomBandOf(code);
     if (found?.rat === "LTE") lteCodes.push(code);
     else if (found) nrCodes.push(code);
+    // A 3G band is its plain number, 1 to 25
+    else if (/^[1-9]\d?$/.test(code) && Number(code) <= 25) umtsCodes.push(code);
   }
   const bands = (codes: string[]): number[] | "all" => (codes.length === 0 ? "all" : codes.map((code) => fibocomBandOf(code)?.band ?? 0));
   const field = (text: string): number | null => (text === "" ? null : Number.parseInt(text, 10));
-  return { rat: Number.parseInt(ratText, 10), preferRat: field(preferRatText), preferBand: field(preferBandText), lte: bands(lteCodes), nr: bands(nrCodes), lteCodes, nrCodes };
+  return { rat: Number.parseInt(ratText, 10), preferRat: field(preferRatText), preferBand: field(preferBandText), lte: bands(lteCodes), nr: bands(nrCodes), umtsCodes, lteCodes, nrCodes };
 }
 
 /** The settings of an `AT+GTACT?` answer, for showing and comparing. */
@@ -205,12 +244,15 @@ function indexedRsrq(index: number | null, rat: DriverRat): number | null {
 
 /**
  * The signal-to-noise field: NR an index in half-dB steps from −23 dB, LTE half-dB steps around 0 (−100 to
- * 100). The FM350's unit is not settled (the manual and its captures disagree), so it is left out there.
+ * 100). An FM350 has the same scales in its manual and plain dB in its captures: a value only one of the two
+ * can hold (dB run from −23 to 40) is read by that one, and any other is left out.
  */
 function indexedSinr(index: number | null, rat: DriverRat, model: string | null): number | null {
-  if (index === null || isFm350(model)) return null;
-  if (rat === "NR") return index < 0 || index > 127 ? null : sinrOf(index / 2 - 23);
-  return index < -100 || index > 100 ? null : sinrOf(index / 2);
+  if (index === null) return null;
+  const asIndex = rat === "NR" ? (index < 0 || index > 127 ? null : sinrOf(index / 2 - 23)) : index < -100 || index > 100 ? null : sinrOf(index / 2);
+  if (!isFm350(model)) return asIndex;
+  const asDb = sinrOf(index);
+  return asIndex !== null && asDb !== null ? null : (asIndex ?? asDb);
 }
 
 /** The bandwidth field: resource blocks on LTE; MHz on NR, five times that on an FM350 (`0` there: not known). */

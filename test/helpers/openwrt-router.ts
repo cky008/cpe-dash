@@ -45,8 +45,8 @@ export interface OpenwrtRouterOptions {
   noNsaReadback?: boolean;
   /**
    * A Quectel module of another line, by its own settings: `unisoc` (RM500U: `common/lte` led by a count, no
-   * `nsa_nr5g_band`, no `nr5g_disable_mode`) or `lte` (EC25: `QCFG="band"` masks, `common/lte` led by an
-   * action). Every other lock setting is an `ERROR`.
+   * `nsa_nr5g_band`, no `nr5g_disable_mode`) or `lte` (EC25: `QCFG="band"` masks, `QCFG="nwscanmode"`,
+   * `common/lte` led by an action). Every other lock setting is an `ERROR`.
    */
   quectelLine?: "unisoc" | "lte";
   /** The lists `AT+QNWPREFCFG=?` answers on a UNISOC module (left out: `ERROR`). */
@@ -99,6 +99,8 @@ export interface OpenwrtRouterState {
   lock5g: string;
   /** `AT+QCFG="band"` of a 4G module: its three masks. */
   qcfgBand: [string, string, string];
+  /** `AT+QCFG="nwscanmode"` of a 4G module: `0` automatic, `2` 3G only, `3` 4G only. */
+  scanMode: string;
   fibocomAct: string;
   fibocomCellLock: string;
   /** `none`: the module is searching (no serving cell, so the WAN is down). */
@@ -138,6 +140,7 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
     lock4g: "0",
     lock5g: "0",
     qcfgBand: ["0xbff", "0x5", "0x0"],
+    scanMode: "0",
     fibocomAct: "17,6,2,101,103,541,578",
     fibocomCellLock: "0",
     serving: "sa",
@@ -201,6 +204,12 @@ export function openwrtRouter(opts: OpenwrtRouterOptions = {}) {
       if (bands !== undefined) {
         // Every band asked for: the module lists the ones it has
         state.qcfgBand[1] = bands === "7fffffffffffffff" ? "0x1e00b0e18df" : `0x${bands}`;
+        return "OK\r\n";
+      }
+      if (cmd === 'AT+QCFG="nwscanmode"') return `+QCFG: "nwscanmode",${state.scanMode}\r\n\r\nOK\r\n`;
+      const scanMode = /^AT\+QCFG="nwscanmode",([0-8]),1$/.exec(cmd)?.[1];
+      if (scanMode !== undefined) {
+        state.scanMode = scanMode;
         return "OK\r\n";
       }
       if (cmd === 'AT+QNWLOCK="common/lte"') return `+QNWLOCK: "common/lte",${state.lock4g === "0" ? "0,0,0,0" : state.lock4g}\r\n\r\nOK\r\n`;

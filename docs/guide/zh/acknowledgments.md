@@ -245,6 +245,8 @@ order: 23
 
 感谢 [LianXia233/luci-app-fm350](https://github.com/LianXia233/luci-app-fm350)：烽燧为 OpenWrt 蜂窝模组的FM350 的频段锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
+感谢 [tcpqueue/immortalwrt-openfi6c-25.12](https://github.com/tcpqueue/immortalwrt-openfi6c-25.12)：烽燧为广和通模组的频段锁与锁 5G 小区做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
 感谢 [dr-dolomite/QManager-RM520N](https://github.com/dr-dolomite/QManager-RM520N)：烽燧为移远模组的流量计数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 感谢 [tcpqueue/quectel-rgmii-toolkit-Rust](https://github.com/tcpqueue/quectel-rgmii-toolkit-Rust)：烽燧为移远模组的流量计数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。

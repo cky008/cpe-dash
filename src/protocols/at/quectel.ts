@@ -620,6 +620,20 @@ export function qcfgBandCommand(lteMaskHex: string): string {
   return `AT+QCFG="band",0,${lteMaskHex},0`;
 }
 
+/** `<scan_mode>` of `AT+QCFG="nwscanmode"` (QCFG manual V1.6 §5.2) for the modes these modules have. */
+export const LTE_LINE_MODES: Readonly<Partial<Record<NetworkMode, number>>> = { auto: 0, lte: 3, wcdma: 2 };
+
+/** The network mode write; the `1` after the mode makes it take effect at once, not at the next start. */
+export function qcfgModeCommand(scanMode: number): string {
+  return `AT+QCFG="nwscanmode",${scanMode},1`;
+}
+
+/** `+QCFG: "nwscanmode",<scan_mode>`; `null` for a mode FengSui has no name for, or no answer. */
+export function parseQcfgMode(text: string): NetworkMode | null {
+  const value = settingLines(text, "+QCFG:", "nwscanmode")[0]?.[0];
+  return (Object.keys(LTE_LINE_MODES) as NetworkMode[]).find((mode) => String(LTE_LINE_MODES[mode]) === value) ?? null;
+}
+
 /**
  * `AT+QNWLOCK="common/lte"` on these modules: `<action>,<EARFCN>,<PCI>,<status>`, action 0 off, 1 the
  * channel, 2 the channel and the PCI. Status `1` is a change the module has not finished (an unlock waits

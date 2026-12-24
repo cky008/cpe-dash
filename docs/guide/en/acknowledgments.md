@@ -245,6 +245,8 @@ Thanks to [LianXia233/modem-pro-unified](https://github.com/LianXia233/modem-pro
 
 Thanks to [LianXia233/luci-app-fm350](https://github.com/LianXia233/luci-app-fm350): FengSui consulted the interface notes it collects when adding the FM350's band lock for OpenWrt routers with a cellular module. FengSui contains none of its code and does not depend on it.
 
+Thanks to [tcpqueue/immortalwrt-openfi6c-25.12](https://github.com/tcpqueue/immortalwrt-openfi6c-25.12): FengSui consulted the interface notes it collects when adding band locks and 5G cell locks for Fibocom modules. FengSui contains none of its code and does not depend on it.
+
 Thanks to [dr-dolomite/QManager-RM520N](https://github.com/dr-dolomite/QManager-RM520N): FengSui consulted the interface notes it collects when adding traffic counters for Quectel modules. FengSui contains none of its code and does not depend on it.
 
 Thanks to [tcpqueue/quectel-rgmii-toolkit-Rust](https://github.com/tcpqueue/quectel-rgmii-toolkit-Rust): FengSui consulted the interface notes it collects when adding traffic counters for Quectel modules. FengSui contains none of its code and does not depend on it.

@@ -565,7 +565,8 @@ describe("openwrt: telling the module's make apart", () => {
       const check = newCheck();
       await s.setBandLock({ lte: [1, 3], nr: [78], networkMode: null }, check);
       assert.equal(check.readback, "match");
-      assert.equal(state.fibocomAct, "17,6,2,101,103,5078");
+      // An FM160 takes its bands with the preferences left empty
+      assert.equal(state.fibocomAct, "17,,,101,103,5078");
     });
     assert.ok(state.executedCommands.includes("AT+CGMM"), "asked the model when ATI named no make");
     assert.ok(!state.executedCommands.some((c) => c.startsWith("AT+QNWPREFCFG") || c.startsWith("AT+QENG")), "no Quectel command went out");

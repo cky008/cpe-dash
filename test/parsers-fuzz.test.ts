@@ -2,10 +2,11 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { ucs2Hex, textOfUcs2Hex } from "../src/drivers/sms.ts";
 import { parseCfun, parseCgdcont, parseCops, parseCopsScan, parseOperatorName, parseSimPin } from "../src/protocols/at/common.ts";
-import { parseFibocomAct, parseFibocomActForm, parseFibocomCaInfo, parseFibocomCcInfo, parseFibocomSupported, parseFibocomTemp, parseFm350Temp } from "../src/protocols/at/fibocom.ts";
+import { parseFibocomAct, parseFibocomActForm, parseFibocomCaInfo, parseFibocomCcInfo, parseFibocomCellLock, parseFibocomSupported, parseFibocomTemp, parseFm350Temp } from "../src/protocols/at/fibocom.ts";
 import {
   parseLteLineCellLock,
   parseQcfgLteBands,
+  parseQcfgMode,
   parseQuectelCaInfo,
   parseQuectelCsi,
   parseQuectelDataCounter,
@@ -110,7 +111,7 @@ const AT_PARTS = [
   "\"neighbourcell inter\"", "\"LTE\"", "\"NR5G-SA\"", "\"NR5G-NSA\"", "\"WCDMA\"", "\"NOCONN\"", "\"CONNECT\"", "\"FDD\"",
   "\"TDD\"", "+QCAINFO: ", "\"PCC\"", "\"SCC\"", "\"LTE BAND 3\"", "\"NR5G BAND 78\"", "+QRSRP: ", "+QTEMP: ", "\"cpu0-a7-usr\"",
   "+QGDCNT: ", "+QGDNRCNT: ", "+QNWLOCK: ", "\"common/4g\"", "+QCSI: ", "\"lte_csi\"", "\"nr5g_csi\"", "+GTCAINFO: ", "+GTCCINFO: ",
-  "+GTACT: ", "+GTACT: (", "),(", "5078", "+MTSM: ", "+GTSENRDTEMP: ", "+QCFG: ", "\"band\"", "+QNWPREFCFG: ", "\"lte_band\"", "\"nr5g_band\"", "0x4", "9EB10",
+  "+GTACT: ", "+GTACT: (", "),(", "5078", "+MTSM: ", "+GTSENRDTEMP: ", "+QCFG: ", "\"band\"", "\"nwscanmode\"", "+GTCELLLOCK: 1,", "+QNWPREFCFG: ", "\"lte_band\"", "\"nr5g_band\"", "0x4", "9EB10",
   "+CFUN: ", "+CPIN: ", "READY", "SIM PIN", "SIM PUK", "+QPINC: ", "\"SC\"", "+CGDCONT: ", "\"IP\"", "\"IPV4V6\"",
   "\"internet\"", "+COPS: ", "(", ")", "\"Carrier-Lab\"", "\"27201\"", "+CPMS: ", "\"ME\"", "\"SM\"", "+CMGL: ", ",", ",,", "\"",
   "-", "0", "1", "2", "3", "7", "13", "142", "1850", "650000", "-85", "-140", "255", "65535", "4294967296", "99999999999999999999",
@@ -162,6 +163,8 @@ describe("parsers on router answers they were never shown", () => {
       parseFibocomCcInfo(text, "FM350-GL");
       parseFibocomActForm(text);
       parseFibocomSupported(text);
+      parseFibocomCellLock(text);
+      parseQcfgMode(text);
       parseFibocomTemp(text);
       parseFm350Temp(text);
       parseQuectelServingCell(text);

@@ -44,7 +44,7 @@ describe("openwrt records: Fibocom band codes", () => {
   });
 
   it("locks 5G bands with the module's own codes and reads them back", async () => {
-    const { state, client } = fibocom("FM160-EAU");
+    const { state, client } = fibocom("FM650-CN");
     state.fibocomAct = "17,6,3,101,103,5041,5078";
     await client.withSession(async (s) => {
       const check = newCheck();
@@ -56,7 +56,7 @@ describe("openwrt records: Fibocom band codes", () => {
   });
 
   it("keeps the 5G bands the module reported when only the 4G bands or the network mode change", async () => {
-    const { state, client } = fibocom("FM160-EAU");
+    const { state, client } = fibocom("FM650-CN");
     state.fibocomAct = "17,6,3,101,103,501,5041,5078,50258";
     await client.withSession(async (s) => {
       const lte = newCheck();
@@ -82,7 +82,7 @@ describe("openwrt records: empty fields in AT+GTACT?", () => {
   });
 
   it("writes the empty fields back empty with a band change and with a mode change", async () => {
-    const { state, client } = fibocom("FM160-EAU");
+    const { state, client } = fibocom("FM650-CN");
     state.fibocomAct = "14,6,,501,5078";
     await client.withSession(async (s) => {
       const bands = newCheck();
@@ -263,7 +263,7 @@ describe("openwrt records: EC2x, EG2x, EG9x and EM05", () => {
     const { state, client } = quectel("EC25", { quectelLine: "lte" });
     await client.withSession(async (s) => {
       await assert.rejects(s.setBandLock({ lte: [3], nr: [78], networkMode: null }, newCheck()), /4G only/);
-      await assert.rejects(s.setBandLock({ lte: [3], nr: null, networkMode: "lte" }, newCheck()), /network mode/);
+      await assert.rejects(s.setBandLock({ lte: [3], nr: null, networkMode: "nr_sa" }, newCheck()), /network mode/);
       const cell = { rat: "LTE", band: 3, arfcn: 1850, pci: 211, scsKhz: null } as const;
       await assert.rejects(async () => s.setCellLocks?.([cell, { ...cell, pci: 142 }], newCheck()), /one cell/);
       assert.deepEqual(settingWrites(state.executedCommands), []);
