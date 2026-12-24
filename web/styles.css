@@ -2670,7 +2670,7 @@ dialog::backdrop {
  */
 /* The panel is one sheet of the page's own backdrop: its title, its tabs and its cards stand on the same ground, as the dashboard's do */
 #controlsDialog > .modal-box {
-  background: var(--page-bg);
+  background: var(--page-bg, var(--color-base-100));
 }
 /* Scrolled to its end, the panel stops there: docked, the dashboard beside it does not start to move */
 .fs-rs-body {
@@ -2723,7 +2723,7 @@ dialog::backdrop {
   padding: 0;
   border: 0;
   border-left: 1px solid var(--hairline);
-  background: var(--page-bg);
+  background: var(--page-bg, var(--color-base-100));
   color: inherit;
   box-shadow: -16px 0 32px -24px oklch(0% 0 0 / 0.35);
 }

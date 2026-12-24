@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { type ChromeHandle, type Page, closeChrome, launchChrome, openPage } from "../../scripts/cdp.ts";
 import { ON_DEMAND_REFRESH_MIN_GAP_MS } from "../../src/cpe-monitor.ts";
+import { CUSTOM_THEME, THEMES } from "../../web/src/core/prefs.ts";
 import { AUTO_READ_MS, FRESH_READ_MS } from "../../web/src/core/router-groups.ts";
 import { DESKTOP, PHONE, closeDialogs, isOpen, literal, readGroup, showGroup, showLan, sidewaysOverflow, signIn, until, world } from "./console-helpers.ts";
 import { setup, step, teardown } from "./hooks.ts";
@@ -591,6 +592,37 @@ describe("the router's settings, in a browser", () => {
       await page.waitUntil(isOpen("confirmDialog"), "the unlock's confirmation, again");
       assert.deepEqual(await page.evaluate<string[]>("window.sent.filter((line) => line.includes('/api/telemetry'))"), []);
       await page.click("#confirmCancel");
+      assert.deepEqual(page.exceptions, []);
+    } finally {
+      await closeDialogs(page);
+      await d.close();
+    }
+  });
+
+  it("has the page's own backdrop in every theme, so on a phone the dashboard does not show through it", async () => {
+    const d = await world();
+    try {
+      await signIn(page, d, PHONE);
+      await showGroup(page, "cellular");
+      const colours = (): Promise<[string, string]> =>
+        page.evaluate<[string, string]>(`[getComputedStyle(document.querySelector("#controlsDialog > .modal-box")).backgroundColor, getComputedStyle(document.body).backgroundColor]`);
+      // The custom theme takes its colours from what the user picked, which this page has not
+      const themes = THEMES.filter((theme) => theme !== CUSTOM_THEME);
+      assert.equal(themes.length, THEMES.length - 1);
+      for (const theme of themes) {
+        await page.evaluate(`document.documentElement.dataset.theme = ${literal(theme)}; true`);
+        // A colour may ease over to the new theme (0.2 s at most): it counts once two readings agree
+        let [box, body] = await colours();
+        for (let reading = 0; reading < 20; reading += 1) {
+          await sleep(250);
+          const [nextBox, nextBody] = await colours();
+          const settled = nextBox === box && nextBody === body;
+          [box, body] = [nextBox, nextBody];
+          if (settled) break;
+        }
+        assert.doesNotMatch(box, /^(?:transparent|rgba\(.*,\s*0\))$/, `${theme}: the drawer has no backdrop of its own`);
+        assert.equal(box, body, theme);
+      }
       assert.deepEqual(page.exceptions, []);
     } finally {
       await closeDialogs(page);
