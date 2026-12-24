@@ -3875,7 +3875,7 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
 
   for (const combined of [true, false]) {
     it(`only a separate LTE release can keep a previously confirmed NR cell on goform (combined ${combined})`, async () => {
-      const zte = zteRouter({ hw: "1.0", model: combined ? "MC8020" : "MC801A" });
+      const zte = zteRouter({ hw: "1.0", model: combined ? "MC8512" : "MC801A" });
       const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl: zte.mock.fetchImpl });
       const { monitor, controls } = fx.core;
       try {

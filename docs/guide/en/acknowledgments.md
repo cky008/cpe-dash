@@ -42,6 +42,30 @@ Thanks to [zhovner/mf823-pro](https://github.com/zhovner/mf823-pro): FengSui con
 
 Thanks to [Damecek/zte-mce888-ultra-daemon](https://github.com/Damecek/zte-mce888-ultra-daemon): FengSui consulted the interface notes it collects when adding connected devices for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
 
+Thanks to [j0sp0r/ZTE-MC801-change-DNS](https://github.com/j0sp0r/ZTE-MC801-change-DNS): FengSui consulted the interface notes it collects when adding the write signature and the 5G band lock read-back for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [PlayFaster/ha-zte-router-5g-monitor](https://github.com/PlayFaster/ha-zte-router-5g-monitor): FengSui consulted the interface notes it collects when adding the write signature, the MC888 Pro's readings and secondary carriers for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [ghal/MU5001-unlocker](https://github.com/ghal/MU5001-unlocker): FengSui consulted the interface notes it collects when adding the write signature for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [altmeme/Zte-Mc8020-js](https://github.com/altmeme/Zte-Mc8020-js): FengSui consulted the interface notes it collects when adding the MC8020's band and cell locks for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [ITOTI-Y/f50-cell](https://github.com/ITOTI-Y/f50-cell): FengSui consulted the interface notes it collects when adding the F50's cell lock for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [zhiquanchi/u30pro-panel](https://github.com/zhiquanchi/u30pro-panel): FengSui consulted the interface notes it collects when adding the U30 Pro's signal readings for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [Asunano/UFI-AXIS](https://github.com/Asunano/UFI-AXIS): FengSui consulted the interface notes it collects when adding band locks on the F50 family for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [SaikoC9/MatchiTOOL](https://github.com/SaikoC9/MatchiTOOL): FengSui consulted the interface notes it collects when adding band and cell locks on the F50 family for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [huyin324/F50_Pro_Monitor](https://github.com/huyin324/F50_Pro_Monitor): FengSui consulted the interface notes it collects when adding the F50 Pro's signal readings for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [r3zound/ZTE-V50-MU3351-Linux](https://github.com/r3zound/ZTE-V50-MU3351-Linux): FengSui consulted the interface notes it collects when adding recognising the V50 for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [nieaowei/F50App](https://github.com/nieaowei/F50App): FengSui consulted the interface notes it collects when adding the list of locked cells on the F50 family for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [ossianericson/netsentinel](https://github.com/ossianericson/netsentinel): FengSui consulted the interface notes it collects when adding secondary carriers for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
 FengSui used the zWRT band and neighbor interface records from [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng).
 
 [CPEPanel](https://github.com/academic-cat95/CPEPanel) documents the order of the PCI and channel in the ZTE G5 series’ list of nearby 5G cells.

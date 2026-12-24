@@ -72,11 +72,16 @@ const DEMO_CSP =
 // bring them to 336.3 KiB and 673.0 KiB; the owner allowed the caps to rise
 // where it is needed, so they were 340 KiB and 676 KiB. Reading old history
 // from disk and the page that reloads by itself after an upgrade bring them to
-// 337.7 KiB and 677.0 KiB: the console's cap stays and the demo's is 684 KiB.
+// 337.7 KiB and 677.0 KiB: the console's cap stays and the demo's was 684 KiB.
+// Going through the public records of other brands' routers again adds driver
+// code, which the demo carries and the console does not: ZTE's goform records
+// bring the demo to 685.3 KiB, and the written forms tried in turn on ZTE and
+// Huawei routers bring it to 695.4 KiB at the end of that series, so the
+// demo's cap is 700 KiB. The console stays at 338.8 KiB under its 340.
 // These are the sizes CI measures, with the zlib a Node from nodejs.org carries.
 // A Node linked against the system's zlib (Homebrew's is) reports about 2 KiB
 // and 4 KiB less. Keep counting all lazy code.
-const GZIP_BUDGET_BYTES = (DEMO ? 684 : 340) * 1024;
+const GZIP_BUDGET_BYTES = (DEMO ? 700 : 340) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {

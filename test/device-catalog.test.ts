@@ -7,6 +7,7 @@ import {
   MODEL_FACTS,
   HUAWEI_LTE_ON_LOCK_FREQ_MODELS,
   ZTE_DEVELOPER_OPTION_MODELS,
+  ZTE_F50_MODELS,
   catalogMatches,
   deviceSupportRow,
   displayName,
@@ -285,9 +286,14 @@ describe("the supported devices guide page", () => {
     assert.deepEqual(huawei.filter((name) => lteOnLockFreq(name)).sort(), [...HUAWEI_LTE_ON_LOCK_FREQ_MODELS].sort());
     assert.ok(MODEL_FACTS.some((fact) => fact.family === "huawei" && fact.models === HUAWEI_LTE_ON_LOCK_FREQ_MODELS && fact.features.includes("bandLock")));
     // ZTE: the goform models that open their developer options are the driver's branches 2 and 3
-    for (const name of ZTE_DEVELOPER_OPTION_MODELS.filter((n) => !n.startsWith("F50") && n !== "MF79U")) assert.ok([2, 3].includes(zteBranch({ hardwareVersion: "", modelName: name })), name);
+    for (const name of ZTE_DEVELOPER_OPTION_MODELS) assert.ok([2, 3].includes(zteBranch({ hardwareVersion: "", modelName: name })), name);
     assert.deepEqual([marksOf(zh, "zte", "MC8020")?.[4], marksOf(zh, "zte", "MC8020")?.[5], marksOf(zh, "zte", "MC801A")?.[4]], ["△", "△", "?"]);
-    assert.match(zh, /- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC8830、F50 Pro、F50 和 MF79U）。/);
+    assert.match(zh, /- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020 和 MC8830）。/);
+    // The F50 family opens none, and its cell lock is on record as working without a restart
+    for (const name of ZTE_F50_MODELS) assert.equal(zteBranch({ hardwareVersion: "", modelName: name }), 5, name);
+    assert.deepEqual([marksOf(zh, "zte", "F50")?.[4], marksOf(zh, "zte", "F50")?.[5]], ["?", "?"]);
+    assert.match(zh, /- 例外：这几款锁小区可能马上生效[^\n]*（U30 Air、F50 Pro 和 F50）。/);
+    assert.match(en, /- Exception: on these a cell lock can take effect at once[^\n]*\(U30 Air, F50 Pro and F50\)\./);
     // zWRT locks 5G cells only; NRadio's 5G bands hang on the module; OpenWrt reboots the module; Fibocom's modes
     assert.equal(marksOf(en, "zte", "G5TS (MC8520)")?.[5], "△");
     assert.equal(marksOf(en, "zte", "U60 Pro (MU5250)")?.[5], "?", "a fact of one model only");

@@ -275,12 +275,12 @@ order: 2
 | U50S | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U50S) |
 | U30 Air | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U30+Air) |
 | U10S Pro | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U10S+Pro) |
-| F50 Pro | 随身路由器 | goform | ? | ? | ? | ? | △ | △ | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F50+Pro) |
-| F50 | 随身路由器 | goform | ? | ? | ? | ? | △ | △ | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F50) |
+| F50 Pro | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F50+Pro) |
+| F50 | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F50) |
 | MF971R | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF971R) |
 | MF935 | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF935) |
 | MF920U | 随身路由器 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | ? | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF920U) |
-| MF79U | USB 上网卡 | goform | ? | ? | ? | ? | △ | △ | ? | ? |  |  | — | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF79U) |
+| MF79U | USB 上网卡 | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF79U) |
 | MF297D | 室内 CPE | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF297D) |
 | MF289F | 室内 CPE | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF289F) |
 | MF286 | 室内 CPE | goform | ? | ? | ? | ? | ? | ? | ? | ? |  |  | — | ? |  | ? | △ | ? |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MF286) |
@@ -301,7 +301,8 @@ order: 2
 - — 「电池」：只有随身路由器有电池（G5 Ultra (MC8530)、G5 Ultra (MC8531)、G5 Pro (MC8512)、G5TS (MC8520)、G5F、MC888D、MC8510、G5C、G5B、MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC801A、MC801A1、MC801、MC889 Pro、MC889A Pro、MC889、MC7010、MC7010D、MC8830、MF79U、MF297D、MF289F、MF286、MF286A、MF286C、MF286D、MF286R、MF283+、MF283U 和 MF253S）。
 - △ 「锁小区」：4G 小区可能锁不上：有项目实测它的接口不接受 4G 小区锁定；5G 小区可以锁（G5TS (MC8520)）。
 - 锁小区要重启路由器后才生效，解除也一样；烽燧不会替你重启，所以重启前读回的是设置，断网保护自动解除小区锁后也要等重启才能生效（MC8510、G5C、G5B、MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC801A、MC801A1、MC801、MC889 Pro、MC889A Pro、MC889、MC7010、MC7010D、MC8830、MU5001、MU5001A、MU5001U、MU5002、MU510、U50、U50S、U30 Air、U10S Pro、F50 Pro、F50、MF971R、MF935、MF920U、MF79U、MF297D、MF289F、MF286、MF286A、MF286C、MF286D、MF286R、MF283+、MF283U 和 MF253S）。
-- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC8830、F50 Pro、F50 和 MF79U）。
+- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020 和 MC8830）。
+- 例外：这几款锁小区可能马上生效；没生效时，切换一次网络制式或重启路由器再看（U30 Air、F50 Pro 和 F50）。
 
 <a id="brand-pinsu"></a>
 

@@ -121,10 +121,13 @@ const XHR: Readonly<Record<string, string>> = { "X-Requested-With": "XMLHttpRequ
 
 /**
  * How a firmware writes band and cell locks: `1` the standard goform (MC801A, MC7010, MU5001), `2`
- * the MC888 / MC8830 merge, `3` the MC8020 / `3351` legacy, `4` the MC8512 / U60 Pro forms (the LTE
- * mask bare, without `0x`, and the NR bands as a comma list).
+ * the MC888 / MC8830 merge, `3` the MC8020 (its page writes the standard forms; it has none for a 5G
+ * cell, which keeps the older `CELL_LOCK`), `4` the MC8512 / U60 Pro forms (the LTE
+ * mask bare, without `0x`, and the NR bands as a comma list), `5` the F50 / F50 Pro / V50 / U30 pocket
+ * routers: the command names of `4`, but the LTE bands as a decimal list, never a mask (B1 + B3 is
+ * `1,3`; as a mask it would be `5`, which such a router can take for band 5).
  */
-export type ZteBranch = 1 | 2 | 3 | 4;
+export type ZteBranch = 1 | 2 | 3 | 4 | 5;
 
 export interface ZteVersion {
   modelName: string;
@@ -133,17 +136,27 @@ export interface ZteVersion {
   crVersion: string;
 }
 
+/** The platform names of the F50 (`MU300`), V50 (`MU3351`), F50 Pro (`MU3356`) and U30 Pro (`MU5358`), or the product names. */
+const F50_FAMILY = /MU(?:300|3351|3356|5358)(?!\d)|(?:^|[^A-Z0-9])(?:F50|V50|U30)(?!\d)/i;
+
 /**
- * The generation goes by the hardware version and the model name alone. One protocol note also
+ * The generation goes by the hardware version and the model name; the F50 family also by its firmware
+ * names, which carry the product (`F50_…`, `U30Pro…`). One protocol note also
  * sends a `cr_version` containing `V1.0.0` or `HW1.0` to branch 4, but version strings of the
  * standard generation carry the same marks, so that rule would move an MC801A off the forms it takes.
  */
-export function zteBranch(version: Pick<ZteVersion, "hardwareVersion" | "modelName">): ZteBranch {
+export function zteBranch(version: Pick<ZteVersion, "hardwareVersion" | "modelName"> & Partial<ZteVersion>): ZteBranch {
   const hw = `${version.hardwareVersion} ${version.modelName}`;
-  if (hw.includes("8020") || hw.includes("3351")) return 3;
+  if (F50_FAMILY.test(`${hw} ${version.waInnerVersion ?? ""} ${version.crVersion ?? ""}`) || hw.includes("3351")) return 5;
+  if (hw.includes("8020")) return 3;
   if (hw.includes("888") || hw.includes("MC8830")) return 2;
   if (hw.includes("MC8512") || hw.includes("U60Pro") || hw.includes("MU5250")) return 4;
   return 1;
+}
+
+/** The routers whose developer options are opened before a lock write (`#ensureDeveloperMode`). */
+function wantsDeveloperMode(version: Pick<ZteVersion, "hardwareVersion" | "modelName">): boolean {
+  return ["8020", "3351", "888", "MC8830"].some((mark) => `${version.hardwareVersion} ${version.modelName}`.includes(mark));
 }
 
 /** `sha256-ld`: double SHA-256 with the login nonce; `sha256`: one SHA-256; `base64`: the oldest pages. */
@@ -177,8 +190,10 @@ export function zteLoginPassword(method: ZteLoginMethod, password: string): stri
   return Buffer.from(password, "utf8").toString("base64");
 }
 
-/** `AD` of a write: SHA-256 (uppercase) on SHA-256 logins, MD5 (lowercase) on the older ones. */
-export function zteActionDigest(hash: "sha256" | "md5", version: Pick<ZteVersion, "waInnerVersion" | "crVersion">, rd: string): string {
+export type ZteDigest = "sha256" | "md5";
+
+/** `AD` of a write: SHA-256 (uppercase) or MD5 (lowercase), whichever the router's page signs with (`zteDigestOf`). */
+export function zteActionDigest(hash: ZteDigest, version: Pick<ZteVersion, "waInnerVersion" | "crVersion">, rd: string): string {
   const seed = `${version.waInnerVersion}${version.crVersion}`;
   return hash === "sha256" ? sha256Hex(`${sha256Hex(seed, true)}${rd}`, true) : md5Hex(`${md5Hex(seed)}${rd}`);
 }
@@ -208,6 +223,60 @@ export function zteLoginMethodOf(ld: string | null, configJs: string | null): Zt
   if (value === "2") return null;
   if (value === "1") return { kind: "sha256" };
   return value === "0" ? { kind: "base64" } : null;
+}
+
+/** The page script that signs the router's own writes; served to anyone, before a login. */
+const SERVICE_JS = "/js/service.js";
+/** The names the pages give their digest functions. `cookWithRequest` is SHA-256 under another name. */
+const PAGE_DIGESTS: ReadonlyMap<string, ZteDigest> = new Map([["hex_md5", "md5"], ["SHA256", "sha256"], ["cookWithRequest", "sha256"]]);
+const DIGEST_CALL = /([A-Za-z_$][\w$]{0,31})\(\s*$/;
+
+/**
+ * The digest the router's page signs its writes with, read from the script itself: it hashes
+ * `rd0+rd1` (the two version texts), asks for `RD`, and hashes the two together. The login does not
+ * tell: routers with the same `LD` login sign with MD5 (MC7010, MC801A) or SHA-256 (MC888 Pro).
+ * `null` when the script does not show it, or shows more than one: the caller keeps its own choice.
+ */
+export function zteDigestOf(serviceJs: string): ZteDigest | null {
+  let found: ZteDigest | null = null;
+  let at = serviceJs.indexOf("rd0");
+  for (let seen = 0; at >= 0 && seen < 32; seen++, at = serviceJs.indexOf("rd0", at + 3)) {
+    // Each place in bounded slices: the call before it, and what the page does next
+    const first = DIGEST_CALL.exec(serviceJs.slice(Math.max(0, at - 40), at))?.[1];
+    const next = serviceJs.slice(at, at + 240);
+    if (first === undefined || !/^rd0\s*\+\s*rd1\s*\)/.test(next)) continue;
+    const nonce = /["']?nv["']?\s*:\s*["']RD["']/.exec(next);
+    if (!nonce) continue;
+    const second = /([A-Za-z_$][\w$]{0,31})\(\s*[\w$]{1,32}\s*\+\s*[\w$]{1,32}\s*\)/.exec(next.slice(nonce.index))?.[1];
+    const digest = second === first ? PAGE_DIGESTS.get(first) : undefined;
+    if (digest === undefined || (found !== null && found !== digest)) return null;
+    found = digest;
+  }
+  return found;
+}
+
+/** The script is large and does not change with the firmware running: read once per router and firmware. */
+let pageDigest: { key: string; digest: ZteDigest | null; retryAt: number | null } | null = null;
+/** After a read that failed on the way, the sessions of the next minute go on without it. */
+const PAGE_DIGEST_RETRY_MS = 60_000;
+const PAGE_DIGEST_TIMEOUT_MS = 3000;
+
+async function ztePageDigest(http: LanHttp, version: ZteVersion): Promise<ZteDigest | null> {
+  const key = [http.origin, version.modelName, version.hardwareVersion, version.waInnerVersion, version.crVersion].join("\n");
+  if (pageDigest?.key === key && (pageDigest.retryAt === null || Date.now() < pageDigest.retryAt)) return pageDigest.digest;
+  let digest: ZteDigest | null = null;
+  let retryAt: number | null = null;
+  try {
+    const res = await http.request({ method: "GET", path: SERVICE_JS, referer: REFERER, timeoutMs: PAGE_DIGEST_TIMEOUT_MS });
+    if (res.status === 200) digest = zteDigestOf(res.text);
+    else if (res.status >= 500) retryAt = Date.now() + PAGE_DIGEST_RETRY_MS;
+  } catch (err) {
+    // A session cut short ends here, before the password; anything else leaves the choice as it was
+    if (http.cut.aborted) throw err;
+    retryAt = Date.now() + PAGE_DIGEST_RETRY_MS;
+  }
+  pageDigest = { key, digest, retryAt };
+  return digest;
 }
 
 async function getCmd(http: LanHttp, keys: ReadonlyArray<string>, multi = true, at: ZteEndpoints = GOFORM): Promise<Record<string, unknown>> {
@@ -351,6 +420,45 @@ export const ZTE_TELEMETRY_KEYS: ReadonlyArray<string> = [
 ];
 
 /**
+ * The MC888 Pro answers the names above empty and fills these: usual name on the left, its own on the
+ * right. `network_rssi` and `network_sinr` stay out: they describe whichever radio serves, and the
+ * first comes without its sign.
+ */
+const PREFIXED_KEYS: ReadonlyArray<readonly [string, string]> = [
+  ["lte_rsrp", "network_lte_rsrp"],
+  ["Z_PCI", "network_Z_PCI"],
+  ["ZCELLINFO_band", "network_ZCELLINFO_band"],
+  ["Z_dl_earfcn", "network_Z_dl_earfcn"],
+  ["lte_ca_pcell_band", "network_lte_ca_pcell_band"],
+  ["lte_ca_pcell_bandwidth", "network_lte_ca_pcell_bandwidth"],
+  ["lte_ca_pcell_arfcn", "network_lte_ca_pcell_arfcn"],
+  ["Z5g_PCI", "network_Z5g_PCI"],
+  ["Z5g_CELL_ID", "network_Z5g_CELL_ID"],
+  ["Z5g_CELLINFO_band", "network_Z5g_CELLINFO_band"],
+  ["Z5g_dlEarfcn", "network_Z5g_dlEarfcn"],
+  ["Z5g_rsrp", "network_Z5g_rsrp"],
+];
+/** The serving cell's identity, on whichever radio that is. */
+const PREFIXED_CELL_ID = "network_cell_id";
+
+/** None of the names that place a 4G or a 5G cell has a value, on a router that is not without service. */
+function needsPrefixedNames(raw: Record<string, unknown>): boolean {
+  if (servingModeOf(raw["network_type"]) === "NONE") return false;
+  return ["lte_rsrp", "lte_pci", "Z_PCI", "cell_id", "nr5g_pci", "Z5g_PCI", "nr5g_cell_id"].every((key) => textOf(raw[key]) === null);
+}
+
+/** `raw` with its empty names filled from the prefixed ones; a name that has a value keeps it. */
+export function withPrefixedNames(raw: Record<string, unknown>, prefixed: Record<string, unknown>): Record<string, unknown> {
+  const out = { ...raw };
+  const fill = (key: string, value: unknown): void => {
+    if (textOf(out[key]) === null && textOf(value) !== null) out[key] = value;
+  };
+  for (const [key, name] of PREFIXED_KEYS) fill(key, prefixed[name]);
+  fill(servingModeOf(raw["network_type"]) === "SA" ? "nr5g_cell_id" : "cell_id", prefixed[PREFIXED_CELL_ID]);
+  return out;
+}
+
+/**
  * The router's own status, read in the poll's session with a second request so the telemetry read
  * above stays as it was: battery, SIM card, roaming, data plan, firmware update, Wi-Fi, the device's
  * and the card's identifiers, more temperature sensors, 3G and the second codeword's readings.
@@ -459,23 +567,62 @@ function connectedOf(value: unknown): boolean | null {
   return text.endsWith("connected") ? true : null;
 }
 
-/** One telemetry read (`ZTE_TELEMETRY_KEYS`) in FengSui's shape. */
-export function parseZteGoformTelemetry(raw: Record<string, unknown>): DriverTelemetry {
-  const info = isPlainObject(raw["network_information"]) ? raw["network_information"] : {};
+/** The secondary cells' signal, in the order of `lte_multi_ca_scell_info`: RSRP, RSRQ, SINR, RSSI, then two unknown fields. */
+const SCELL_SIGNALS = "lte_multi_ca_scell_sig_info";
+
+/** `cells` with their signal: only when every listed cell was read and has its row, as nothing but the order pairs them. */
+function withScellSignals(cells: DriverCarrier[], listed: number, value: unknown): DriverCarrier[] {
+  const rows = rowsOf(value);
+  if (cells.length !== listed || rows.length !== listed) return cells;
+  return cells.map((carrier, at) => {
+    const row = rows[at] ?? [];
+    // -44 is what the firmware writes for a cell it has not measured
+    if (Number(row[0]) === -44) return carrier;
+    return { ...carrier, rsrpDbm: rsrpOf(row[0]), rsrqDb: rsrqOf(row[1]), sinrDb: sinrOf(row[2]), rssiDbm: rssiOf(row[3]) };
+  });
+}
+
+/** `network_information` as an object: nested as it is, or as JSON text (`null`: neither). */
+function zteNetworkInformation(value: unknown): Record<string, unknown> | null {
+  if (isPlainObject(value)) return value;
+  const parsed = jsonTextOf(value);
+  return isPlainObject(parsed) ? parsed : null;
+}
+
+/** A value some firmware hands over as JSON text (`null`: not text, or not JSON). */
+function jsonTextOf(value: unknown): unknown {
+  if (typeof value !== "string" || !/^\s*[[{]/.test(value)) return null;
+  try {
+    return parseJsonText(value, "goform value");
+  } catch {
+    return null;
+  }
+}
+
+/** One telemetry read (`ZTE_TELEMETRY_KEYS`) in FengSui's shape; `branch` 5 reads the F50 family's own block first. */
+export function parseZteGoformTelemetry(raw: Record<string, unknown>, branch: ZteBranch = 1): DriverTelemetry {
+  const block = raw["network_information"];
+  const info = (isPlainObject(block) ? block : branch === 5 ? zteNetworkInformation(block) : null) ?? {};
   const v = (key: string): unknown => raw[key];
   const i = (key: string): unknown => fieldOf(info, key);
+  // The F50 family's block is decimal and the part that is filled: it comes before the names of the older routers
+  const f50 = branch === 5;
+  const own = <T>(read: (value: unknown) => T | null, key: string): T | null => (f50 ? read(i(key)) : null);
+  const channel = (rat: "LTE" | "NR") => (x: unknown): number | null => arfcnOf(x, rat);
+  const pci = (rat: "LTE" | "NR") => (x: unknown): number | null => pciOf(x, rat, 10);
+  const identity = (x: unknown): string | null => identityOf(x, 10);
   const mode = servingModeOf(v("network_type")) ?? servingModeOf(i("network_type"));
 
   const lte: DriverCell = {
     ...emptyCell(),
-    band: firstOf(bandOf, v("wan_active_band"), v("lte_ca_pcell_band"), v("ZCELLINFO_band"), i("Lte_bands")),
-    arfcn: firstOf((x) => arfcnOf(x, "LTE"), v("wan_active_channel"), v("lte_ca_pcell_arfcn"), v("Z_dl_earfcn"), i("Lte_fcn")),
-    pci: firstOf((x) => pciOf(x, "LTE", 16), v("lte_pci"), v("Z_PCI"), i("Lte_pci")),
-    cellId: firstOf((x) => identityOf(x, 16), v("cell_id"), i("Lte_cell_id")),
+    band: own(bandOf, "Lte_bands") ?? firstOf(bandOf, v("wan_active_band"), v("lte_ca_pcell_band"), v("ZCELLINFO_band"), i("Lte_bands")),
+    arfcn: own(channel("LTE"), "Lte_fcn") ?? firstOf((x) => arfcnOf(x, "LTE"), v("wan_active_channel"), v("lte_ca_pcell_arfcn"), v("Z_dl_earfcn"), i("Lte_fcn")),
+    pci: own(pci("LTE"), "Lte_pci") ?? firstOf((x) => pciOf(x, "LTE", 16), v("lte_pci"), v("Z_PCI"), f50 ? null : i("Lte_pci")),
+    cellId: own(identity, "Lte_cell_id") ?? firstOf((x) => identityOf(x, 16), v("cell_id"), f50 ? null : i("Lte_cell_id")),
     tac: firstOf((x) => identityOf(x, 16), v("lac_code"), i("lte_tac")),
-    rsrpDbm: firstOf(rsrpOf, v("lte_rsrp"), i("lte_rsrp")),
-    rsrqDb: firstOf(rsrqOf, v("lte_rsrq"), i("lte_rsrq")),
-    sinrDb: firstOf(sinrOf, v("lte_snr"), v("sinr"), i("Lte_snr")),
+    rsrpDbm: own(rsrpOf, "lte_rsrp") ?? firstOf(rsrpOf, v("lte_rsrp"), i("lte_rsrp")),
+    rsrqDb: own(rsrqOf, "lte_rsrq") ?? firstOf(rsrqOf, v("lte_rsrq"), i("lte_rsrq")),
+    sinrDb: own(sinrOf, "Lte_snr") ?? firstOf(sinrOf, v("lte_snr"), v("sinr"), i("Lte_snr")),
     rssiDbm: firstOf(rssiOf, v("lte_rssi"), v("rssi")),
     bandwidthMhz: mhzOf(v("lte_ca_pcell_bandwidth")),
     mimoLayers: smallIntOf(v("lte_rank"), 8),
@@ -486,14 +633,14 @@ export function parseZteGoformTelemetry(raw: Record<string, unknown>): DriverTel
   };
   const nr: DriverCell = {
     ...emptyCell(),
-    band: firstOf(bandOf, v("nr5g_action_band"), v("nr5g_action_nsa_band"), v("Z5g_CELLINFO_band"), i("Nr_bands")),
-    arfcn: firstOf((x) => arfcnOf(x, "NR"), v("nr5g_action_channel"), v("Z5g_dlEarfcn"), v("nr_ca_pcell_freq"), i("Nr_fcn")),
-    pci: firstOf((x) => pciOf(x, "NR", 16), v("nr5g_pci"), v("Z5g_PCI"), i("Nr_pci")),
-    cellId: firstOf((x) => identityOf(x, 16), v("nr5g_cell_id"), v("Z5g_CELL_ID"), i("Nr_cell_id")),
+    band: own(bandOf, "Nr_bands") ?? firstOf(bandOf, v("nr5g_action_band"), v("nr5g_action_nsa_band"), v("Z5g_CELLINFO_band"), i("Nr_bands")),
+    arfcn: own(channel("NR"), "Nr_fcn") ?? firstOf((x) => arfcnOf(x, "NR"), v("nr5g_action_channel"), v("Z5g_dlEarfcn"), v("nr_ca_pcell_freq"), i("Nr_fcn")),
+    pci: own(pci("NR"), "Nr_pci") ?? firstOf((x) => pciOf(x, "NR", 16), v("nr5g_pci"), v("Z5g_PCI"), f50 ? null : i("Nr_pci")),
+    cellId: own(identity, "Nr_cell_id") ?? firstOf((x) => identityOf(x, 16), v("nr5g_cell_id"), v("Z5g_CELL_ID"), f50 ? null : i("Nr_cell_id")),
     tac: firstOf((x) => identityOf(x, "auto"), i("nr_tac"), v("Z5g_tac")),
-    rsrpDbm: firstOf(rsrpOf, v("Z5g_rsrp"), i("nr_rsrp")),
-    rsrqDb: firstOf(rsrqOf, v("Z5g_rsrq"), i("nr_rsrq")),
-    sinrDb: firstOf(sinrOf, v("Z5g_SINR"), v("Z5g_snr"), i("Nr_snr")),
+    rsrpDbm: own(rsrpOf, "nr_rsrp") ?? firstOf(rsrpOf, v("Z5g_rsrp"), i("nr_rsrp")),
+    rsrqDb: own(rsrqOf, "nr_rsrq") ?? firstOf(rsrqOf, v("Z5g_rsrq"), i("nr_rsrq")),
+    sinrDb: own(sinrOf, "Nr_snr") ?? firstOf(sinrOf, v("Z5g_SINR"), v("Z5g_snr"), i("Nr_snr")),
     bandwidthMhz: mhzOf(v("nr5g_dl_bandwidth")),
     mimoLayers: smallIntOf(v("nr_rank"), 8),
     cqi: smallIntOf(v("nr_cqi0"), 15),
@@ -507,19 +654,20 @@ export function parseZteGoformTelemetry(raw: Record<string, unknown>): DriverTel
 
   const caOn = textOf(v("wan_lte_ca"))?.toLowerCase();
   const carriers: DriverCarrier[] = [];
-  if (caOn !== "ca_deactivated") {
+  // `ca_deactivated` is seen with secondary cells configured, listed and measured (MC889, MC888 Pro), so it
+  // drops none. Only where no 4G cell serves is such a list taken for a leftover
+  if (caOn !== "ca_deactivated" || lteActive) {
     // Two layouts in the field: idx,pci,band,earfcn,dl_bw,ul_bw and idx,pci,state,band,earfcn,dl_bw
-    carriers.push(
-      ...carriersFromRows(
-        "LTE",
-        v("lte_multi_ca_scell_info"),
-        [
-          { pci: 1, band: 2, arfcn: 3, bandwidth: 4 },
-          { pci: 1, band: 3, arfcn: 4, bandwidth: 5 },
-        ],
-        10
-      )
+    const cells = carriersFromRows(
+      "LTE",
+      v("lte_multi_ca_scell_info"),
+      [
+        { pci: 1, band: 2, arfcn: 3, bandwidth: 4 },
+        { pci: 1, band: 3, arfcn: 4, bandwidth: 5 },
+      ],
+      10
     );
+    carriers.push(...withScellSignals(cells, rowsOf(v("lte_multi_ca_scell_info")).length, v(SCELL_SIGNALS)));
   }
   carriers.push(
     ...carriersFromRows(
@@ -745,8 +893,25 @@ function neighbourRow(row: string[]): DriverNeighbour | null {
   return null;
 }
 
+/**
+ * A row of `ngbr_cell_info`: the MC888 Ultra lists channel, PCI, RSRQ, RSRP and RSSI, the serving cell
+ * among them. A row that does not fit this order is read the other way.
+ */
+function ngbrCellRow(row: string[], serving: { arfcn: number; pci: number } | null): DriverNeighbour | null {
+  if (row.length !== 5 || rsrqOf(row[2]) === null || rsrpOf(row[3]) === null) return neighbourRow(row);
+  const rat = ratOfChannel(arfcnOf(row[0], "NR"));
+  const cell = rat ? neighbourOf(rat, { arfcn: row[0], pci: row[1], rsrq: row[2], rsrp: row[3], rssi: row[4] }, 10) : null;
+  return cell?.rat === "LTE" && serving !== null && cell.arfcn === serving.arfcn && cell.pci === serving.pci ? null : cell;
+}
+
+/** What names the 4G serving cell, to leave it out of a list that includes it. */
+const SERVING_KEYS = ["lte_pci", "Z_PCI", "wan_active_channel", "lte_ca_pcell_arfcn", "Z_dl_earfcn"] as const;
+
 /** Nearby cells from whichever list the firmware fills (`null`: it names none). */
 export function parseZteNeighbours(raw: Record<string, unknown>): DriverNeighbour[] | null {
+  const servingPci = firstOf((x) => pciOf(x, "LTE", 16), raw["lte_pci"], raw["Z_PCI"]);
+  const servingArfcn = firstOf((x) => arfcnOf(x, "LTE"), raw["wan_active_channel"], raw["lte_ca_pcell_arfcn"], raw["Z_dl_earfcn"]);
+  const serving = servingPci !== null && servingArfcn !== null ? { arfcn: servingArfcn, pci: servingPci } : null;
   let seen = false;
   const out: DriverNeighbour[] = [];
   for (const key of NEIGHBOUR_KEYS) {
@@ -765,12 +930,37 @@ export function parseZteNeighbours(raw: Record<string, unknown>): DriverNeighbou
     } else if (typeof value === "string") {
       seen = true;
       for (const row of rowsOf(value)) {
-        const cell = neighbourRow(row);
+        const cell = key === "ngbr_cell_info" ? ngbrCellRow(row, serving) : neighbourRow(row);
         if (cell) out.push(cell);
       }
     }
   }
   return seen ? out : null;
+}
+
+/** The F50 family's band lock, a decimal list for both radios: empty, `0` or `all` is no lock. */
+function f50BandsOf(value: unknown, all: ReadonlyArray<number>): number[] | "all" | null {
+  if (typeof value !== "string" && typeof value !== "number") return null;
+  const text = textOf(value);
+  return text === null || /^(?:0|all)$/i.test(text) ? "all" : bandLockOf(maskOrListToBands(text), all);
+}
+
+/**
+ * The cells the F50 family holds locked, one entry of `rat` / `pci` / `earfcn` each: locks add up
+ * until all are released. An empty list is no lock; a firmware without the list leaves both unread.
+ */
+function f50CellOf(raw: Record<string, unknown>, rat: "LTE" | "NR"): CellLockState | null {
+  const value = raw["locked_cell_info"];
+  const list = Array.isArray(value) ? value : jsonTextOf(value);
+  if (!Array.isArray(list)) return null;
+  const rows = list.slice(0, 64).map((row) => (isPlainObject(row) ? row : {}));
+  // An entry that names no radio could be on either: neither side is known to be free
+  if (rows.some((row) => ratOf(fieldOf(row, "rat")) === null)) return null;
+  const [first, ...others] = rows
+    .filter((row) => ratOf(fieldOf(row, "rat")) === rat)
+    .map((row) => ({ arfcn: arfcnOf(fieldOf(row, "earfcn"), rat), pci: pciOf(fieldOf(row, "pci"), rat, 10) }));
+  if (!first) return { locked: false };
+  return { locked: true, ...first, band: null, ...(others.length > 0 ? { others } : {}) };
 }
 
 /**
@@ -779,6 +969,7 @@ export function parseZteNeighbours(raw: Record<string, unknown>): DriverNeighbou
  * there, and a list only when it is not one; elsewhere a value without `0x` or a letter is a list.
  */
 function lteLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | "all" | null {
+  if (branch === 5) return f50BandsOf(raw["lte_band_lock"], ZTE_LTE_ALL_BANDS);
   const text = textOf(raw["lte_band_lock"]);
   if (text === null) return null;
   const bands = branch === 4 ? (hexToBands(text) ?? listToBands(text)) : /^0x/i.test(text) || /[a-f]/i.test(text) ? hexToBands(text) : listToBands(text);
@@ -786,10 +977,28 @@ function lteLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | 
 }
 
 /** The key each branch writes its NR band lock to (`zteNrBandForm`): read back first on that branch. */
-const NR_LOCK_KEY: Readonly<Record<ZteBranch, string>> = { 1: "nr5g_band_mask", 2: "Z5g_lockband_no_format_mask", 3: "Z5g_lockband_mask", 4: "nr_band_lock" };
+const NR_LOCK_KEY: Readonly<Record<ZteBranch, string>> = { 1: "nr5g_band_mask", 2: "Z5g_lockband_no_format_mask", 3: "nr5g_band_mask", 4: "nr_band_lock", 5: "nr_band_lock" };
 const NR_LOCK_KEYS = ["nr5g_band_mask", "Z5g_lockband_no_format_mask", "Z5g_lockband_mask", "nr_band_lock", "nr5g_sa_band_lock", "Z5g_lockband_sa_mask"];
 
+/** The 5G bands for use beside a 4G anchor, which a router can limit apart from the standalone ones. */
+const NSA_LOCK_KEYS = ["nr5g_nsa_band_lock", "Z5g_lockband_nsa_mask"] as const;
+
+/**
+ * The 5G band lock from both sets of keys. Where only the NSA keys have a value (the MC801A leaves
+ * the others empty) they are the reading; where they differ from it they are shown beside it.
+ */
+function nrLocksOf(raw: Record<string, unknown>, branch: ZteBranch): Pick<DriverLockState, "nrBands" | "nrNsaBands"> {
+  const nrBands = nrLockOf(raw, branch);
+  const nsa = firstOf((value) => {
+    const text = textOf(value);
+    return text === null ? null : bandLockOf(maskOrListToBands(text), ZTE_NR_ALL_BANDS);
+  }, ...NSA_LOCK_KEYS.map((key) => raw[key]));
+  if (nrBands === null || nsa === null) return { nrBands: nrBands ?? nsa };
+  return String(nsa) === String(nrBands) ? { nrBands } : { nrBands, nrNsaBands: nsa };
+}
+
 function nrLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | "all" | null {
+  if (branch === 5) return f50BandsOf(raw["nr_band_lock"], ZTE_NR_ALL_BANDS);
   const own = NR_LOCK_KEY[branch];
   for (const key of [own, ...NR_LOCK_KEYS.filter((other) => other !== own)]) {
     const text = textOf(raw[key]);
@@ -847,9 +1056,9 @@ function nrCellOf(raw: Record<string, unknown>, branch: ZteBranch): CellLockStat
 export function parseZteLockState(raw: Record<string, unknown>, branch: ZteBranch = 1): DriverLockState {
   return {
     lteBands: lteLockOf(raw, branch),
-    nrBands: nrLockOf(raw, branch),
-    lteCell: lteCellOf(raw),
-    nrCell: nrCellOf(raw, branch),
+    ...nrLocksOf(raw, branch),
+    lteCell: branch === 5 ? f50CellOf(raw, "LTE") : lteCellOf(raw),
+    nrCell: branch === 5 ? f50CellOf(raw, "NR") : nrCellOf(raw, branch),
     networkMode: networkModeOf(raw["net_select"]) ?? networkModeOf(raw["BearerPreference"]),
     supportedLte: null,
     supportedNr: null,
@@ -860,8 +1069,9 @@ type Form = Array<[string, string]>;
 
 /** The LTE band lock of `branch` (`"all"`: the router's every-band mask). */
 export function zteLteBandForm(branch: ZteBranch, bands: ReadonlyArray<number> | "all"): { goformId: string; fields: Form } {
+  // A decimal list, empty to take the lock off
+  if (branch === 5) return { goformId: "LTE_BAND_LOCK", fields: [["lte_band_lock", bands === "all" ? "" : bandsToList(bands, ",")]] };
   const hex = bands === "all" ? ZTE_LTE_ALL_MASK : bandsToHex(bands);
-  if (branch === 3) return { goformId: "SET_NETWORK_BAND_LOCK", fields: [["lte_band_lock", `0x${hex}`], ["wcdma_band_lock", "+"]] };
   if (branch === 4) return { goformId: "LTE_BAND_LOCK", fields: [["lte_band_lock", hex]] };
   return {
     goformId: "BAND_SELECT",
@@ -876,16 +1086,9 @@ export function zteLteBandForm(branch: ZteBranch, bands: ReadonlyArray<number> |
 
 /** The NR band lock of `branch` (a decimal list; `"all"`: every NR band ZTE's pages list). */
 export function zteNrBandForm(branch: ZteBranch, bands: ReadonlyArray<number> | "all"): { goformId: string; fields: Form } {
+  if (branch === 5) return { goformId: "NR_BAND_LOCK", fields: [["nr_band_lock", bands === "all" ? "" : bandsToList(bands, ",")]] };
   const list = bandsToList(bands === "all" ? ZTE_NR_ALL_BANDS : bands, ",");
   if (branch === 2) return { goformId: "WAN_PERFORM_NR5G_BAND_LOCK_MERGE", fields: [["Z5g_lockband_no_format_mask", list]] };
-  if (branch === 3)
-    return {
-      goformId: "WAN_PERFORM_NR5G_BAND_LOCK",
-      fields: [
-        ["Z5g_lockband_mask", list],
-        ["Z5g_lockband_type", "0"],
-      ],
-    };
   if (branch === 4) return { goformId: "NR_BAND_LOCK", fields: [["nr_band_lock", list]] };
   return { goformId: "WAN_PERFORM_NR5G_BAND_LOCK", fields: [["nr5g_band_mask", list]] };
 }
@@ -893,7 +1096,7 @@ export function zteNrBandForm(branch: ZteBranch, bands: ReadonlyArray<number> | 
 /** The cell lock of `branch` (a target already checked by `checkCellLock`). */
 export function zteCellForm(branch: ZteBranch, target: DriverCellLockTarget): { goformId: string; fields: Form } {
   const { rat, band, arfcn, pci } = target;
-  if (branch === 3 || branch === 4) {
+  if ((branch === 3 && rat === "NR") || branch === 4 || branch === 5) {
     return {
       goformId: "CELL_LOCK",
       fields: [
@@ -954,7 +1157,9 @@ class ZteGoformSession implements DriverSessionHandle {
     this.#version = version;
     this.#hash = hash;
     this.#at = at;
-    this.#branch = zteBranch(version);
+    // The F50 family's forms are on record for the goform pages alone
+    const branch = zteBranch(version);
+    this.#branch = branch === 5 && at.variant === "reqproc" ? 1 : branch;
     this.#password = password;
     this.#configJs = configJs;
   }
@@ -968,14 +1173,14 @@ class ZteGoformSession implements DriverSessionHandle {
   }
 
   /**
-   * On the MC8020 (branch 3) and the MC888 (branch 2) the login alone may not lock bands or cells:
+   * On the MC8020 and the MC888 (`wantsDeveloperMode`) the login alone may not lock bands or cells:
    * the router wants its developer options opened first, with the same password over a fresh nonce
    * (`DEVELOPER_OPTION_LOGIN`, the one write besides the login that carries no `AD`). Sent once per
    * session, before its first lock write, and named in that write's record. When it fails the lock
    * write still goes out: the router's own answer to it is what the write reports.
    */
   async #ensureDeveloperMode(check: WriteCheck): Promise<void> {
-    if (this.#developerUnlocked || (this.#branch !== 2 && this.#branch !== 3) || !this.#password) return;
+    if (this.#developerUnlocked || !wantsDeveloperMode(this.#version) || !this.#password) return;
     this.#developerUnlocked = true;
     try {
       const devLd = textOf((await getCmd(this.#http, ["LD"], false, this.#at))["LD"]);
@@ -1001,22 +1206,51 @@ class ZteGoformSession implements DriverSessionHandle {
 
   async telemetry(): Promise<DriverTelemetry> {
     this.#guard();
-    const t = parseZteGoformTelemetry(await getCmd(this.#http, ZTE_TELEMETRY_KEYS, true, this.#at));
+    const t = this.#branch === 5 ? await this.#f50Telemetry() : await this.#telemetry();
     // The status rides on the same session; a firmware that refuses the request keeps its readings
     const status = await getCmd(this.#http, ZTE_STATUS_KEYS, true, this.#at).catch(() => null);
     return status ? withZteGoformStatus(t, status) : t;
   }
 
+  async #telemetry(): Promise<DriverTelemetry> {
+    let raw = await getCmd(this.#http, ZTE_TELEMETRY_KEYS, true, this.#at);
+    // Requests of their own: some firmware blanks a whole answer over one name it refuses
+    if (this.#at.variant === "goform" && needsPrefixedNames(raw)) {
+      raw = withPrefixedNames(raw, await getCmd(this.#http, [...PREFIXED_KEYS.map(([, name]) => name), PREFIXED_CELL_ID], true, this.#at).catch(() => ({})));
+    }
+    if (textOf(raw["lte_multi_ca_scell_info"]) !== null) {
+      const signals = await getCmd(this.#http, [SCELL_SIGNALS], true, this.#at).catch(() => ({}) as Record<string, unknown>);
+      raw = { ...raw, [SCELL_SIGNALS]: signals[SCELL_SIGNALS] };
+    }
+    return parseZteGoformTelemetry(raw);
+  }
+
+  /** The F50 family leaves `network_information` incomplete beside other keys, so it is asked for alone; its fields may come unwrapped. */
+  async #f50Telemetry(): Promise<DriverTelemetry> {
+    const raw = await getCmd(this.#http, ZTE_TELEMETRY_KEYS.filter((key) => key !== "network_information"), true, this.#at);
+    const answer = await getCmd(this.#http, ["network_information"], false, this.#at).catch(() => ({}) as Record<string, unknown>);
+    return parseZteGoformTelemetry({ ...raw, network_information: zteNetworkInformation(answer["network_information"]) ?? answer }, 5);
+  }
+
   async neighbours(): Promise<DriverNeighbour[]> {
     this.#guard();
-    const list = parseZteNeighbours(await getCmd(this.#http, NEIGHBOUR_KEYS, true, this.#at));
+    const raw = await getCmd(this.#http, NEIGHBOUR_KEYS, true, this.#at);
+    const serving = textOf(raw["ngbr_cell_info"]) === null ? {} : await getCmd(this.#http, SERVING_KEYS, true, this.#at).catch(() => ({}));
+    const list = parseZteNeighbours({ ...serving, ...raw });
     if (list === null) throw new SectionUnavailableError("The nearby-cell list", null);
     return list;
   }
 
-  async lockState(): Promise<DriverLockState> {
+  /**
+   * `nsa: false` leaves the NSA keys out: a router lists the bands it has there once its lock is off,
+   * so after a release a list cannot be told from a lock that stayed, and must not be called one.
+   */
+  async lockState({ nsa = true }: { nsa?: boolean } = {}): Promise<DriverLockState> {
     this.#guard();
-    const raw = await getCmd(this.#http, LOCK_KEYS, true, this.#at);
+    let raw = await getCmd(this.#http, LOCK_KEYS, true, this.#at);
+    if (nsa && this.#at.variant === "goform" && this.#branch <= 3) raw = { ...raw, ...(await getCmd(this.#http, NSA_LOCK_KEYS, true, this.#at).catch(() => ({}))) };
+    // A list among text values: asked for on its own, so it cannot cost the others
+    if (this.#branch === 5) raw["locked_cell_info"] = (await getCmd(this.#http, ["locked_cell_info"], false, this.#at).catch(() => ({}) as Record<string, unknown>))["locked_cell_info"];
     // The name the mode reads back by tells which names this firmware writes (a band lock and an unlock read it first)
     const current = (textOf(raw["net_select"]) ?? textOf(raw["BearerPreference"]))?.toUpperCase();
     if (current !== undefined) this.#fourGModes = current === "NETWORK_AUTO";
@@ -1072,7 +1306,7 @@ class ZteGoformSession implements DriverSessionHandle {
       acceptedLockStep(check, "nrBands");
     }
     if (bearer !== null) await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", bearer]]);
-    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
+    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState({ nsa: nr !== "all" }).catch(() => null));
   }
 
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
@@ -1081,29 +1315,31 @@ class ZteGoformSession implements DriverSessionHandle {
     const form = zteCellForm(this.#branch, checked);
     await this.#ensureDeveloperMode(check);
     await this.#post(check, form.goformId, form.fields);
-    // LOCK_KEYS supplies band but not spacing for the merged form.
-    const expected = checked.rat === "LTE" ? "pair" : this.#branch === 2 ? "band" : "tuned";
+    // LOCK_KEYS supplies band but not spacing for the merged form, and the F50 family's list neither.
+    const expected = checked.rat === "LTE" || this.#branch === 5 ? "pair" : this.#branch === 2 ? "band" : "tuned";
     settleCellLock(check, checked, await this.lockState().catch(() => null), expected);
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
     await this.#ensureDeveloperMode(check);
     const before = await this.lockState();
-    restore?.recheck(before, this.#branch === 3 || this.#branch === 4 ? undefined : "single-radio");
     const cells = restore?.cells;
+    const lteLocked = (!cells || cells.includes("LTE")) && before.lteCell?.locked !== false;
+    const nrLocked = (!cells || cells.includes("NR")) && before.nrCell?.locked !== false;
+    // `UNLOCK_ALL_CELL` releases both radios at once; the MC8020 needs it for a 5G cell alone
+    const together = this.#branch === 4 || this.#branch === 5;
+    restore?.recheck(before, together || (this.#branch === 3 && nrLocked) ? undefined : "single-radio");
     if (!cells && before.lteBands !== "all") {
       const form = zteLteBandForm(this.#branch, "all");
       await this.#post(check, form.goformId, form.fields);
       acceptedLockStep(check, "lteBands");
     }
-    if (!cells && before.nrBands !== "all") {
+    if (!cells && (before.nrBands !== "all" || Array.isArray(before.nrNsaBands))) {
       const form = zteNrBandForm(this.#branch, "all");
       await this.#post(check, form.goformId, form.fields);
       acceptedLockStep(check, "nrBands");
     }
-    const lteLocked = (!cells || cells.includes("LTE")) && before.lteCell?.locked !== false;
-    const nrLocked = (!cells || cells.includes("NR")) && before.nrCell?.locked !== false;
-    if (this.#branch === 3 || this.#branch === 4) {
+    if (together) {
       if (lteLocked || nrLocked) {
         await this.#post(check, "UNLOCK_ALL_CELL", []);
         acceptedLockStep(check, "lteCell", "nrCell");
@@ -1118,7 +1354,16 @@ class ZteGoformSession implements DriverSessionHandle {
         ]);
         acceptedLockStep(check, "lteCell");
       }
-      if (nrLocked) {
+      if (nrLocked && this.#branch === 3) {
+        try {
+          await this.#post(check, "UNLOCK_ALL_CELL", []);
+          acceptedLockStep(check, "lteCell", "nrCell");
+        } catch (err) {
+          // Its page has no such command. A refusal fails the unlock only where a 5G cell lock is known
+          // or is what was to be released; otherwise the bands and the 4G cell are free and it stays unread
+          if (!(err instanceof CpeApiError) || before.nrCell !== null || cells) throw err;
+        }
+      } else if (nrLocked) {
         await this.#post(check, "NR5G_LOCK_CELL_SET", [["nr5g_cell_lock", "0,0,0,0"]]);
         acceptedLockStep(check, "nrCell");
       }
@@ -1132,7 +1377,7 @@ class ZteGoformSession implements DriverSessionHandle {
       resetMode = canResetMode();
       if (resetMode) await this.#post(check, id, [["BearerPreference", this.#bearer("auto")]], signature);
     }
-    settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
+    settleUnlock(check, await this.lockState({ nsa: false }).catch(() => null), { nr: true, mode: resetMode, cells });
   }
 
   /** SMS in the router's own store, as its page reads and writes it. */
@@ -1668,6 +1913,10 @@ function alreadySignedIn(): CpeApiError {
 export const zteGoformProtocol: DriverProtocol = {
   family: FAMILY,
 
+  forgetConnection(): void {
+    pageDigest = null;
+  },
+
   async detect(http: LanHttp): Promise<boolean> {
     return (await zteEndpoints(http)) !== null;
   },
@@ -1701,6 +1950,8 @@ export const zteGoformProtocol: DriverProtocol = {
       if (result === "4") throw alreadySignedIn();
       return await zteLoginRefusal(http, at, result, answer["result"]);
     }
+    // Before the nonce, so nothing comes between it and the password
+    const pageDigestRead = await ztePageDigest(http, version);
     const ld = textOf((await getCmd(http, ["LD"], false))["LD"]);
     let configJs: string | null = null;
     if (ld === null) {
@@ -1717,7 +1968,9 @@ export const zteGoformProtocol: DriverProtocol = {
       ["password", zteLoginPassword(method, credentials.password)],
     ]);
     const result = textOf(answer["result"]);
-    if (result === "0") return new ZteGoformSession(http, version, method.kind === "sha256-ld" ? "sha256" : "md5", credentials.password, configJs, GOFORM, zteLoginScheme(method));
+    // A page that does not show its digest: SHA-256 after a nonce login, MD5 after the older ones
+    const digest = pageDigestRead ?? (method.kind === "sha256-ld" ? "sha256" : "md5");
+    if (result === "0") return new ZteGoformSession(http, version, digest, credentials.password, configJs, GOFORM, zteLoginScheme(method));
     if (result === "4") throw alreadySignedIn();
     return await zteLoginRefusal(http, at, result, answer["result"]);
   },

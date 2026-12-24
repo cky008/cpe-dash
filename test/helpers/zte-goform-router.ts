@@ -1,6 +1,6 @@
 import { DriverCpeClient } from "../../src/drivers/client.ts";
 import { ucs2Hex } from "../../src/drivers/sms.ts";
-import { ZTE_LTE_ALL_MASK, ZTE_NR_ALL_BANDS, zteActionDigest, zteBranch, zteGoformProtocol, zteLoginPassword, zteReqprocPassword } from "../../src/drivers/zte/goform.ts";
+import { type ZteDigest, ZTE_LTE_ALL_MASK, ZTE_NR_ALL_BANDS, zteActionDigest, zteBranch, zteGoformProtocol, zteLoginPassword, zteReqprocPassword } from "../../src/drivers/zte/goform.ts";
 import { LanRouterMock, type LanRequestRecord } from "./lan-router.ts";
 
 /**
@@ -31,6 +31,8 @@ export interface ZteState {
   rd: number;
   values: Record<string, string>;
   posts: Array<{ goformId: string; fields: URLSearchParams }>;
+  /** The cells an F50-type router holds locked. */
+  lockedCells: Array<{ rat: string; pci: string; earfcn: string }>;
   sms: ZteSmsRow[];
   /** What a status slot answers (`4` send, `6` delete); a slot nothing was asked of answers no status at all. */
   smsStatus: Record<string, string>;
@@ -89,6 +91,18 @@ export interface ZteRouterOptions {
   apn?: { profiles: string[]; mode?: "auto" | "manual"; room?: string };
   /** The router's address (default `http://192.168.0.1`). */
   url?: string;
+  /** The page's `js/service.js` (left out: 404, as a router that does not serve it there). */
+  serviceJs?: string;
+  /** An MC801A: `nr5g_band_mask` always reads empty, `nr5g_nsa_band_lock` names the bands in use, the router's own after a release. */
+  writeOnlyNrMask?: boolean;
+  /** The digest the router checks `AD` with (left out: SHA-256 with a login nonce, MD5 without). */
+  signs?: ZteDigest;
+  /**
+   * The F50 family: `LTE_BAND_LOCK` takes a decimal list, `CELL_LOCK` adds to `locked_cell_info` (as a
+   * list, or as JSON `text`), and `network_information` is filled only when it is asked for alone, its
+   * fields unwrapped (`flat`), in an object of that name (`nested`) or as JSON text (`text`).
+   */
+  f50?: { info?: Record<string, string>; shape?: "flat" | "nested" | "text"; cells?: "list" | "text" | "none" };
   /** `CPE_ALLOW_PLAINTEXT_LOGIN`: the client may send the password Base64-encoded (default `false`). */
   allowPlainLogin?: boolean;
 }
@@ -105,7 +119,7 @@ export function zteSms(id: number, number: string, text: string, tag = "1", date
 
 export function zteRouter(opts: ZteRouterOptions = {}) {
   const ld = opts.ld === undefined ? ZTE_LD : opts.ld;
-  const hash = ld ? "sha256" : "md5";
+  const hash = opts.signs ?? (ld ? "sha256" : "md5");
   const version = { ...ZTE_VERSION, hardwareVersion: opts.hw ?? ZTE_VERSION.hardwareVersion, modelName: opts.model ?? ZTE_VERSION.modelName };
   const password = opts.password ?? ZTE_PASSWORD;
   const expectedPassword = ld
@@ -117,6 +131,7 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
     loggedIn: false,
     rd: 0,
     posts: [],
+    lockedCells: [],
     sms: opts.sms === false || opts.sms === undefined ? [] : opts.sms.map((row) => ({ ...row })),
     smsStatus: {},
     nextSmsId: 900,
@@ -219,6 +234,7 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
   };
   const mock = new LanRouterMock((req: LanRequestRecord) => {
     if (req.method === "GET" && req.path === "/js/config/config.js") return opts.configJs === undefined ? { status: 404, text: "" } : { text: opts.configJs };
+    if (req.method === "GET" && req.path === "/js/service.js") return opts.serviceJs === undefined ? { status: 404, text: "" } : { text: opts.serviceJs };
     if (req.method === "GET" && req.path === getPath) {
       const cmd = req.query.get("cmd") ?? "";
       if (reqproc && cmd === "get_random_login") return { json: { random_login: ZTE_RANDOM_LOGIN } };
@@ -226,6 +242,13 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
       if (reqproc && cmd === "get_token") return { json: { token: signedIn(req) ? `tok${++token}` : "" } };
       const sms = smsAnswer(req, cmd);
       if (sms) return { json: sms };
+      if (opts.f50 && cmd === "network_information") {
+        const info = opts.f50.info ?? {};
+        return { json: opts.f50.shape === "nested" ? { network_information: info } : opts.f50.shape === "text" ? { network_information: JSON.stringify(info) } : info };
+      }
+      if (opts.f50 && cmd === "locked_cell_info") {
+        return { json: { locked_cell_info: opts.f50.cells === "none" ? "" : opts.f50.cells === "text" ? JSON.stringify(state.lockedCells) : state.lockedCells } };
+      }
       if (cmd === "ConnectionMode") return { json: signedIn(req) ? { connectionMode: ussdDial, autoConnectWhenRoaming: state.values["roam_setting_option"] ?? "" } : {} };
       if (cmd === "ussd_write_flag") return { json: { ussd_write_flag: ussdFlag } };
       if (cmd === "ussd_data_info") {
@@ -278,8 +301,13 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
       if (goformId === "WAN_PERFORM_NR5G_BAND_LOCK") {
         const merged = fields.get("Z5g_lockband_mask");
         if (merged !== null) state.values["Z5g_lockband_mask"] = merged;
-        else state.values["nr5g_band_mask"] = fields.get("nr5g_band_mask") ?? "";
+        else if (opts.writeOnlyNrMask) {
+          const wanted = (fields.get("nr5g_band_mask") ?? "").split(",");
+          state.values["nr5g_nsa_band_lock"] = ["1", "3", "7", "8", "28", "78"].filter((band) => wanted.includes(band)).join(",");
+        } else state.values["nr5g_band_mask"] = fields.get("nr5g_band_mask") ?? "";
       }
+      if (opts.f50 && goformId === "CELL_LOCK") state.lockedCells.push({ rat: fields.get("rat") ?? "", pci: fields.get("pci") ?? "", earfcn: fields.get("earfcn") ?? "" });
+      if (opts.f50 && goformId === "UNLOCK_ALL_CELL") state.lockedCells = [];
       if (goformId === "NR_BAND_LOCK") state.values["nr_band_lock"] = fields.get("nr_band_lock") ?? "";
       // The page changes the operator and the access point with the connection down, and the router holds it to that
       if (["SCAN_NETWORK", "SET_NETWORK", "APN_PROC_EX"].includes(goformId) && state.values["ppp_status"] !== "ppp_disconnected") return { json: { result: "failure" } };

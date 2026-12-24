@@ -86,6 +86,8 @@ describe("zte-goform: login and digests", () => {
     assert.deepEqual(mock.trail, [
       "GET /goform/goform_get_cmd_process",
       "GET /goform/goform_get_cmd_process",
+      // The page's own script, for the digest it signs with
+      "GET /js/service.js",
       "GET /goform/goform_get_cmd_process",
       "POST /goform/goform_set_cmd_process",
       // The telemetry read, then the router's status (battery, SIM card…) in the same session
@@ -95,7 +97,7 @@ describe("zte-goform: login and digests", () => {
       "POST /goform/goform_set_cmd_process",
     ]);
     // Every goform request names the page it comes from
-    assert.ok(mock.requests.every((r) => r.headers["referer"] === "http://192.168.0.1/index.html" && r.headers["x-requested-with"] === "XMLHttpRequest"));
+    assert.ok(mock.requests.filter((r) => r.path.startsWith("/goform/")).every((r) => r.headers["referer"] === "http://192.168.0.1/index.html" && r.headers["x-requested-with"] === "XMLHttpRequest"));
     assert.deepEqual(state.posts.map((p) => p.goformId), ["LOGOUT"]);
     assert.equal(state.loggedIn, false);
   });
@@ -302,7 +304,9 @@ describe("zte-goform: telemetry", () => {
       t.carriers.map((c) => [c.band, c.arfcn, c.pci, c.bandwidthMhz]),
       [[3, 1850, 142, 20]]
     );
-    assert.deepEqual(parseZteGoformTelemetry({ ...raw, wan_lte_ca: "ca_deactivated" }).carriers, []);
+    // Listed secondary cells stay, whatever the switch beside them says; without a 4G cell they are a leftover
+    assert.equal(parseZteGoformTelemetry({ ...raw, wan_lte_ca: "ca_deactivated" }).carriers.length, 1);
+    assert.deepEqual(parseZteGoformTelemetry({ ...raw, network_type: "SA", wan_lte_ca: "ca_deactivated" }).carriers, []);
   });
 
   it("drops a dormant NR leg and the LTE cell of a standalone poll", () => {
@@ -357,11 +361,11 @@ describe("zte-goform: locks", () => {
         ["lte_band_mask", "0x5"],
       ],
     });
-    assert.deepEqual(zteLteBandForm(3, "all").fields[0], ["lte_band_lock", `0x${ZTE_LTE_ALL_MASK}`]);
+    assert.deepEqual(zteLteBandForm(3, "all"), zteLteBandForm(1, "all"), "the MC8020's page writes the standard forms");
     assert.deepEqual(zteLteBandForm(4, [1, 3]), { goformId: "LTE_BAND_LOCK", fields: [["lte_band_lock", "5"]] });
     assert.equal(zteNrBandForm(1, [78, 41]).fields[0]?.[1], "41,78");
     assert.equal(zteNrBandForm(2, [78]).goformId, "WAN_PERFORM_NR5G_BAND_LOCK_MERGE");
-    assert.deepEqual(zteNrBandForm(3, [78]).fields[1], ["Z5g_lockband_type", "0"]);
+    assert.deepEqual(zteNrBandForm(3, [78]), zteNrBandForm(1, [78]));
     assert.equal(zteNrBandForm(4, [41, 78]).goformId, "NR_BAND_LOCK");
     const nrCell = { rat: "NR" as const, band: 78, arfcn: 650000, pci: 142, scsKhz: 30 as const };
     assert.deepEqual(zteCellForm(1, nrCell).fields, [["nr5g_cell_lock", "142,650000,78,30"]]);
@@ -458,14 +462,14 @@ describe("zte-goform: locks", () => {
   });
 
   it("reads each branch's NR band lock back from the key it writes", async () => {
-    // MC8020 (branch 3) writes Z5g_lockband_mask; a key another branch writes may still hold every band
-    const raw = { nr5g_band_mask: ZTE_NR_ALL_BANDS.join(","), Z5g_lockband_mask: "78" };
-    assert.deepEqual(parseZteLockState(raw, 3).nrBands, [78]);
+    // MC888 (branch 2) writes Z5g_lockband_no_format_mask; a key another branch writes may still hold every band
+    const raw = { nr5g_band_mask: ZTE_NR_ALL_BANDS.join(","), Z5g_lockband_no_format_mask: "78" };
+    assert.deepEqual(parseZteLockState(raw, 2).nrBands, [78]);
     assert.equal(parseZteLockState(raw, 1).nrBands, "all");
     const { state, client } = zteRouter({ hw: "MC8020HW-1.0.0", model: "MC8020" });
     const check = newCheck();
     await client.withSession((s) => s.setBandLock({ lte: [1, 3], nr: [78], networkMode: null }, check));
-    assert.equal(state.posts.find((p) => p.goformId === "WAN_PERFORM_NR5G_BAND_LOCK")?.fields.get("Z5g_lockband_mask"), "78");
+    assert.equal(state.posts.find((p) => p.goformId === "WAN_PERFORM_NR5G_BAND_LOCK")?.fields.get("nr5g_band_mask"), "78");
     assert.equal(check.readback, "match");
     assert.deepEqual((await client.withSession((s) => s.lockState()))?.nrBands, [78]);
   });

@@ -42,6 +42,30 @@ order: 23
 
 感谢 [Damecek/zte-mce888-ultra-daemon](https://github.com/Damecek/zte-mce888-ultra-daemon)：烽燧为中兴 goform 接口的已连接设备做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
+感谢 [j0sp0r/ZTE-MC801-change-DNS](https://github.com/j0sp0r/ZTE-MC801-change-DNS)：烽燧为中兴 goform 接口的写入签名与 5G 频段锁的回读做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [PlayFaster/ha-zte-router-5g-monitor](https://github.com/PlayFaster/ha-zte-router-5g-monitor)：烽燧为中兴 goform 接口的写入签名、MC888 Pro 的读数与辅载波做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [ghal/MU5001-unlocker](https://github.com/ghal/MU5001-unlocker)：烽燧为中兴 goform 接口的写入签名做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [altmeme/Zte-Mc8020-js](https://github.com/altmeme/Zte-Mc8020-js)：烽燧为中兴 goform 接口的MC8020 的频段锁与小区锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [ITOTI-Y/f50-cell](https://github.com/ITOTI-Y/f50-cell)：烽燧为中兴 goform 接口的F50 的小区锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [zhiquanchi/u30pro-panel](https://github.com/zhiquanchi/u30pro-panel)：烽燧为中兴 goform 接口的U30 Pro 的信号读数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [Asunano/UFI-AXIS](https://github.com/Asunano/UFI-AXIS)：烽燧为中兴 goform 接口的F50 系列的频段锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [SaikoC9/MatchiTOOL](https://github.com/SaikoC9/MatchiTOOL)：烽燧为中兴 goform 接口的F50 系列的频段锁与小区锁做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [huyin324/F50_Pro_Monitor](https://github.com/huyin324/F50_Pro_Monitor)：烽燧为中兴 goform 接口的F50 Pro 的信号读数做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [r3zound/ZTE-V50-MU3351-Linux](https://github.com/r3zound/ZTE-V50-MU3351-Linux)：烽燧为中兴 goform 接口的V50 的识别做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [nieaowei/F50App](https://github.com/nieaowei/F50App)：烽燧为中兴 goform 接口的F50 系列已锁小区的列表做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [ossianericson/netsentinel](https://github.com/ossianericson/netsentinel)：烽燧为中兴 goform 接口的辅载波做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
 烽燧核对 zWRT 锁频和邻区读取时参考了 [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng) 的接口记录。
 
 [CPEPanel](https://github.com/academic-cat95/CPEPanel) 记录了中兴 G5 系列在网络信息里列出 5G 邻区的物理小区标识（PCI）和频点的顺序。

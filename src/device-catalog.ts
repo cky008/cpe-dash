@@ -457,7 +457,10 @@ export const ZTE_REQPROC_MODELS: ReadonlyArray<string> = ["ZLT T10D MAX", "ZLT M
 export const HUAWEI_LTE_ON_LOCK_FREQ_MODELS: ReadonlyArray<string> = ["H158-381", "H155-381", "H155-382", "H155-383", "H153-381", "H155-380"];
 
 /** The ZTE goform models that open their developer options before a lock (the driver's branches 2 and 3: `zteBranch`). */
-export const ZTE_DEVELOPER_OPTION_MODELS: ReadonlyArray<string> = ["MC8020", "MC888", "MC888 Pro", "MC888S", "MC888 Ultra", "MC888D", "MC8830", "F50", "F50 Pro", "MF79U"];
+export const ZTE_DEVELOPER_OPTION_MODELS: ReadonlyArray<string> = ["MC8020", "MC888", "MC888 Pro", "MC888S", "MC888 Ultra", "MC888D", "MC8830"];
+
+/** The models of the F50 family (the driver's branch 5), which need not restart for a cell lock. */
+export const ZTE_F50_MODELS: ReadonlyArray<string> = ["F50", "F50 Pro", "U30 Air"];
 
 /** The forms that have no battery (only a mobile router carries one). */
 const NO_BATTERY_FORMS: ReadonlyArray<DeviceForm> = ["indoor", "outdoor", "usb", "module", "gateway"];
@@ -605,6 +608,13 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
     features: [],
     zh: "锁小区要重启路由器后才生效，解除也一样；烽燧不会替你重启，所以重启前读回的是设置，断网保护自动解除小区锁后也要等重启才能生效",
     en: "A cell lock takes effect once the router restarts, and so does its removal. FengSui reads the saved setting and never restarts the router for you. Automatic rollback of a cell lock also needs a restart",
+  },
+  {
+    family: "zte-goform",
+    models: ZTE_F50_MODELS,
+    features: [],
+    zh: "例外：这几款锁小区可能马上生效；没生效时，切换一次网络制式或重启路由器再看",
+    en: "Exception: on these a cell lock can take effect at once; if it does not, switch the network mode once or restart the router",
   },
   {
     family: "zte-zwrt",

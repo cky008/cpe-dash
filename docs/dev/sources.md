@@ -1423,3 +1423,30 @@ MCP 根据 IPv4 选择设备时，只采用唯一的在线匹配，写入前再�
 - `login_times` 各固件含义不一样（还剩几次、已经错了几次），不显示。
 
 **还不清楚的**：X28 PRO 的 `218` 应答里到底有没有 `mode5g`；锁小区失败时，`160` 的其他字段是什么样。
+
+## 39. 中兴 goform：写入签名、F50 系列、MC8020 与几项读数（2026-12-24）
+
+本节都依据公开资料，未在真机上验证。只取接口名、字段名、取值和应答格式，没有复制代码或测试数据。
+
+- **写入签名用哪种哈希**：`AD = H(H(wa_inner_version + cr_version) + RD)`，`H` 是 MD5（小写）还是 SHA-256（大写），登录方式看不出来，要看路由器网页的 `/js/service.js`：里面先对 `rd0+rd1` 求哈希，再取 `RD`，再求一次。函数叫 `hex_md5` 是 MD5，叫 `SHA256` 或 `cookWithRequest` 是 SHA-256。
+  - 要 MD5 的：MC801A（真机，[j0sp0r/ZTE-MC801-change-DNS](https://github.com/j0sp0r/ZTE-MC801-change-DNS/tree/4c43f41f84b6) `4c43f41f84b6`，AGPL-3.0）、MC7010（真机，[PlayFaster/ha-zte-router-5g-monitor](https://github.com/PlayFaster/ha-zte-router-5g-monitor/tree/35535d06c1ea) `35535d06c1ea`，Apache-2.0）、MU5001（只有代码，[ghal/MU5001-unlocker](https://github.com/ghal/MU5001-unlocker/tree/577986cfe6c7) `577986cfe6c7`，MIT）。
+  - 要 SHA-256 的：MC888 Pro（真机，同上 ha-zte-router-5g-monitor）、MC8020（网页脚本，[altmeme/Zte-Mc8020-js](https://github.com/altmeme/Zte-Mc8020-js/tree/3a3897fa0636) `3a3897fa0636`，未声明许可证）、F50（真机，[ITOTI-Y/f50-cell](https://github.com/ITOTI-Y/f50-cell/tree/c94de792ac88) `c94de792ac88`，未声明许可证）、U30 Pro（真机，[zhiquanchi/u30pro-panel](https://github.com/zhiquanchi/u30pro-panel/tree/60ae2286613c) `60ae2286613c`，未声明许可证）。
+  - 烽燧登录前免登录读一次这个文件，每台路由器每个固件只读一次。读不到或认不出时照旧：带 `LD` 的登录之后用 SHA-256，其余用 MD5。登录的密码写法没有动。没查到 MC801A 和 MU5001 的 `service.js` 原文，它们的网页要是换了写法，就仍按 SHA-256 签。
+- **F50、F50 Pro、V50、U30 系列单独一组**：`LTE_BAND_LOCK`（`lte_band_lock=1,3,41`，十进制列表）、`NR_BAND_LOCK`（`nr_band_lock=41,78`）、`CELL_LOCK`（`pci`、`earfcn`、`rat`，12 是 LTE，16 是 NR）、`UNLOCK_ALL_CELL`（不带字段）。
+  - 出处：[kanoqwq/UFI-TOOLS](https://github.com/kanoqwq/UFI-TOOLS/tree/7a80497c34dd) `7a80497c34dd`（MIT）、[Asunano/UFI-AXIS](https://github.com/Asunano/UFI-AXIS/tree/95cd4caa4be1) `95cd4caa4be1`（MIT）、[SaikoC9/MatchiTOOL](https://github.com/SaikoC9/MatchiTOOL/tree/388c452d8ad4) `388c452d8ad4`（MIT），都是代码。锁小区和解锁小区由 f50-cell 在真机 F50 上试过。
+  - 空值表示解除频段锁，出自 UFI-TOOLS（4G）和 UFI-AXIS（两者）。MatchiTOOL 的做法是写全部频段，烽燧用空值。
+  - 识别：F50 报 `MU300HW1.0`（f50-cell），F50 Pro 是 `MU3356`（[huyin324/F50_Pro_Monitor](https://github.com/huyin324/F50_Pro_Monitor/tree/0bb46a1ff1a8) `0bb46a1ff1a8`，未声明许可证），U30 Pro 是 `MU5358`（u30pro-panel），V50 的设备名是 `MU3351`（[r3zound/ZTE-V50-MU3351-Linux](https://github.com/r3zound/ZTE-V50-MU3351-Linux/tree/1c7d26a0a2fb) `1c7d26a0a2fb`，附有许可证文件但认不出是哪种）。V50 在 goform 里报的硬件版本原文没有找到。
+- **`network_information`**：U30 Pro 真机（u30pro-panel）的应答是平铺的十进制文字。和别的字段一起要时，`Nr_*` 会变空，F50 Pro 真机（F50_Pro_Monitor）也这样，所以单独请求。平铺、嵌套对象、JSON 文本三种形状都认。
+- **`locked_cell_info`**：一个列表，每项有 `rat`、`pci`、`earfcn`（[nieaowei/F50App](https://github.com/nieaowei/F50App/tree/52ce84f77e03) `52ce84f77e03`，未声明许可证；MatchiTOOL；f50-cell）。没有锁时是空列表，这一点只来自代码。读到空文字时当作「读不到」，不当作「没锁」。
+- **MC8020**：它自己的网页脚本用 `BAND_SELECT`、`WAN_PERFORM_NR5G_BAND_LOCK`（`nr5g_band_mask`）和 `LTE_LOCK_CELL_SET`，没有 `SET_NETWORK_BAND_LOCK`、`CELL_LOCK` 和 `UNLOCK_ALL_CELL`（Zte-Mc8020-js）。网页里没有任何 5G 小区锁定指令，这一项保持原样。
+- **MC888 Pro 的读数名**：通常的名字在，但是空的，数值在 `network_lte_rsrp`、`network_cell_id`、`network_Z_PCI`、`network_Z5g_PCI` 等名字里（ha-zte-router-5g-monitor，真机）。`network_rssi` 不带负号，`network_sinr` 不说是哪种网络，两个都没有读。
+- **`ngbr_cell_info`**：每行是频点、PCI（十进制）、RSRQ、RSRP、RSSI，包含当前小区。只有一份公开来源（[Damecek/zte-mce888-ultra-daemon](https://github.com/Damecek/zte-mce888-ultra-daemon/tree/3905793b4642) `3905793b4642`，MC888 Ultra 真机，未声明许可证），所以只对这个键用这个顺序，数值对不上时仍按原来的顺序读。
+- **4G 辅载波**：`wan_lte_ca` 是 `ca_deactivated` 时辅载波照样列着，MC889 还带信号（[ossianericson/netsentinel](https://github.com/ossianericson/netsentinel/tree/8d694e8de8c6) `8d694e8de8c6`，MIT；ha-zte-router-5g-monitor）。`lte_multi_ca_scell_sig_info` 每行是 RSRP、RSRQ、SINR、RSSI 和两个含义不明的值，RSRP 为 `-44.0` 表示没有测到。行里的状态值含义不明，没有拿它筛选。
+- **NSA 的 5G 频段锁**：加读 `nr5g_nsa_band_lock` 和 `Z5g_lockband_nsa_mask`（MC801A：ZTE-MC801-change-DNS；MC888 Ultra：zte-mce888-ultra-daemon；MC888 Pro：ha-zte-router-5g-monitor）。MC801A 的 `nr5g_band_mask` 读回总是空。没有锁时这两个键里也是一串频段，所以解除之后不拿它判断「没解开」。
+- **F50 锁小区何时生效**：可能马上生效，有时要切换网络制式或重启（f50-cell，真机 F50，只有这一份）。
+
+没有做的：
+
+- 登录开关为 `1` 的老固件：网页脚本里是「密码的 Base64 文本的 SHA-256」，和烽燧现在发的不同。要改登录，另行决定。
+- MC888、MC889 的 5G 锁定，MF79U 一类的 4G 频段锁，MC7010 与 MC888 Pro 的接入点、漫游和流量上限字段：各有不止一种写法，以后一起做。
+- MC8020 的 5G 小区锁定和进制、走 goform 的 MC8512 / U60 Pro 的 4G 频段格式、MF289F 和 MF286 的锁定：公开资料不够，等真机。
