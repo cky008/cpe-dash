@@ -9,14 +9,14 @@ import { hexToBands } from "../band-mask.ts";
 import { neighbourOf, servingModeOf } from "./cells.ts";
 import type { DriverCredentials, DriverProtocol } from "./client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, sha256Hex, wrongPassword } from "./login.ts";
-import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { dateOfParts, settleSmsListing, textOfUcs2Hex, wireMessage } from "./sms.ts";
 import { settleNothingToRead } from "./cellular.ts";
 import { USSD_POLLS, USSD_POLL_MS, emptyUssd, settleUssd, ussdText } from "../protocols/ussd.ts";
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../protocols/readings.ts";
-import type { LanHttp } from "../protocols/transport.ts";
-import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverSmsSendOptions, DriverSmsSendOutcome, DriverTelemetry, DriverWait } from "./types.ts";
+import { type LanHttp, jsonAnswer } from "../protocols/transport.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverSmsSendOptions, DriverSmsSendOutcome, DriverTelemetry, DriverWait } from "./types.ts";
 import {
   arfcnOf,
   bandOf,
@@ -45,7 +45,7 @@ import {
  * `{cmd, method, language, sessionId, ...}` to `/cgi-bin/http.cgi`. The login takes a one-time
  * token (`cmd 232`) and sends SHA-256 of token + password (`cmd 100`), which returns the session id
  * later calls carry. Readings: `205` signal and traffic, `207` board and temperature, `282` nearby
- * cells; settings: `218` network mode, `161` band masks (bare lowercase hexadecimal), `160` cell
+ * cells; settings: `218` network mode (`256` on an X28 PRO), `161` band masks (bare lowercase hexadecimal), `160` cell
  * locks. Every write carries the token `233` hands out right before it, as the router's page sends
  * it. The answers some operator builds wrap in AES are not supported (no documented key).
  *
@@ -65,15 +65,53 @@ export function tozedLoginPassword(token: string, password: string): string {
   return sha256Hex(`${token}${password}`);
 }
 
-async function call(http: LanHttp, sessionId: string, cmd: number, method: "GET" | "POST", params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
-  const answer = await http.postJson(PATH, { cmd, method, ...params, language: "CN", sessionId }, { referer: "/" });
+/** One call; `null`: the router answered with no body at all, which only means something to a caller that knows the command. */
+async function callOrEmpty(http: LanHttp, sessionId: string, cmd: number, method: "GET" | "POST", params: Record<string, unknown>): Promise<Record<string, unknown> | null> {
+  const body = JSON.stringify({ cmd, method, ...params, language: "CN", sessionId });
+  const res = await http.request({ method: "POST", path: PATH, body, contentType: "application/json; charset=UTF-8", referer: "/" });
+  if (res.status >= 200 && res.status < 300 && res.text.trim() === "") return null;
+  const answer = jsonAnswer(res, `POST ${PATH}`);
   if (!isPlainObject(answer)) throw new CpeAnswerFormatError(`cmd ${cmd}: not an object`);
   return answer;
 }
 
-function requireSuccess(answer: Record<string, unknown>, cmd: number): void {
-  if (fieldOf(answer, "success") !== true) throw new CpeApiError(`cmd${cmd}`, `cmd ${cmd} refused`);
+async function call(http: LanHttp, sessionId: string, cmd: number, method: "GET" | "POST", params: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+  const answer = await callOrEmpty(http, sessionId, cmd, method, params);
+  if (answer === null) throw new CpeAnswerFormatError(`cmd ${cmd}: the answer is empty`);
+  return answer;
 }
+
+/** The router answered, but not with this reading: the firmware lacks it, or keeps it elsewhere. */
+function unreadable(err: unknown): boolean {
+  return err instanceof CpeApiError || err instanceof CpeAnswerFormatError;
+}
+
+const SIGNED_OUT = "the router says FengSui is no longer signed in; it signs in again next time";
+const BAD_TOKEN = "the router did not take the write token this request carried";
+/** What a refusal's `message` means to a person, for the ones on public record; a message not listed is left out, as it may hold anything. */
+const REFUSALS: Readonly<Record<string, string>> = {
+  LIMITED_ACCESS:
+    "the account FengSui signs in with has too few rights for this: use another one in FengSui settings → Router (some firmware, such as an X28 PRO's, is reported to lock cells for the root account only)",
+  NO_AUTH: SIGNED_OUT,
+  LOGIN_TIMEOUT: SIGNED_OUT,
+  "TOKEN ERROR": BAD_TOKEN,
+  "INVALID CSRF TOKEN": BAD_TOKEN,
+  BUSY: "the router is busy; try again later",
+  "PARAMETERS OF THE CMD CAN'T IDENTIFY": "this firmware does not know this command",
+};
+
+function requireSuccess(answer: Record<string, unknown>, cmd: number): void {
+  if (fieldOf(answer, "success") === true) return;
+  const said = textOf(fieldOf(answer, "message"))?.toUpperCase() ?? "";
+  const meaning = Object.hasOwn(REFUSALS, said) ? `: ${REFUSALS[said]}` : "";
+  throw new CpeApiError(`cmd${cmd}`, `cmd ${cmd} refused${meaning}`);
+}
+
+/**
+ * Writes some firmware answers with no body when they worked: the reboot (`6`, the router is already on
+ * its way down) and a band lock that is in place already (`161`: the read-back tells).
+ */
+const EMPTY_IS_AN_ANSWER: ReadonlySet<number> = new Set([6, 161]);
 
 /** The boxes `cmd 12` lists by `subcmd`. */
 const SMS_INBOX = 0;
@@ -120,6 +158,24 @@ const MODES: Readonly<Record<DriverNetworkMode, { networkMode: string; mode5g: s
 /** Every pair of the notes' mode table (library A §4.1): the four above, and 3G only. */
 const CELLULAR_MODES: Readonly<Partial<Record<NetworkMode, { networkMode: string; mode5g: string }>>> = { ...MODES, wcdma: { networkMode: "11", mode5g: "0" } };
 
+/**
+ * The same modes as an X28 PRO takes them, in `cmd 256` with `networkMode` alone, in hexadecimal. Its
+ * `218` is the page of dialling, flight mode and carrier aggregation. The two notations share digits
+ * but not meanings (`10` is SA here), so a code goes out only on the command it was read from.
+ */
+const HEX_MODES: Readonly<Partial<Record<NetworkMode, string>>> = { auto: "1C", nr_sa: "10", nr_nsa: "C", lte: "4", wcdma: "2" };
+/** The automatic setting of firmware that includes 3G, with and without SA: read as automatic, not written. */
+const OTHER_AUTO: ReadonlySet<string> = new Set(["1E", "E"]);
+
+/** Where a router keeps its network mode. */
+type ModeCommand = 218 | 256;
+
+function hexModeOf(answer: Record<string, unknown>): NetworkMode | null {
+  const code = textOf(answer["networkMode"])?.toUpperCase() ?? "";
+  if (OTHER_AUTO.has(code)) return "auto";
+  return (Object.entries(HEX_MODES) as Array<[NetworkMode, string]>).find(([, value]) => value === code)?.[0] ?? null;
+}
+
 /** The mode `cmd 218` reports, as the network mode setting names it (`null`: a pair the notes do not list). */
 export function tozedModeOf(answer: Record<string, unknown>): NetworkMode | null {
   const nm = textOf(answer["networkMode"]);
@@ -127,10 +183,9 @@ export function tozedModeOf(answer: Record<string, unknown>): NetworkMode | null
   return (Object.entries(CELLULAR_MODES) as Array<[NetworkMode, { networkMode: string; mode5g: string }]>).find(([, v]) => v.networkMode === nm && v.mode5g === m5)?.[0] ?? null;
 }
 
-function modeOf(answer: Record<string, unknown>): DriverNetworkMode | null {
-  const nm = textOf(answer["networkMode"]);
-  const m5 = textOf(answer["mode5g"]);
-  return (Object.entries(MODES) as Array<[DriverNetworkMode, { networkMode: string; mode5g: string }]>).find(([, v]) => v.networkMode === nm && v.mode5g === m5)?.[0] ?? null;
+/** The modes a band lock can set along: `null` for 3G only, and for one FengSui does not name. */
+function lockModeOf(mode: NetworkMode | null): DriverNetworkMode | null {
+  return mode !== null && Object.hasOwn(MODES, mode) ? (mode as DriverNetworkMode) : null;
 }
 
 /** A temperature in m°C (`"54200"`) or °C (`"54"`). */
@@ -194,13 +249,15 @@ export function parseTozedTelemetry(signal: Record<string, unknown>, board: Reco
     mimoLayers: smallIntOf(v("rank_5g"), 8),
   };
   const connected = tozedConnectedOf(status);
-  const plmn = plmnCodeOf(v("network_operator"));
+  // `network_operator` is the code on some firmware and the name on other, which has the code in `PLMN`
+  const operator = labelOf(v("network_operator"));
+  const plmn = plmnCodeOf(operator) ?? plmnCodeOf(v("PLMN"));
   return {
     model: board ? labelOf(board["board_type"]) : null,
     softwareVersion: board ? labelOf(board["real_fwversion"]) : null,
     hardwareVersion: null,
-    // The router names the PLMN only; the notes' table names its operator
-    operatorName: operatorOfPlmn(plmn),
+    // Where the router gives the code only, the notes' table names its operator
+    operatorName: operator !== null && !/^\d+$/.test(operator) ? operator : operatorOfPlmn(plmn),
     plmn,
     mode,
     lte: cellHasData(lte) && mode !== "SA" ? lte : null,
@@ -249,22 +306,24 @@ function maskOf(sw: unknown, mask: unknown): number[] | "all" | null {
   return bands && bands.length > 0 ? bands : null;
 }
 
-function cellOf(sw: unknown, freq: unknown, pci: unknown, rat: "LTE" | "NR"): CellLockState | null {
+/** `flag` (`lock_4g_flag` / `lock_5g_flag`) `-1`: the modem failed the lock, whatever the setting beside it says. */
+function cellOf(sw: unknown, freq: unknown, pci: unknown, flag: unknown, rat: "LTE" | "NR"): CellLockState | null {
+  if (textOf(flag) === "-1") return { locked: false };
   const on = textOf(sw);
   if (on === "0") return { locked: false };
   if (on !== "1") return null;
   return { locked: true, arfcn: intOf(freq), pci: pciOf(pci, rat), band: null };
 }
 
-export function parseTozedLockState(bands: Record<string, unknown>, cells: Record<string, unknown>, mode: Record<string, unknown>): DriverLockState {
+export function parseTozedLockState(bands: Record<string, unknown>, cells: Record<string, unknown>, mode: Record<string, unknown>, modeCommand: ModeCommand = 218): DriverLockState {
   const supportedLte = hexToBands(textOf(bands["all_band_4g"]));
   const supportedNr = hexToBands(textOf(bands["all_band_5g"]));
   return {
     lteBands: maskOf(bands["band_4g_switch"], bands["band_4g_mask"]),
     nrBands: maskOf(bands["band_5g_switch"], bands["band_5g_mask"]),
-    lteCell: cellOf(cells["lte_lock_sw"], cells["lte_lock_freq"], cells["lte_lock_pci"], "LTE"),
-    nrCell: cellOf(cells["nr_lock_sw"], cells["nr_lock_freq"], cells["nr_lock_pci"], "NR"),
-    networkMode: modeOf(mode),
+    lteCell: cellOf(cells["lte_lock_sw"], cells["lte_lock_freq"], cells["lte_lock_pci"], cells["lock_4g_flag"], "LTE"),
+    nrCell: cellOf(cells["nr_lock_sw"], cells["nr_lock_freq"], cells["nr_lock_pci"], cells["lock_5g_flag"], "NR"),
+    networkMode: lockModeOf(modeCommand === 256 ? hexModeOf(mode) : tozedModeOf(mode)),
     supportedLte: supportedLte && supportedLte.length > 0 ? supportedLte : null,
     supportedNr: supportedNr && supportedNr.length > 0 ? supportedNr : null,
   };
@@ -276,6 +335,10 @@ class TozedSession implements DriverSessionHandle {
   readonly #sid: string;
   #board: Record<string, unknown> | null = null;
   #open = true;
+  /** Where this router keeps its network mode, once a read has shown it. */
+  #modeCommand: ModeCommand | null = null;
+  /** The cell lock settings as last read: a lock the modem failed is still stored there. */
+  #cells: Record<string, unknown> = {};
 
   constructor(http: LanHttp, sid: string) {
     this.#http = http;
@@ -320,7 +383,51 @@ class TozedSession implements DriverSessionHandle {
   }
 
   async lockState(): Promise<DriverLockState> {
-    return parseTozedLockState(await this.#get(161), await this.#get(160), await this.#get(218));
+    const bands = await this.#get(161);
+    this.#cells = await this.#get(160);
+    const mode = await this.#mode();
+    return parseTozedLockState(bands, this.#cells, mode.answer, mode.command);
+  }
+
+  /**
+   * The network mode as this router reports it: `218` where its answer carries `mode5g`, else `256`
+   * where that one holds a mode. Where neither does it stays with `218`, which most of these use.
+   */
+  async #mode(): Promise<{ command: ModeCommand; answer: Record<string, unknown> }> {
+    if (this.#modeCommand !== null) return { command: this.#modeCommand, answer: await this.#get(this.#modeCommand) };
+    let answer: Record<string, unknown> | null = null;
+    let refusal: unknown = null;
+    try {
+      answer = await this.#get(218);
+    } catch (err) {
+      if (!unreadable(err)) throw err;
+      refusal = err;
+    }
+    if (answer !== null && textOf(answer["mode5g"]) !== null) return { command: (this.#modeCommand = 218), answer };
+    const other = await this.#get(256).catch((err: unknown): null => {
+      if (!unreadable(err)) throw err;
+      return null;
+    });
+    if (other !== null && /^[0-9A-F]{1,2}$/i.test(textOf(other["networkMode"]) ?? "")) return { command: (this.#modeCommand = 256), answer: other };
+    if (answer === null) throw refusal;
+    // Neither says more: `218` for the rest of this session, so a write is not preceded by these reads again
+    return { command: (this.#modeCommand = 218), answer };
+  }
+
+  async #modeSetting(): Promise<NetworkMode | null> {
+    const { command, answer } = await this.#mode();
+    return command === 256 ? hexModeOf(answer) : tozedModeOf(answer);
+  }
+
+  /** Write the network mode, once, on the command this router keeps it in (settled by reading, never by trying). */
+  async #postMode(check: WriteCheck, mode: NetworkMode, prepared?: string): Promise<void> {
+    if (this.#modeCommand === null) {
+      await this.#mode().catch((err: unknown) => {
+        if (!unreadable(err)) throw err;
+      });
+    }
+    const params = this.#modeCommand === 256 ? { networkMode: HEX_MODES[mode] } : { ...CELLULAR_MODES[mode] };
+    await this.#post(check, this.#modeCommand ?? 218, params, prepared);
   }
 
   /**
@@ -332,16 +439,29 @@ class TozedSession implements DriverSessionHandle {
     return textOf((await call(this.#http, this.#sid, 233, "GET").catch((): Record<string, unknown> => ({})))["token"]) ?? "";
   }
 
+  /**
+   * One write, sent once. An empty answer to a command in `EMPTY_IS_AN_ANSWER` comes back as an answer
+   * without fields; to any other it is one FengSui cannot read.
+   */
   async #post(check: WriteCheck, cmd: number, params: Record<string, unknown>, prepared?: string): Promise<Record<string, unknown>> {
     const token = prepared ?? await this.#writeToken();
     noteSent(check, FAMILY, params["subcmd"] === undefined ? `cmd${cmd}` : `cmd${cmd}.${String(params["subcmd"])}`);
-    const answer = await call(this.#http, this.#sid, cmd, "POST", { token, ...params });
+    const answer = await callOrEmpty(this.#http, this.#sid, cmd, "POST", { token, ...params });
+    if (answer === null) {
+      if (EMPTY_IS_AN_ANSWER.has(cmd)) return {};
+      throw new CpeAnswerFormatError(`cmd ${cmd}: the answer is empty`);
+    }
     requireSuccess(answer, cmd);
     return answer;
   }
 
   // Commands 161 and 160 control bands and cells independently.
   readonly independentBands = true;
+
+  /** The band masks; an empty answer is not the router's word for it, so the step counts as taken only once read back. */
+  async #postBands(check: WriteCheck, params: Record<string, string>): Promise<void> {
+    if (fieldOf(await this.#post(check, 161, params), "success") === true) acceptedLockStep(check, "lteBands", "nrBands");
+  }
 
   async setBandLock(target: DriverBandLockTarget, check: WriteCheck): Promise<void> {
     const before = await this.lockState();
@@ -350,19 +470,17 @@ class TozedSession implements DriverSessionHandle {
     const nr = target.nr === null ? before.nrBands : target.nr === "all" ? "all" : checkLockBands("NR", target.nr, before.supportedNr);
     if (nr === null) throw new CpeControlValidationError("The router did not say which NR bands are locked: choose the NR bands too");
     if (!target.keepLte || target.nr !== null) {
-      await this.#post(check, 161, {
+      await this.#postBands(check, {
         band5gRadio: nr === "all" ? "0" : "1",
         band4gRadio: lte === "all" ? "0" : "1",
         lock5gBand: nr === "all" ? "" : bandsToHex(nr),
         lock4gBand: lte === "all" ? "" : bandsToHex(lte),
       });
-      acceptedLockStep(check, "lteBands", "nrBands");
     }
-    if (target.networkMode !== null) await this.#post(check, 218, { ...MODES[target.networkMode] });
+    if (target.networkMode !== null) await this.#postMode(check, target.networkMode);
     settleBandLock(check, { lte, nr: target.nr === null ? null : nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
   }
 
-  /** The network mode as a setting of its own: `cmd 218` with the pair of the notes' table, read back with the same command. */
   /**
    * USSD as a ZLT X28 page sends it (mralinp/zlt-x28-openwrt `router/usr/lib/lua/luci/view/vendor/ussd.htm`): `cmd 350`
    * POST with `subcmd` "0" and `ussd_code` to send, "2" to reply, "1" to end the session, `message` "0" when the router
@@ -389,15 +507,42 @@ class TozedSession implements DriverSessionHandle {
     return emptyUssd("no_answer");
   }
 
+  /**
+   * Mobile data: `cmd 222` with `dialMode` 1 or 0. Read with the same command, or from `218`, the
+   * dialling page of an X28 PRO. A router that shows the switch in neither is not sent the write.
+   */
+  readonly data: DriverDataLink = {
+    // Asked before a rollback as well: a firmware without it must not end that
+    enabled: () => this.#dialing().catch(() => null),
+    set: async (enabled, check, wait) => {
+      if ((await this.#dialing()) === null) throw new CpeControlValidationError("This router's firmware does not show a mobile data switch; nothing was sent to it");
+      await this.#post(check, 222, { dialMode: enabled ? "1" : "0" });
+      if (!enabled) await awaitConnection(async () => tozedConnectedOf(await this.#get(113)), false, wait);
+      settleDataSwitch(check, enabled, await this.#dialing().catch(() => null));
+    },
+  };
+
+  /** Whether the router is set to dial (`null`: it does not say). */
+  async #dialing(): Promise<boolean | null> {
+    for (const cmd of [222, 218]) {
+      const answer = await this.#get(cmd).catch((err: unknown): null => {
+        if (!unreadable(err)) throw err;
+        return null;
+      });
+      const mode = textOf(answer?.["dialMode"]);
+      if (mode === "1" || mode === "0") return mode === "1";
+    }
+    return null;
+  }
+
   readonly cellular: DriverCellular = {
-    read: async () => ({ networkMode: tozedModeOf(await this.#get(218)) }),
+    read: async () => ({ networkMode: await this.#modeSetting() }),
     ussd: async (request, check, wait) => settleUssd(check, await this.#ussd(request, check, wait)),
     setNetworkMode: async (mode, check) => {
-      const pair = CELLULAR_MODES[mode];
-      if (pair === undefined) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
-      await this.#post(check, 218, { ...pair });
-      const after = await this.#get(218).catch(() => null);
-      settleCheck(check, after === null ? null : tozedModeOf(after) === mode);
+      if (CELLULAR_MODES[mode] === undefined) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
+      await this.#postMode(check, mode);
+      const after = await this.#modeSetting().catch((): undefined => undefined);
+      settleCheck(check, after === undefined ? null : after === mode);
     },
   };
 
@@ -413,14 +558,13 @@ class TozedSession implements DriverSessionHandle {
     restore?.recheck(before, "single-radio");
     const cells = restore?.cells;
     if (!cells && (before.lteBands !== "all" || before.nrBands !== "all")) {
-      await this.#post(check, 161, { band5gRadio: "0", band4gRadio: "0", lock5gBand: "", lock4gBand: "" });
-      acceptedLockStep(check, "lteBands", "nrBands");
+      await this.#postBands(check, { band5gRadio: "0", band4gRadio: "0", lock5gBand: "", lock4gBand: "" });
     }
-    if ((!cells || cells.includes("LTE")) && before.lteCell?.locked !== false) {
+    if ((!cells || cells.includes("LTE")) && (before.lteCell?.locked !== false || textOf(this.#cells["lte_lock_sw"]) === "1")) {
       await this.#post(check, 160, { lte_lock_sw: "0", lte_lock_freq: "", lte_lock_pci: "", subcmd: 0 });
       acceptedLockStep(check, "lteCell");
     }
-    if ((!cells || cells.includes("NR")) && before.nrCell?.locked !== false) {
+    if ((!cells || cells.includes("NR")) && (before.nrCell?.locked !== false || textOf(this.#cells["nr_lock_sw"]) === "1")) {
       await this.#post(check, 160, { nr_lock_sw: "0", nr_lock_freq: "", nr_lock_pci: "", subcmd: 1 });
       acceptedLockStep(check, "nrCell");
     }
@@ -428,7 +572,7 @@ class TozedSession implements DriverSessionHandle {
     if (!cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode()) {
       const token = await this.#writeToken();
       resetMode = canResetMode();
-      if (resetMode) await this.#post(check, 218, { ...MODES.auto }, token);
+      if (resetMode) await this.#postMode(check, "auto", token);
     }
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }
@@ -525,12 +669,16 @@ export const tozedProtocol: DriverProtocol = {
     const token = textOf(challenge["token"]);
     if (token === null) throw new DriverLoginMethodError("the router handed out no login token");
     const answer = await call(http, TOZED_LOGIN_SESSION, 100, "POST", { username: credentials.username || "admin", passwd: tozedLoginPassword(token, credentials.password), isAutoUpgrade: "0" });
+    // The refusal comes first: such an answer may still say `success` and carry a session id. The two
+    // fields hold `fail`; `res` holding their name instead is the older notes' form.
+    const res = textOf(answer["res"]);
+    if (textOf(answer["login_fail2"]) === "fail" || res === "login_fail2") {
+      const waitSec = intOf(answer["login_time"]);
+      throw loginLocked("the router has locked its login", waitSec !== null && waitSec > 0 ? waitSec : null);
+    }
+    if (textOf(answer["login_fail"]) === "fail" || res === "login_fail") throw wrongPassword("the router refused the user name or password");
     const sid = textOf(answer["sessionId"]);
     if (sid !== null && SESSION_ID.test(sid) && sid !== TOZED_LOGIN_SESSION) return new TozedSession(http, sid);
-    // Exact matches: "login_fail" is a prefix of "login_fail2"
-    const res = textOf(answer["res"]);
-    if (res === "login_fail2") throw loginLocked("the router has locked its login", intOf(answer["login_time"]));
-    if (res === "login_fail") throw wrongPassword("the router refused the user name or password");
     throw loginUnplaced(`login answered ${res ?? "no session"}`);
   },
 };

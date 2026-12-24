@@ -76,6 +76,18 @@ order: 23
 
 感谢 [mralinp/zlt-x28-openwrt](https://github.com/mralinp/zlt-x28-openwrt)：烽燧读通则康威路由器是否联网、为它做删除短信与 USSD 时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
+感谢 [Ariiima/ZLT-X28-Pro](https://github.com/Ariiima/ZLT-X28-Pro)：烽燧为通则康威 X28 PRO 的网络制式、频段锁的应答和被拒原因做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [ARASHz4/zlt-x28](https://github.com/ARASHz4/zlt-x28)：烽燧为通则康威路由器的网络制式、移动数据开关和被拒原因做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [SajjadSamaei/ModemBar](https://github.com/SajjadSamaei/ModemBar)：烽燧辨认通则康威路由器的登录失败与登录锁定、为 X28 PRO 的网络制式做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [mattDev0/celldeck](https://github.com/mattDev0/celldeck)：烽燧辨认通则康威路由器的登录失败、锁小区失败和运营商名称，并为它做移动数据开关时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [AbadanVpn/X28Pro-Panel](https://github.com/AbadanVpn/X28Pro-Panel)：烽燧辨认通则康威路由器的登录失败、读它的移动数据开关时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [donething/myrouter-go](https://github.com/donething/myrouter-go)：烽燧处理通则康威（联通 VN007+）重启时的空应答和登录失败时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
 ## 烽火
 
 感谢 [Curtion/fiberhome-cpe-lg6121f-sms-notice](https://github.com/Curtion/fiberhome-cpe-lg6121f-sms-notice)：烽燧为烽火的短信做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。

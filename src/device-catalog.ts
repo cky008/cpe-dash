@@ -707,6 +707,12 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "tozed",
+    features: ["mobileData"],
+    zh: "烽燧先读路由器有没有这个开关，读不到的固件上不发任何指令",
+    en: "FengSui first reads whether the router has this switch; on firmware that does not show it, FengSui sends no command",
+  },
+  {
+    family: "tozed",
     features: [],
     zh: "哪些短信没读过由烽燧自己记（路由器上的未读标记烽燧改不了）",
     en: "FengSui keeps track of what you have not read (it cannot change the router's own unread mark)",

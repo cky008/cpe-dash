@@ -43,7 +43,7 @@ const DRIVER_WRITES: Readonly<Record<DriverFamily, ReadonlyArray<string>>> = {
   "zte-goform": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit", "ussd"],
   "zte-zwrt": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit"],
   pinsu: ["bandLock", "cellLock", "reboot", "networkMode"],
-  tozed: ["bandLock", "cellLock", "reboot", "smsWrite", "networkMode", "ussd"],
+  tozed: ["bandLock", "cellLock", "reboot", "mobileData", "smsWrite", "networkMode", "ussd"],
   fiberhome: ["bandLock", "cellLock", "reboot", "smsWrite", "networkMode", "airplaneSwitch"],
   nradio: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "networkMode"],
   dlink: ["reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "apn", "ussd"],
@@ -379,7 +379,7 @@ describe("the supported devices guide page", () => {
       { family: "zte-goform", model: "MC999", feature: "cellLock", issue: 32 },
     ];
     assert.equal(supportMark("huawei", "B535-232", "mobileData", [], failed), "—");
-    assert.equal(supportMark("tozed", "B535-232", "mobileData", [], failed), "", "another brand's router of that name is another router");
+    assert.equal(supportMark("pinsu", "B535-232", "mobileData", [], failed), "", "another brand's router of that name is another router");
     assert.equal(supportMark("zte-goform", "B535-232", "mobileData", [], failed), "?", "and marked from its own brand's facts");
     const en = supportedDevicesSection("en", [], failed);
     assert.equal(marksOf(en, "huawei", "B535-232")?.[7], "—");
@@ -436,7 +436,7 @@ describe("the row of the router the console shows", () => {
     assert.deepEqual([row.model, row.section], [null, "tozed"]);
     assert.deepEqual(
       row.modules.map((m) => m.mark).slice(0, LEGACY),
-      ["?", "?", "", "?/△", "?", "?", "△", "", "", "", ""]
+      ["?", "?", "", "?/△", "?", "?", "△", "△", "", "", ""]
     );
     assert.ok(row.notes.some((n) => n.zh.startsWith("有些运营商定制固件")), "what the list says of every model of the brand");
     assert.ok(row.notes.some((n) => n.zh.startsWith("短信：能发送短信、删除收到的短信；")), "and what its SMS interface cannot do");

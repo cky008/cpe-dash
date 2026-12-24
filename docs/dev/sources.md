@@ -1388,3 +1388,38 @@ MCP 根据 IPv4 选择设备时，只采用唯一的在线匹配，写入前再�
 **风险与保护**：一种写法可能被只认另一种的路由器读成别的频段（`3` 是 B3 的列表，也是 B1 + B2 的掩码）。保护有三层：每次回读都核对 `freq_info` 的频段，对不上就记 `differs` 并发另一种；都不对就把锁前读到的设置写回一次；实验性锁定的断网观察（至少 3 分钟）照旧，到期仍断网就回退。同一种写法不发第二次。
 
 实现：[`src/drivers/write-forms.ts`](../../src/drivers/write-forms.ts)（不分品牌的顺序、回读和记录）、[`src/drivers/huawei/shared-writes.ts`](../../src/drivers/huawei/shared-writes.ts)（`lockFreqForms`、`sendLockFreq`）、[`src/drivers/huawei/band-lock.ts`](../../src/drivers/huawei/band-lock.ts)（`inAllBandsForm`）。测试：[`test/write-forms.test.ts`](../../test/write-forms.test.ts)、[`test/experimental-gate.test.ts`](../../test/experimental-gate.test.ts)。设计见架构文档第 37 节。
+
+## 38. 通则康威：登录失败、网络制式、重启、锁定与移动数据（2026-12-24）
+
+依据公开资料，**未在真机上验证**。只取事实（命令号、字段名、取值、应答格式），没有复制代码或测试数据。
+
+| 项目 | 接口与字段 | 公开资料怎么说 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 登录失败 | `100` 的应答：`login_fail`、`login_fail2` 值为 `fail`，`login_time` 是剩余秒数 | 前者是账号或密码不对，后者是登录已锁；应答里仍可能是 `success: true`。烽燧先看 `login_fail2`，再看 `login_fail`，原来认的 `res` 保留。密码怎样发、发几次没有变 | ModemBar `Sources/ModemCore/ModemClient.swift`；celldeck `domain/RouterSession.kt`；X28Pro-Panel `ModemClient.kt`；myrouter-go `routers/vn007p/model.go` |
+| 网络制式（X28 PRO） | `256`，只有 `networkMode`，十六进制：`1C` 自动、`10` 仅 SA、`C` 仅 NSA、`4` 仅 4G、`2` 仅 3G；`E`、`1E` 是带 3G 的自动，只读不写 | X28 PRO 8.5.4.3 的制式在 `256`；它的 `218` 是拨号、飞行模式和载波聚合。烽燧先读 `218`，有 `mode5g` 就照旧写 `218`；没有才读 `256`，读到制式才写 `256`；都读不到就照旧。两种写法的数字含义不同，从不换着试 | ZLT-X28-Pro `zlt.py`、README；ModemBar `ModemSettings.swift`；zlt-x28 `docs/API.md`；`2`、`E`、`1E` 另见 celldeck `model/FeatureModels.kt` |
+| 重启 | `6` 的空应答 | VN007+ 的客户端写明：重启成功时什么都不回，只有出错才有应答。空应答算已接受，仍只发一次 | myrouter-go `routers/vn007p/` |
+| 锁小区失败 | `160` 的 `lock_4g_flag`、`lock_5g_flag` | `1` 已锁，`-1` 锁定失败，其他是没锁。`-1` 一律不算锁上；开关还开着时，解锁照样会发 | celldeck `domain/BandLockCodec.kt`（`-1` 只有这一处）；`1` 另见 ZLT-X28-Pro README |
+| 写入被拒的原因 | `message` | `LIMITED_ACCESS` 是账号权限不够：X28 PRO 8.5.4.3 上 `160` 要用 `root`。另有 `NO_AUTH`、`LOGIN_TIMEOUT`、`token error`、`Invalid CSRF Token`、`BUSY`、`Parameters of the CMD can't identify`。不认得的原文不显示 | ZLT-X28-Pro README；zlt-x28 `docs/API.md`；celldeck |
+| 重复的频段锁 | `161` 的空应答 | 频段没变时，X28 PRO 成功也回空应答。烽燧去回读，由回读决定 | ZLT-X28-Pro README、`zlt.py` |
+| 运营商名字 | `network_operator`、`PLMN` | 有的固件在前者给名字，号码在后者。是名字就直接显示 | celldeck（S200）；ZLT-X28-Pro `zlt.py`（`205` 的两个字段） |
+| 移动数据 | `222`，`dialMode` 为 `1` / `0`；读 `222`，读不到时读 `218` 的 `dialMode` | 写法有三个项目一致。`222` 的读取见 celldeck，`218` 里的 `dialMode` 见 X28Pro-Panel 和 zlt-x28。两处都读不到就不写 | zlt-x28 `lib/http/network_api.dart`；celldeck `domain/CellDeckRepository.kt`；X28Pro-Panel `SettingsScreens.kt` |
+
+| 项目 | 提交 | 许可证 |
+| :--- | :--- | :--- |
+| [Ariiima/ZLT-X28-Pro](https://github.com/Ariiima/ZLT-X28-Pro) | `42f9fdcf31` | MIT |
+| [ARASHz4/zlt-x28](https://github.com/ARASHz4/zlt-x28) | `69ee87330a` | 没有写明 |
+| [SajjadSamaei/ModemBar](https://github.com/SajjadSamaei/ModemBar) | `a38f0ca138` | MIT |
+| [mattDev0/celldeck](https://github.com/mattDev0/celldeck) | `10727e4a90` | MIT |
+| [AbadanVpn/X28Pro-Panel](https://github.com/AbadanVpn/X28Pro-Panel) | `f30e108156` | 没有写明 |
+| [donething/myrouter-go](https://github.com/donething/myrouter-go) | `60b46e19a4` | 没有写明 |
+
+**更正**：25.3 节说移动数据只有命令名（`227`）、没有参数。`227` 仍然如此，这里用的是 `222`。
+
+**没做的**：
+
+- 锁 5G 小区要带频段（`nr_lock_cell_band`）或子载波间隔（`nr_lock_scs`）的写法、写入令牌的其他来源：需要换着写法试，留到下一步。
+- S200、X31C 用 `1000` 系列命令读信号，部分运营商固件连命令号都换了：等真机。
+- 锁频段以后要不要重启才生效：等真机。
+- `login_times` 各固件含义不一样（还剩几次、已经错了几次），不显示。
+
+**还不清楚的**：X28 PRO 的 `218` 应答里到底有没有 `mode5g`；锁小区失败时，`160` 的其他字段是什么样。

@@ -341,39 +341,40 @@ Usually at `192.168.0.1`; sign in with the user name and password of the router'
 
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| VN007 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+VN007) |
-| VN007+ | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+VN007%2B) |
-| VN009 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+VN009) |
-| ZLT X20 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X20) |
-| ZLT X21 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X21) |
-| ZLT X21G | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X21G) |
-| ZLT X25 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X25) |
-| ZLT X28 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X28) |
-| ZLT X28 Pro | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X28+Pro) |
-| ZLT X30 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X30) |
-| ZLT X100 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X100) |
-| ZLT X300M | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X300M) |
-| LT500 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+LT500) |
-| ZLT S10 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S10) |
-| ZLT S10G | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S10G) |
-| ZLT S12 Pro | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S12+Pro) |
-| ZLT S20 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S20) |
-| ZLT S25 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S25) |
-| ZLT S50 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S50) |
-| ZLT X11 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X11) |
-| ZLT P11 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+P11) |
-| ZLT P28 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+P28) |
-| ZLT T30 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+T30) |
-| ZLT T20 | Industrial gateway | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+T20) |
-| MP510 | Industrial gateway | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MP510) |
-| ZLT M30S | Mobile router | Tozed · goform | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+M30S) |
-| ZLT M60 | Mobile router | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+M60) |
+| VN007 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+VN007) |
+| VN007+ | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+VN007%2B) |
+| VN009 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+VN009) |
+| ZLT X20 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X20) |
+| ZLT X21 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X21) |
+| ZLT X21G | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X21G) |
+| ZLT X25 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X25) |
+| ZLT X28 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X28) |
+| ZLT X28 Pro | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X28+Pro) |
+| ZLT X30 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X30) |
+| ZLT X100 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X100) |
+| ZLT X300M | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X300M) |
+| LT500 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+LT500) |
+| ZLT S10 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S10) |
+| ZLT S10G | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S10G) |
+| ZLT S12 Pro | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S12+Pro) |
+| ZLT S20 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S20) |
+| ZLT S25 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S25) |
+| ZLT S50 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+S50) |
+| ZLT X11 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+X11) |
+| ZLT P11 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+P11) |
+| ZLT P28 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+P28) |
+| ZLT T30 | Outdoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+T30) |
+| ZLT T20 | Industrial gateway | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+T20) |
+| MP510 | Industrial gateway | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MP510) |
+| ZLT M30S | Mobile router | Tozed · goform | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+M30S) |
+| ZLT M60 | Mobile router | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+M60) |
 | ZLT T10D MAX | Indoor CPE | goform | ? | ? | ? | ? | △ | △ | ? | ? |  |  | — | ? |  | ? | △ | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+ZLT+T10D+MAX) |
 
 Notes for this table:
 
 - △ SMS: sends messages and deletes received ones; deleting a sent message and marking one read are not on record for the router's interface, so FengSui can do neither here (every model but the ZLT T10D MAX).
 - △ Reboot & redial: reboot only; FengSui does not do redial here yet (every model but the ZLT T10D MAX).
+- △ Mobile data: FengSui first reads whether the router has this switch; on firmware that does not show it, FengSui sends no command (every model but the ZLT T10D MAX).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model but the ZLT T10D MAX).
 - FengSui keeps track of what you have not read (it cannot change the router's own unread mark) (every model but the ZLT T10D MAX).
 - Some operator builds wrap the interface in a layer of encryption; FengSui cannot connect to those (every model but the ZLT T10D MAX).
@@ -518,13 +519,13 @@ Usually at `192.168.0.1`; sign in with the user name `admin` and the admin passw
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
 | UNISOC V510 mgdb | Indoor CPE | Pinsu | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+UNISOC+V510+mgdb) |
-| SRT838 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT838) |
-| SRT853 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT853) |
-| CPE905 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+CPE905) |
-| FNR310 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+FNR310) |
-| A50 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+A50) |
-| H80 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H80) |
-| T1 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ |  |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+T1) |
+| SRT838 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT838) |
+| SRT853 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT853) |
+| CPE905 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+CPE905) |
+| FNR310 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+FNR310) |
+| A50 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+A50) |
+| H80 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+H80) |
+| T1 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+T1) |
 
 Notes for this table:
 
@@ -533,6 +534,7 @@ Notes for this table:
 - Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under FengSui settings → Device (UNISOC V510 mgdb).
 - No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable (UNISOC V510 mgdb).
 - △ SMS: sends messages and deletes received ones; deleting a sent message and marking one read are not on record for the router's interface, so FengSui can do neither here (every model but the UNISOC V510 mgdb).
+- △ Mobile data: FengSui first reads whether the router has this switch; on firmware that does not show it, FengSui sends no command (every model but the UNISOC V510 mgdb).
 - FengSui keeps track of what you have not read (it cannot change the router's own unread mark) (every model but the UNISOC V510 mgdb).
 - Some operator builds wrap the interface in a layer of encryption; FengSui cannot connect to those (every model but the UNISOC V510 mgdb).
 - The notes say these use Tozed's `/cgi-bin/http.cgi` interface or a `/cgi-bin/lua.cgi` variant of it; FengSui implements the first only (every model but the UNISOC V510 mgdb).

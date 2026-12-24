@@ -76,6 +76,18 @@ Thanks to [aabichou/rezo](https://github.com/aabichou/rezo): FengSui consulted t
 
 Thanks to [mralinp/zlt-x28-openwrt](https://github.com/mralinp/zlt-x28-openwrt): FengSui consulted the interface notes it collects when reading whether a Tozed router is connected, and when adding deleting SMS and USSD. FengSui contains none of its code and does not depend on it.
 
+Thanks to [Ariiima/ZLT-X28-Pro](https://github.com/Ariiima/ZLT-X28-Pro): FengSui consulted the interface notes it collects when handling the network mode of a Tozed X28 PRO, its answers to a band lock and the reasons it gives for a refusal. FengSui contains none of its code and does not depend on it.
+
+Thanks to [ARASHz4/zlt-x28](https://github.com/ARASHz4/zlt-x28): FengSui consulted the interface notes it collects when handling the network mode, the mobile data switch and the refusal reasons of Tozed routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [SajjadSamaei/ModemBar](https://github.com/SajjadSamaei/ModemBar): FengSui consulted the interface notes it collects when telling a wrong password from a locked login on Tozed routers, and when handling the network mode of an X28 PRO. FengSui contains none of its code and does not depend on it.
+
+Thanks to [mattDev0/celldeck](https://github.com/mattDev0/celldeck): FengSui consulted the interface notes it collects when recognising a refused login, a failed cell lock and the operator's name on Tozed routers, and when adding their mobile data switch. FengSui contains none of its code and does not depend on it.
+
+Thanks to [AbadanVpn/X28Pro-Panel](https://github.com/AbadanVpn/X28Pro-Panel): FengSui consulted the interface notes it collects when recognising a refused login on Tozed routers and reading their mobile data switch. FengSui contains none of its code and does not depend on it.
+
+Thanks to [donething/myrouter-go](https://github.com/donething/myrouter-go): FengSui consulted the interface notes it collects when handling the empty answer to a reboot and a refused login on Tozed routers (China Unicom VN007+). FengSui contains none of its code and does not depend on it.
+
 ## FiberHome
 
 Thanks to [Curtion/fiberhome-cpe-lg6121f-sms-notice](https://github.com/Curtion/fiberhome-cpe-lg6121f-sms-notice): FengSui consulted the interface notes it collects when adding SMS for FiberHome. FengSui contains none of its code and does not depend on it.
