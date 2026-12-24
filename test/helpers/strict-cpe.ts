@@ -1,4 +1,5 @@
 import { LanRouter } from "./hilink-security.ts";
+import { WLANDBHO_ACCEPTED, wlandbhoChange } from "./wlandbho.ts";
 import crypto from "node:crypto";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScram, curve25519Mul, huaweiXssDecode } from "../../src/protocols/hilink/crypto.ts";
 import { jsonToXml, getXmlBlocks, getXmlTag, getXmlTextPreserve } from "../../src/protocols/hilink/xml.ts";
@@ -545,9 +546,8 @@ export function createStrictCpe(opts: StrictCpeOptions = {}) {
       return reply("<response>OK</response>");
     }
     if (p === "/api/wlan/wlandbho") {
-      const parsed = JSON.parse(plainBody) as { MloEnable?: unknown; DbhoEnable?: unknown };
-      router.wifi = { MloEnable: parsed.MloEnable === true, DbhoEnable: parsed.DbhoEnable === true };
-      return reply("<response>OK</response>");
+      Object.assign(router.wifi, wlandbhoChange(plainBody, headers));
+      return reply(WLANDBHO_ACCEPTED);
     }
     if (p === "/api/sms/send-sms") {
       const date = getXmlTag(plainBody, "Date") ?? "";

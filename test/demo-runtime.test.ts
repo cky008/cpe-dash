@@ -171,6 +171,8 @@ describe("the live demo's back end", () => {
     const { runtime, clock } = await demo("verified");
     assert.equal((await write(runtime, "/api/control/antenna", { mode: "external" })).status, 200);
     assert.equal(((await write(runtime, "/api/control/security", { upnpEnabled: false })).json["settings"] as { upnpEnabled: boolean }).upnpEnabled, false);
+    const wifi7 = (await write(runtime, "/api/control/wifi7", { mloEnable: false, dbhoEnable: false })).json["wifi7"] as { writes: Array<{ state: string }> };
+    assert.deepEqual(wifi7.writes.map((w) => w.state), ["confirmed", "confirmed"], "the demo's router takes FengSui's form");
     assert.equal((await write(runtime, "/api/control/mobile-data", { enabled: false })).status, 200);
     runtime.router.advance();
     let t = await telemetry(runtime);

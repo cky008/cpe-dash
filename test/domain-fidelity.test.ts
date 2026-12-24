@@ -339,6 +339,7 @@ describe("read-modify-write controls never write guessed values", () => {
       assert.deepEqual(fx.cpe.router.firewall, { main: 1, ipFilter: 1, wanPing: 1, macFilter: 1, urlFilter: 0 });
       await fx.core.controls.setWifi7Settings({ dbhoEnable: false });
       assert.deepEqual(fx.cpe.router.wifi, { MloEnable: true, DbhoEnable: false });
+      assert.deepEqual(fx.cpe.stats.writes.filter((w) => w.path === "/api/wlan/wlandbho").map((w) => w.body), ['{"data":{"DbhoEnable":false}}'], "the other switch is not sent along");
     } finally {
       await fx.close();
     }

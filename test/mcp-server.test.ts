@@ -17,6 +17,7 @@ import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
 import { mockConnection } from "./helpers/connection.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
+import { wlandbhoEndpoint, wlandbhoPost } from "./helpers/wlandbho.ts";
 
 function createMockSchedulerFixture(opts: {
   password?: string;
@@ -30,6 +31,7 @@ function createMockSchedulerFixture(opts: {
   let tokenSeq = 0;
   let lastFirstNonce = "";
   const nextToken = (): string => `st_${String(++tokenSeq).padStart(29, "0")}`;
+  const wlandbho = wlandbhoEndpoint();
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.toString());
@@ -170,7 +172,7 @@ function createMockSchedulerFixture(opts: {
       return makeRes("<response><bridgemode>0</bridgemode></response>");
     }
     if (pathname === "/api/wlan/wlandbho") {
-      return makeRes(method === "POST" ? '{"errcode":0}' : '{"MloEnable":true,"DbhoEnable":true}');
+      return makeRes(wlandbho.answer(method, init));
     }
     if (pathname === "/api/device/antenna_set_type") {
       return makeRes(method === "POST" ? "<response>OK</response>" : "<response><antennasettype>0</antennasettype></response>");
@@ -221,7 +223,7 @@ function createMockSchedulerFixture(opts: {
     }
   };
 
-  return { core, scheduler, cleanup };
+  return { core, scheduler, cleanup, wlandbho };
 }
 
 describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch", () => {
@@ -935,7 +937,7 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
             name: "set_wifi_and_antenna",
             arguments: {
               mloEnable: true,
-              dbhoEnable: true,
+              dbhoEnable: false,
               antennaMode: "external",
               confirm: true,
             },
@@ -943,6 +945,8 @@ describe("FengSuiMcpServer protocol, schema, safe JSON parsing & tool dispatch",
         })
       )) as JsonRpcSuccessResponse;
       assert.equal((wifiAnt.result as { isError: boolean }).isError, false);
+      assert.deepEqual(fx.wlandbho.posts, [wlandbhoPost("MloEnable", true), wlandbhoPost("DbhoEnable", false)], "MCP: the page's form, one switch per request");
+      assert.deepEqual(fx.wlandbho.state, { MloEnable: true, DbhoEnable: false });
 
       // set_wifi_and_antenna with antennaMode only ("auto" and "internal")
       const antAuto = (await server.handleRawJsonMessage(

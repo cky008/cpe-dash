@@ -3,18 +3,17 @@ import { type AntennaModeName, type CellLockCommand, type GuardedCells, CpeContr
 import { type WriteCheck, settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import { buildXmlRequest, getXmlTag, xmlToFlatRecord } from "../../protocols/hilink/xml.ts";
-import type { Wifi7Outcome } from "../../router-contract.ts";
 import { type BandInput, type RatName, bandsToHexMask, parseBandNumber, validatePci } from "../../rf-bounds.ts";
 import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
 import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../../band-mask.ts";
 import { ALL_LTE_BANDS, ALL_NR_BANDS } from "../bands.ts";
 import { sendInForms } from "../write-forms.ts";
 import { type AllBandsForm, type LockBandCheck, type LockFreqSide, type LockFreqState, allBandsText, buildNrBandLockXml, buildUnlockAllLocksXml, inAllBandsForm, lockBandForms, parseLockFreq } from "./band-lock.ts";
-import { cellLockStateOf, parseWifi7DbhoJson, prepareCellLockPayload, readFirewallSwitches, updateAntennaMode } from "./requests.ts";
+import { cellLockStateOf, prepareCellLockPayload, readFirewallSwitches, updateAntennaMode } from "./requests.ts";
 
 /**
  * The H168-383's own requests for the locks on `net/lock-freq` (5G bands, a channel, a cell), the
- * router switches (UPnP, DMZ, firewall, Wi-Fi 7, antenna), sent to another model of the same HiLink
+ * router switches (UPnP, DMZ, firewall, antenna), sent to another model of the same HiLink
  * web interface whose identification found those endpoints (`ROUTER_FAMILY_FACTS.huawei.probe`,
  * protocol notes appendix A.11). The payloads come from the H168-383's builders; what changes is
  * only what the router decides itself: the bands a lock may name (the 3GPP tables and the LTE bands
@@ -35,7 +34,6 @@ const LOCK_FREQ = "/api/net/lock-freq";
 const UPNP = "/api/security/upnp";
 const DMZ = "/api/security/dmz";
 const FIREWALL = "/api/security/firewall-switch";
-const WLANDBHO = "/api/wlan/wlandbho";
 const ANTENNA_SET = "/api/device/antenna_set_type";
 const ANTENNA_IN_USE = "/api/device/antenna_type";
 
@@ -858,23 +856,6 @@ export async function checkedSecuritySwitches(
   }
   for (const { path, settings } of writes) parts.push(await settingsWritten(session, path, settings));
   settleCheck(check, parts.includes(false) ? false : parts.includes(null) ? null : true);
-}
-
-/** Wi-Fi 7 band aggregation (MLO) and "5 GHz preferred" (DBHO): the H168-383's JSON, then read back. */
-export async function checkedWifi7(session: EphemeralCpeSession, check: WriteCheck, input: { mloEnable?: boolean; dbhoEnable?: boolean }): Promise<Wifi7Outcome> {
-  if (input.mloEnable === undefined && input.dbhoEnable === undefined) throw new CpeControlValidationError("Specify mloEnable and/or dbhoEnable");
-  const current = parseWifi7DbhoJson(await session.get(WLANDBHO));
-  const next = { MloEnable: input.mloEnable ?? current.mloEnable, DbhoEnable: input.dbhoEnable ?? current.dbhoEnable };
-  check.endpoints.push(WLANDBHO);
-  await session.postJson(WLANDBHO, next);
-  let read: { mloEnable: boolean; dbhoEnable: boolean } | null;
-  try {
-    read = parseWifi7DbhoJson(await session.get(WLANDBHO));
-  } catch {
-    read = null;
-  }
-  settleCheck(check, read === null ? null : read.mloEnable === next.MloEnable && read.dbhoEnable === next.DbhoEnable);
-  return { mloEnable: next.MloEnable, dbhoEnable: next.DbhoEnable, before: current, observed: read };
 }
 
 /**

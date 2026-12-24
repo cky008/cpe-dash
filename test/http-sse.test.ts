@@ -46,6 +46,7 @@ import { mockConnection } from "./helpers/connection.ts";
 import { testHttpServer } from "./helpers/http-server.ts";
 import { selfSignedCertificate, serialNumber } from "./helpers/self-signed.ts";
 import { removeTempDir, tempDir } from "./helpers/temp-dir.ts";
+import { wlandbhoEndpoint, wlandbhoPost } from "./helpers/wlandbho.ts";
 import { SCHEDULER_STUCK_AFTER_MS } from "../src/http-api.ts";
 
 function rawHttpRequest(opts: {
@@ -89,6 +90,7 @@ function createMockCpeFetch(opts: {
   password?: string;
   loginStateXml?: string;
   onPost?: (path: string, body: string) => void;
+  wlandbho?: ReturnType<typeof wlandbhoEndpoint>;
 } = {}) {
   const password = opts.password ?? "sched_test_password";
   const saltHex = "aa".repeat(32);
@@ -96,6 +98,7 @@ function createMockCpeFetch(opts: {
   let tokenSeq = 0;
   let lastFirstNonce = "";
   const nextToken = (): string => `st_${String(++tokenSeq).padStart(29, "0")}`;
+  const wlandbho = opts.wlandbho ?? wlandbhoEndpoint();
 
   const fetchImpl: typeof fetch = async (input, init) => {
     const url = new URL(typeof input === "string" ? input : input.toString());
@@ -236,7 +239,7 @@ function createMockCpeFetch(opts: {
       return makeRes("<response><bridgemode>0</bridgemode></response>");
     }
     if (pathname === "/api/wlan/wlandbho") {
-      return makeRes(method === "POST" ? '{"errcode":0}' : '{"MloEnable":true,"DbhoEnable":true}');
+      return makeRes(wlandbho.answer(method, init));
     }
     if (pathname === "/api/device/antenna_set_type") {
       return makeRes(method === "POST" ? "<response>OK</response>" : "<response><antennasettype>0</antennasettype></response>");
@@ -264,6 +267,8 @@ interface TestServerContext {
   core: FengSuiCore;
   /** While `refuseLogins` is set, the mock router answers every password as wrong (the way to a latched breaker). */
   router: { refuseLogins: boolean };
+  /** The Wi-Fi 7 switches the mock router holds, and every write of them. */
+  wlandbho: ReturnType<typeof wlandbhoEndpoint>;
   scheduler: MutexSessionScheduler;
   sseBus: SseEventBus;
   mcpServer: FengSuiMcpServer;
@@ -332,7 +337,9 @@ async function createTestHttpServer(opts: {
   fs.writeFileSync(envPath, dummyEnv.join("\n"), "utf8");
 
   const config = loadConfig({ envPath, ignoreProcessEnv: true });
+  const wlandbho = wlandbhoEndpoint();
   const mockFetch = createMockCpeFetch({
+    wlandbho,
     password: config.cpePassword,
     loginStateXml: opts.loginStateXml,
     onPost: opts.onPost,
@@ -397,6 +404,7 @@ async function createTestHttpServer(opts: {
     server,
     core,
     router,
+    wlandbho,
     scheduler,
     sseBus,
     mcpServer,
@@ -1447,6 +1455,9 @@ describe("FengSuiHttpServer security guards, auth flows, REST API, SSE & static 
         body: JSON.stringify(asSent("POST", "/api/control/wifi7", { mloEnable: true, dbhoEnable: false })),
       });
       assert.equal(rWifi.status, 200);
+      const { wifi7 } = (await rWifi.json()) as { wifi7: { mloEnable: boolean; dbhoEnable: boolean; writes: Array<{ setting: string; state: string }> } };
+      assert.deepEqual([wifi7.mloEnable, wifi7.dbhoEnable, wifi7.writes.map((w) => [w.setting, w.state])], [true, false, [["mloEnable", "confirmed"], ["dbhoEnable", "confirmed"]]]);
+      assert.deepEqual(fx.wlandbho.posts, [wlandbhoPost("MloEnable", true), wlandbhoPost("DbhoEnable", false)], "REST: the page's form, one switch per request");
 
       // 9. Control: antenna
       const rAnt = await fetch(`${fx.baseUrl}/api/control/antenna`, {

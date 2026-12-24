@@ -547,24 +547,26 @@ describe("the router's settings, in a browser", () => {
     try {
       await signIn(page, d, DESKTOP);
       await watch();
-      await showGroup(page, "wifi");
-      const mlo = `${DRAWER}.querySelector('input[aria-label="Wi-Fi 7 multi-link (MLO)"]')`;
-      const status = `${DRAWER}.querySelector('[data-write="mloEnable"]')`;
-      await page.waitUntil(`${mlo}?.disabled === false && /^Updated/.test(${STAMP})`, "the Wi-Fi switch, the group read");
-      const was = await page.evaluate<boolean>(`${mlo}.checked`);
+      await showGroup(page, "cellular");
+      const mode = (name: string): string => `${DRAWER}.querySelector('[data-setting="antenna.${name}"]')`;
+      const pressed = (name: string): Promise<boolean> => page.evaluate<boolean>(`${mode(name)}.getAttribute('aria-pressed') === 'true'`);
+      const status = `${DRAWER}.querySelector('[data-write="antennaMode"]')`;
+      await page.waitUntil(`${mode("internal")}?.disabled === false && /^Updated/.test(${STAMP})`, "the antenna choice, the group read");
+      assert.equal(await pressed("auto"), true);
       await settle();
-      await page.evaluate(`${mlo}.click(); true`);
+      await page.evaluate(`${mode("internal")}.click(); true`);
       await page.waitUntil(isOpen("confirmDialog"), "the confirmation");
       await page.click("#confirmOk");
-      // Accepted is not checked: the switch stays at the value read last, and a read is offered
+      // Accepted is not checked: the mode stays the one read last, and a read is offered
       await page.waitUntil(`${status}?.dataset.state === 'unread'`, "the write, submitted and not checked");
-      assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), was);
+      assert.equal(await pressed("auto"), true);
       assert.equal(await page.evaluate<boolean>(`${status}.querySelector('[data-action=check-write]') !== null`), true);
       // The drawer's own read a quarter of a minute on says what became of it
       await ahead(AUTO_READ_MS + 1000);
       await page.waitUntil(`${status}?.dataset.state === 'confirmed'`, "the write, settled by the read nobody asked for");
-      assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), !was);
-      assert.deepEqual(await posts(), ["POST /api/settings/refresh"]);
+      assert.equal(await pressed("internal"), true);
+      // The group's own read and nothing else: the settings and, in this group, the mobile network's
+      assert.deepEqual((await posts()).sort(), ["POST /api/cellular/refresh", "POST /api/settings/refresh"]);
       assert.deepEqual(page.exceptions, []);
       await closeDialogs(page);
     } finally {

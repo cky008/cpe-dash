@@ -65,7 +65,7 @@ export interface LoginFreeProbe {
 export interface AcceptedSetting<T> {
   /** The value asked for. */
   value: T;
-  /** What the write's own session read back (`none`: it did not read, as on the H168-383). */
+  /** What the write's own session read back (`none`: it did not read, as with the H168-383's antenna and mobile data). */
   readback: ReadbackOutcome;
 }
 
@@ -77,6 +77,8 @@ export interface AntennaChoice {
 /** The Wi-Fi 7 switches as sent, with what the same session read before and, where it reads back, after. */
 export interface Wifi7Outcome extends Wifi7Switches {
   before: Wifi7Switches;
+  /** The switches that went out: the second of two waits for the first to read back as asked. One that stayed behind has the value read last. */
+  sent: ReadonlyArray<keyof Wifi7Switches>;
   /** Left out: not read back. `null`: the read-back failed. */
   observed?: Wifi7Switches | null;
 }

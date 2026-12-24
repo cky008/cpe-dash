@@ -20,6 +20,7 @@ import { aesGcmDecrypt, aesGcmEncrypt, computeScramAsync, generateEccSession, sc
 import { timingSafeEqualString } from "../../constant-time.ts";
 import type { ApiErrorTally, LoginScheme, TokenFlow } from "../../device-profile.ts";
 import { readBoundedResponseText } from "../../http-body.ts";
+import { parseJsonSafeNullProto } from "../../json-safe.ts";
 import type { CpeLoginState, EncryptionType } from "../../types.ts";
 import { type SessionAttempt, type SessionAttemptContext, SessionClient, type SessionPrecheck, type SessionProtocol } from "../../session-client.ts";
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, CpeSessionClosedError, CpeTransportError, LOGIN_UNCONFIRMED_CODE, LoginMethodError } from "../../session-errors.ts";
@@ -28,6 +29,19 @@ import { MAX_XML_BYTES, buildXmlRequest, getXmlTag, parseXmlError } from "./xml.
 
 function readCpeResponseText(res: Response): Promise<string> {
   return readBoundedResponseText(res, MAX_XML_BYTES);
+}
+
+/** The `errcode` of a JSON answer, a number or its text; `null`: not JSON, or nothing that reads as a code. */
+function readErrcode(answer: string): string | null {
+  let parsed: unknown;
+  try {
+    parsed = parseJsonSafeNullProto(answer);
+  } catch {
+    return null;
+  }
+  const code = parsed !== null && typeof parsed === "object" && "errcode" in parsed ? parsed.errcode : null;
+  const text = typeof code === "number" || typeof code === "string" ? String(code).trim() : "";
+  return /^-?\d{1,10}$/.test(text) ? text : null;
 }
 
 /**
@@ -409,7 +423,7 @@ export class EphemeralCpeSession {
   async #post(
     apiPath: string,
     body: string | ((token: string) => string),
-    opts: { clearTokensOnResponse?: boolean; contentType?: string; overrideTimeoutMs?: number; onAnswer?: () => void; onSend?: () => void },
+    opts: { clearTokensOnResponse?: boolean; contentType?: string; responseFormat?: "JSON"; overrideTimeoutMs?: number; onAnswer?: () => void; onSend?: () => void },
     releasing: boolean
   ): Promise<string> {
     const timeoutMs = opts.overrideTimeoutMs ?? this.timeoutMs;
@@ -424,6 +438,7 @@ export class EphemeralCpeSession {
         Accept: "*/*",
         __RequestVerificationToken: token,
       };
+      if (opts.responseFormat) headers._ResponseFormat = opts.responseFormat;
       const cookie = this.#cookieHeader();
       if (cookie) headers.Cookie = cookie;
 
@@ -492,12 +507,18 @@ export class EphemeralCpeSession {
   }
 
   /**
-   * Perform an authenticated JSON POST (e.g. `POST /api/wlan/wlandbho`) with CSRF token rotation.
+   * A JSON write as the router's own page sends it (`POST /api/wlan/wlandbho`, H168-383, captured
+   * 2026-12-24): the payload inside `data`, and the answer asked for as JSON. A refusal throws
+   * whether it comes as HiLink's XML error or as an `errcode` other than 0. `false`: the answer has
+   * no `errcode` FengSui can read, so only reading the setting back tells what became of the write.
    */
-  async postJson(apiPath: string, payloadObj: Record<string, unknown>): Promise<string> {
-    return await this.postRaw(apiPath, JSON.stringify(payloadObj), {
-      contentType: "application/json; charset=UTF-8",
-    });
+  async postJson(apiPath: string, data: Record<string, unknown>): Promise<boolean> {
+    const answer = await this.#post(apiPath, JSON.stringify({ data }), { contentType: "application/json;charset=UTF-8", responseFormat: "JSON" }, false);
+    const code = readErrcode(answer);
+    if (code === null) return false;
+    if (Number(code) === 0) return true;
+    this.#onApiError?.("POST", apiPath, code);
+    throw new CpeApiError(code, apiPath);
   }
 
   async postEncrypted(

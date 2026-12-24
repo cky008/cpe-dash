@@ -5,6 +5,7 @@ import type { AccessControlSnapshot } from "../src/access-control.ts";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { type GlobalTelemetrySnapshot, type RouterSettingsSnapshot, verifyLockState } from "../src/cpe-domain.ts";
 import { redactAccessControl } from "../src/redact.ts";
+import { EphemeralCpeSession } from "../src/protocols/hilink/client.ts";
 import { EncryptedStateStore } from "../src/state-store.ts";
 import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import {
@@ -47,9 +48,9 @@ function setup(fault?: Fault) {
 
 const OK = { body: "<response>OK</response>" };
 const WLANDBHO = "/api/wlan/wlandbho";
-/** The router takes the write and changes nothing. */
-const ignoresWifi: Fault = (p, method) => (p === WLANDBHO && method === "POST" ? OK : undefined);
-const recordOf = (snap: RouterSettingsSnapshot | null, setting = "mloEnable") => snap?.writes?.find((w) => w.setting === setting);
+/** The mock router says OK to this one and changes nothing; FengSui does not read it back on the H168-383. */
+const ANTENNA = "/api/device/antenna_set_type";
+const recordOf = (snap: RouterSettingsSnapshot | null, setting = "antennaMode") => snap?.writes?.find((w) => w.setting === setting);
 
 describe("what is known of a settings write (rules)", () => {
   const T = 1_000_000;
@@ -156,34 +157,71 @@ describe("what the polls say of a redial (rules)", () => {
 
 describe("the H168-383's settings after a write it only said OK to", () => {
   it("keeps the last reading until a new one, calls the old value unchanged, and sends nothing of its own", async () => {
-    let ignore = true;
-    const fx = setup((...args) => (ignore ? ignoresWifi(...args) : undefined));
+    let code = "0";
+    const fx = setup((p, method) => (p === ANTENNA && method === "GET" ? { body: `<response><antennasettype>${code}</antennasettype></response>` } : undefined));
     try {
       // The model is known, so the write does not have to ask for it first
       await fx.core.monitor.refreshTelemetry();
       const first = await fx.core.monitor.refreshSettings();
-      assert.deepEqual([first?.wifi7.mloEnable, first?.writes], [true, undefined]);
+      assert.deepEqual([first?.antenna.mode, first?.writes], ["auto", undefined]);
       const from = fx.cpe.stats.requests.length;
-      const done = await fx.core.controls.setWifi7Settings({ mloEnable: false });
+      const done = await fx.core.controls.setAntennaMode("internal");
       const sent = fx.cpe.stats.requests.slice(from).map((r) => `${r.method} ${r.path}`);
-      assert.deepEqual(sent.slice(sent.indexOf("POST /api/user/authentication_login") + 1), [`GET ${WLANDBHO}`, `POST ${WLANDBHO}`, "POST /api/user/logout"], "the same requests as ever, no read-back");
-      assert.deepEqual([done.mloEnable, done.dbhoEnable], [false, true], "what was asked for");
-      assert.deepEqual(done.writes.map((w) => [w.setting, w.requested, w.before, w.state]), [["mloEnable", false, true, "unread"]]);
+      assert.deepEqual(sent.slice(sent.indexOf("POST /api/user/authentication_login") + 1), [`POST ${ANTENNA}`, "POST /api/user/logout"], "the same requests as ever, no read-back");
+      assert.equal(done.mode, "internal", "what was asked for");
+      assert.deepEqual(done.writes.map((w) => [w.setting, w.requested, w.before, w.state]), [["antennaMode", "internal", "auto", "unread"]]);
       const cached = fx.core.monitor.getCachedSettings();
-      assert.deepEqual([cached?.wifi7.mloEnable, cached?.capturedAtMs, recordOf(cached)?.state], [true, first?.capturedAtMs, "unread"]);
+      assert.deepEqual([cached?.antenna.mode, cached?.capturedAtMs, recordOf(cached)?.state], ["auto", first?.capturedAtMs, "unread"]);
       assert.equal(fx.pushed.at(-1), cached);
 
       assert.equal(recordOf(await fx.core.monitor.refreshSettings())?.state, "unchanged");
       assert.equal(recordOf(await fx.core.monitor.refreshSettings())?.state, "unchanged", "however often it is read");
-      assert.equal(fx.cpe.count(WLANDBHO, "POST"), 1, "never sent again");
+      assert.equal(fx.cpe.count(ANTENNA, "POST"), 1, "never sent again");
 
-      ignore = false;
-      await fx.core.controls.setWifi7Settings({ mloEnable: false });
+      await fx.core.controls.setAntennaMode("internal");
+      code = "1";
       const taken = await fx.core.monitor.refreshSettings();
-      assert.deepEqual([taken?.wifi7.mloEnable, recordOf(taken)?.state], [false, "confirmed"]);
+      assert.deepEqual([taken?.antenna.mode, recordOf(taken)?.state], ["internal", "confirmed"]);
+      // Changed back on the router's own page
+      code = "0";
+      assert.equal(recordOf(await fx.core.monitor.refreshSettings())?.state, "changed_later");
+    } finally {
+      await fx.close();
+    }
+  });
+
+  it("reads Wi-Fi 7 back in the write's own session, and says so at once", async () => {
+    const fx = setup();
+    try {
+      await fx.core.monitor.refreshTelemetry();
+      await fx.core.monitor.refreshSettings();
+      const from = fx.cpe.stats.requests.length;
+      const done = await fx.core.controls.setWifi7Settings({ mloEnable: false });
+      const sent = fx.cpe.stats.requests.slice(from).map((r) => `${r.method} ${r.path}`);
+      assert.deepEqual(sent.slice(sent.indexOf("POST /api/user/authentication_login") + 1), [`GET ${WLANDBHO}`, `POST ${WLANDBHO}`, `GET ${WLANDBHO}`, "POST /api/user/logout"]);
+      assert.equal(fx.cpe.stats.writes.find((w) => w.path === WLANDBHO)?.body, '{"data":{"MloEnable":false}}');
+      assert.deepEqual([done.mloEnable, done.dbhoEnable], [false, true]);
+      assert.deepEqual(done.writes.map((w) => [w.setting, w.requested, w.before, w.state]), [["mloEnable", false, true, "confirmed"]]);
+      assert.deepEqual(fx.core.monitor.getCachedSettings()?.wifi7, { mloEnable: false, dbhoEnable: true });
+      assert.deepEqual(fx.core.scheduler.genericWrites.map((w) => [w.action, w.readback]), [["set_wifi7_mlo", "match"]]);
       // Changed back on the router's own page
       fx.cpe.router.wifi = { MloEnable: true, DbhoEnable: true };
-      assert.equal(recordOf(await fx.core.monitor.refreshSettings())?.state, "changed_later");
+      assert.equal(recordOf(await fx.core.monitor.refreshSettings(), "mloEnable")?.state, "changed_later");
+    } finally {
+      await fx.close();
+    }
+  });
+
+  it("alerts when the router says yes to Wi-Fi 7 and nothing changes, and leaves the second switch out", async (t) => {
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async () => undefined);
+    const fx = setup((p, method) => (p === WLANDBHO && method === "POST" ? { body: '{"errcode":0}' } : undefined));
+    try {
+      await fx.core.monitor.refreshSettings();
+      const done = await fx.core.controls.setWifi7Settings({ mloEnable: false, dbhoEnable: false });
+      assert.deepEqual(done.writes.map((w) => [w.setting, w.requested, w.state]), [["mloEnable", false, "unchanged"]]);
+      assert.equal(done.dbhoEnable, true, "not sent: the router's own value");
+      assert.equal(fx.cpe.count(WLANDBHO, "POST"), 1);
+      assert.deepEqual(fx.core.scheduler.stateStore.getState().recentAlerts.map((a) => a.code), ["WRITE_READBACK_MISMATCH"]);
     } finally {
       await fx.close();
     }
@@ -207,10 +245,10 @@ describe("the H168-383's settings after a write it only said OK to", () => {
 
   it("tells no reading, a failed one and a skipped one apart, and marks someone else's session", async () => {
     let broken = false;
-    const fx = setup((p, method, headers) => (broken && p === "/api/security/upnp" ? "transport" : ignoresWifi(p, method, headers)));
+    const fx = setup((p) => (broken && p === "/api/security/upnp" ? "transport" : undefined));
     try {
       await fx.core.monitor.refreshSettings();
-      await fx.core.controls.setWifi7Settings({ mloEnable: false });
+      await fx.core.controls.setAntennaMode("internal");
       broken = true;
       await assert.rejects(fx.core.monitor.refreshSettings());
       let record = recordOf(fx.core.monitor.getCachedSettings());
@@ -233,14 +271,14 @@ describe("the H168-383's settings after a write it only said OK to", () => {
     const began = new Promise<void>((resolve) => {
       reading = resolve;
     });
-    const fx = setup((p, method, headers) => {
+    const fx = setup((p) => {
       if (p === "/api/security/upnp") reading();
-      return ignoresWifi(p, method, headers);
+      return undefined;
     });
     try {
       const read = fx.core.monitor.refreshSettings();
       await began;
-      await Promise.all([read, fx.core.controls.setWifi7Settings({ mloEnable: false })]);
+      await Promise.all([read, fx.core.controls.setAntennaMode("internal")]);
       assert.equal(recordOf(fx.core.monitor.getCachedSettings())?.state, "unread");
       assert.equal(recordOf(await fx.core.monitor.refreshSettings())?.state, "unchanged");
     } finally {
@@ -251,12 +289,12 @@ describe("the H168-383's settings after a write it only said OK to", () => {
   it("keeps the record of a write made before any settings were read for the first read, and only the newest write per setting", async () => {
     const fx = setup();
     try {
-      await fx.core.controls.setWifi7Settings({ mloEnable: false });
+      await fx.core.controls.setAntennaMode("internal");
       assert.equal(fx.core.monitor.getCachedSettings(), null);
       assert.equal(fx.pushed.length, 0);
-      await fx.core.controls.setWifi7Settings({ mloEnable: true });
+      await fx.core.controls.setAntennaMode("auto");
       const read = await fx.core.monitor.refreshSettings();
-      assert.deepEqual(read?.writes?.map((w) => [w.setting, w.requested, w.before, w.state]), [["mloEnable", true, false, "confirmed"]]);
+      assert.deepEqual(read?.writes?.map((w) => [w.setting, w.requested, w.before, w.state]), [["antennaMode", "auto", null, "confirmed"]]);
     } finally {
       await fx.close();
     }
@@ -264,13 +302,13 @@ describe("the H168-383's settings after a write it only said OK to", () => {
 
   it("still withdraws the settings when a security write cannot be read back", async () => {
     let broken = false;
-    const fx = setup((p, method, headers) => (broken && p === "/api/security/nat" ? "transport" : ignoresWifi(p, method, headers)));
+    const fx = setup((p) => (broken && p === "/api/security/nat" ? "transport" : undefined));
     try {
       await fx.core.monitor.refreshSettings();
-      await fx.core.controls.setWifi7Settings({ mloEnable: false });
+      await fx.core.controls.setAntennaMode("internal");
       broken = true;
       assert.equal(await fx.core.controls.setSecuritySwitches({ upnpEnabled: true }), null);
-      assert.equal(fx.core.monitor.getCachedSettings(), null, "though the failed read had noted itself on the Wi-Fi record");
+      assert.equal(fx.core.monitor.getCachedSettings(), null, "though the failed read had noted itself on the antenna record");
       broken = false;
       assert.equal(recordOf(await fx.core.monitor.refreshSettings())?.state, "unchanged");
     } finally {
@@ -279,11 +317,11 @@ describe("the H168-383's settings after a write it only said OK to", () => {
   });
 
   it("goes on after a restart, and forgets everything on another router", async () => {
-    const fx = setup(ignoresWifi);
+    const fx = setup();
     let again: FengSuiCore | null = null;
     try {
       await fx.core.monitor.refreshSettings();
-      await fx.core.controls.setWifi7Settings({ mloEnable: false });
+      await fx.core.controls.setAntennaMode("internal");
       await stopFengSuiCore(fx.core);
       again = coreOn(fx.cpe, fx.dir);
       assert.equal(recordOf(again.monitor.getCachedSettings())?.state, "unread");
@@ -300,7 +338,7 @@ describe("the H168-383's settings after a write it only said OK to", () => {
 describe("settings and records stored by an earlier run", () => {
   /** The state as `write` leaves it, opened by a new run. */
   const reopened = async (write: (core: FengSuiCore) => Promise<void>, check: (core: FengSuiCore, cpe: StrictCpe) => Promise<void>): Promise<void> => {
-    const fx = setup(ignoresWifi);
+    const fx = setup();
     let again: FengSuiCore | null = null;
     try {
       await write(fx.core);
@@ -353,7 +391,7 @@ describe("settings and records stored by an earlier run", () => {
 
   it("still judges a write after a full start, whose first reads retire the stored settings", () => reopened(async (core) => {
     await core.monitor.refreshSettings();
-    await core.controls.setWifi7Settings({ mloEnable: false });
+    await core.controls.setAntennaMode("internal");
     const cached = core.monitor.getCachedSettings();
     assert.ok(cached);
     // Every process names the router by a key of its own

@@ -194,7 +194,7 @@ describe("verified features of other models", () => {
       );
       // What the retest covered in part, or saw refused, is said under the table
       const note = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("- ") && line.includes(firmware)) ?? "";
-      assert.match(note, lang === "en" ? /5G band lock and the 4G and 5G cell locks[\s\S]*`-1`[\s\S]*only UPnP was switched[\s\S]*Wi-Fi 7[\s\S]*no effect\. Cell locking and Wi-Fi 7 are still offered as experimental writes/ : /5G 锁频和 4G、5G 锁小区[\s\S]*`-1`[\s\S]*只切换过 UPnP[\s\S]*Wi-Fi 7[\s\S]*没有生效。锁小区和 Wi-Fi 7 仍作为实验性写入提供/);
+      assert.match(note, lang === "en" ? /5G band lock and the 4G and 5G cell locks[\s\S]*`-1`[\s\S]*only UPnP was switched[\s\S]*Wi-Fi 7[\s\S]*changed nothing when written[\s\S]*now follows the page and awaits a retest\. Cell locking and Wi-Fi 7 are still offered as experimental writes/ : /5G 锁频和 4G、5G 锁小区[\s\S]*`-1`[\s\S]*只切换过 UPnP[\s\S]*Wi-Fi 7[\s\S]*写了没有变化[\s\S]*已照原厂页面改正，等复测。锁小区和 Wi-Fi 7 仍作为实验性写入提供/);
       assert.doesNotMatch(note, /never checked on a real router|没有在真机上验证过/);
       assert.match(cells.at(-1) ?? "", /issues\/71|issues\/new/, "a model partly verified still asks for a report");
       assert.equal(supportedDevicesSection(lang).split(lang === "en" ? "only UPnP was switched" : "只切换过 UPnP").length, 2, "said once");

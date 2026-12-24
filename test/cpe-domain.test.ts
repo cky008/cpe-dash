@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import { HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { ReentrantCpeSessionError } from "../src/session-errors.ts";
 import { CpeControlValidationError } from "../src/cpe-domain.ts";
+import { newWriteCheck } from "../src/device-access.ts";
 import {
   applyBandLock,
   applyCellLock,
@@ -21,12 +22,14 @@ import {
 } from "../src/drivers/huawei/requests.ts";
 import { computeScram } from "../src/protocols/hilink/crypto.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
+import { wlandbhoEndpoint, wlandbhoPost } from "./helpers/wlandbho.ts";
 
 function buildMockCpeRouter(opts: {
   password?: string;
   stateLoginXml?: string;
   extraRoutes?: Record<string, (method: string, body: string) => string>;
   postedBodies?: Array<{ path: string; body: string; contentType: string }>;
+  wlandbho?: ReturnType<typeof wlandbhoEndpoint>;
 }) {
   const password = opts.password ?? "unit_test_admin_pwd";
   const saltHex = "11".repeat(32);
@@ -34,6 +37,7 @@ function buildMockCpeRouter(opts: {
   let tokenSeq = 100;
   let lastFirstNonce = "";
 
+  const wlandbho = opts.wlandbho ?? wlandbhoEndpoint();
   const nextToken = (): string => `tok_${String(++tokenSeq).padStart(28, "0")}`;
 
   const fetchImpl: typeof fetch = async (input, init) => {
@@ -274,7 +278,7 @@ function buildMockCpeRouter(opts: {
       case "/api/security/bridgemode":
         return makeRes("<response><bridgemode>0</bridgemode></response>");
       case "/api/wlan/wlandbho":
-        return makeRes(method === "POST" ? '{"errcode":0}' : '{"MloEnable":true,"DbhoEnable":true}');
+        return makeRes(wlandbho.answer(method, init));
       case "/api/device/antenna_set_type":
         return makeRes(method === "POST" ? "<response>OK</response>" : "<response><antennasettype>0</antennasettype></response>");
       case "/api/device/antenna_type":
@@ -446,7 +450,8 @@ describe("CpeDomain telemetry & router control actions", () => {
 
   it("executes validated band lock, cell lock, unlock, security/Wi-Fi7/antenna controls and guards reboot confirm: true", async () => {
     const postedBodies: Array<{ path: string; body: string; contentType: string }> = [];
-    const { fetchImpl, password } = buildMockCpeRouter({ postedBodies });
+    const wlandbho = wlandbhoEndpoint();
+    const { fetchImpl, password } = buildMockCpeRouter({ postedBodies, wlandbho });
     const client = new HuaweiCpeClient({
       cpeUrl: "http://192.168.8.1",
       cpePassword: password,
@@ -468,7 +473,7 @@ describe("CpeDomain telemetry & router control actions", () => {
         dmz: { enabled: true, ipAddress: "192.168.8.100" },
         firewall: { wanPortPingSwitch: true },
       });
-      await updateWifi7Mlo(session, { mloEnable: true, dbhoEnable: false });
+      await updateWifi7Mlo(session, { check: newWriteCheck() }, { mloEnable: true, dbhoEnable: false });
       await updateAntennaMode(session, "external");
       await updateMobileDataSwitch(session, true);
       await triggerCellularReconnect(session);
@@ -489,9 +494,9 @@ describe("CpeDomain telemetry & router control actions", () => {
     assert.ok(controlPaths.includes("/api/net/reconnect"));
     assert.ok(controlPaths.includes("/api/device/control"));
 
-    const wlanPost = postedBodies.find((p) => p.path === "/api/wlan/wlandbho");
-    assert.ok(wlanPost?.contentType.includes("application/json"));
-    assert.equal(wlanPost?.body, '{"MloEnable":true,"DbhoEnable":false}');
+    // One switch per request, each in the form of the router's own page
+    assert.deepEqual(wlandbho.posts, [wlandbhoPost("MloEnable", true), wlandbhoPost("DbhoEnable", false)]);
+    assert.deepEqual(wlandbho.state, { MloEnable: true, DbhoEnable: false });
   });
 
   it("exposes client credentials, awaits idle session, and rejects breaker hydration on mismatched password fingerprint", async () => {
@@ -574,7 +579,7 @@ describe("CpeDomain telemetry & router control actions", () => {
         CpeControlValidationError
       );
       await assert.rejects(
-        () => updateWifi7Mlo(session, {}),
+        () => updateWifi7Mlo(session, { check: newWriteCheck() }, {}),
         CpeControlValidationError
       );
       await assert.rejects(

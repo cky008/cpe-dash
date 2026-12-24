@@ -24,6 +24,7 @@ import {
   topologySnapshot,
   validateSecurityUpdateCommand,
 } from "../../cpe-domain.ts";
+import { settleCheck } from "../../device-access.ts";
 import type { EphemeralCpeSession } from "../../protocols/hilink/client.ts";
 import {
   parseHostInfoJsonList,
@@ -40,7 +41,7 @@ import { getXmlTag } from "../../protocols/hilink/xml.ts";
 import { smallIntOf } from "../../protocols/values.ts";
 import { H168_383_LTE_BANDS, hexMaskToBands, parseBandNumber } from "../../rf-bounds.ts";
 import { type RouterStatusSnapshot, type SimState, countValue, emptyRouterStatus, hasRouterStatus, partOrNull, percentValue } from "../../router-status.ts";
-import type { Wifi7Outcome } from "../../router-contract.ts";
+import type { Wifi7Outcome, Wifi7Switches, WriteContext } from "../../router-contract.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../../session-errors.ts";
 import { formatBytesBinary, formatRateBitsPerSec } from "../../units.ts";
 import {
@@ -884,29 +885,71 @@ export async function updateSecuritySettings(
   }
 }
 
+const WLANDBHO = "/api/wlan/wlandbho";
+const WIFI7_FIELDS = { mloEnable: "MloEnable", dbhoEnable: "DbhoEnable" } as const;
 /**
- * Update Wi-Fi 7 (802.11be) MLO and Dual-Band Handover (`POST /api/wlan/wlandbho` JSON). The answer
- * says the router took the request, not that it changed anything (H168-383, 2026-12-22: later reads
- * still had the old values), so what is returned as `before` is the last value actually read.
+ * How long a Wi-Fi 7 switch gets to read back as written: at once, then once a second. The router's
+ * own page read the new value 3 to 4 s after each of its four writes (H168-383, 2026-12-24); whether
+ * it is there sooner, or only later at times, nobody has measured.
+ */
+const WIFI7_SETTLE_MS = 1_000;
+const WIFI7_SETTLE_READS = 5;
+/** How long each read-back may take: with the waits, 23 s at most for each switch of a session's 90 s. */
+const WIFI7_READ_TIMEOUT_MS = 3_000;
+
+/** The switches read back until `settled`, else as read last (`null`: no read came through). */
+async function readWifi7Back(session: EphemeralCpeSession, settled: (now: Wifi7Switches) => boolean): Promise<Wifi7Switches | null> {
+  const read = (): Promise<Wifi7Switches | null> => session.get(WLANDBHO, {}, WIFI7_READ_TIMEOUT_MS).then(parseWifi7DbhoJson).catch(() => null);
+  let now = await read();
+  for (let again = 0; again < WIFI7_SETTLE_READS && !(now && settled(now)); again++) {
+    // Cut short only when the session itself is over: the write then fails as a whole, whatever was read
+    try { await session.waitForRadio(WIFI7_SETTLE_MS); } catch { break; }
+    now = (await read()) ?? now;
+  }
+  return now;
+}
+
+/**
+ * Write Wi-Fi 7 (802.11be) multi-link (MLO) and dual-band steering (DBHO) as the router's own page
+ * does (`POST /api/wlan/wlandbho`, captured on the H168-383 on 2026-12-24): one switch per request,
+ * and only those asked for. Until then FengSui sent both switches in one body, without the page's
+ * `data` around them: the H168-383 and the H165-383 answered success and changed nothing.
+ *
+ * Each write goes out once and is read back in the same session. The second of two is sent only once
+ * the first reads back as asked, so `sent` names those that went out. An answer that says neither yes
+ * nor no counts only with the setting read back as asked.
  */
 export async function updateWifi7Mlo(
   session: EphemeralCpeSession,
+  { check, recheck }: Pick<WriteContext, "check" | "recheck">,
   input: { mloEnable?: boolean; dbhoEnable?: boolean }
 ): Promise<Wifi7Outcome> {
   if (input.mloEnable === undefined && input.dbhoEnable === undefined) {
     throw new CpeControlValidationError("Specify mloEnable and/or dbhoEnable");
   }
-  const current = parseWifi7DbhoJson(await session.get("/api/wlan/wlandbho"));
-  const next = {
-    MloEnable: input.mloEnable ?? current.mloEnable,
-    DbhoEnable: input.dbhoEnable ?? current.dbhoEnable,
-  };
-  await session.postJson("/api/wlan/wlandbho", next);
-  return {
-    mloEnable: next.MloEnable,
-    dbhoEnable: next.DbhoEnable,
-    before: current,
-  };
+  const before = parseWifi7DbhoJson(await session.get(WLANDBHO));
+  const expected = { ...before };
+  const sent: Array<keyof Wifi7Switches> = [];
+  let observed: Wifi7Switches | null = null;
+  for (const key of ["mloEnable", "dbhoEnable"] as const) {
+    const wanted = input[key];
+    if (wanted === undefined) continue;
+    // The two are independent settings: once the first is out, a write turned off meanwhile stops the second
+    const accepted = await session.withFirstPostCheck(() => {
+      if (sent.length > 0) recheck?.();
+      else check.endpoints.push(WLANDBHO);
+    }, () => session.postJson(WLANDBHO, { [WIFI7_FIELDS[key]]: wanted }));
+    sent.push(key);
+    expected[key] = wanted;
+    observed = await readWifi7Back(session, (now) => now[key] === wanted);
+    if (observed?.[key] === wanted) continue;
+    if (!accepted) throw new CpeAnswerFormatError(`Unexpected ${WLANDBHO} answer without an errcode, and the setting did not read back as asked`);
+    break;
+  }
+  settleCheck(check, observed && observed.mloEnable === expected.mloEnable && observed.dbhoEnable === expected.dbhoEnable);
+  const value = { ...(observed ?? before) };
+  for (const key of sent) value[key] = expected[key];
+  return { ...value, sent, before, observed };
 }
 
 /**

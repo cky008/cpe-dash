@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { after, before, describe, it } from "node:test";
+import { type TestContext, after, before, describe, it } from "node:test";
 import { EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { CpeControlValidationError } from "../src/cpe-domain.ts";
 import { mergeWriteChecks, newWriteCheck, settleCheck } from "../src/device-access.ts";
@@ -11,10 +11,11 @@ import {
   checkedLockFreqUnlock,
   checkedNrBandLock,
   checkedSecuritySwitches,
-  checkedWifi7,
   hilinkLockBands,
   savedNrMask,
 } from "../src/drivers/huawei/shared-writes.ts";
+import { updateWifi7Mlo } from "../src/drivers/huawei/requests.ts";
+import { CpeAnswerFormatError, CpeApiError } from "../src/session-errors.ts";
 import { applyTimeRuleChange, applyWifiAccessChange } from "../src/drivers/huawei/access-control.ts";
 import { type CpeFamilyOptions, type FamilyWrites, blockNetwork, createCpeFamily } from "./helpers/cpe-family.ts";
 import { createStrictCpe } from "./helpers/strict-cpe.ts";
@@ -315,21 +316,6 @@ describe("HiLink shared writes: router switches", () => {
     assert.equal(posts()[0]?.body, "<request><DmzStatus>0</DmzStatus><DmzIPAddress></DmzIPAddress></request>");
   });
 
-  it("writes Wi-Fi 7 with the H168-383's JSON and reads it back", async () => {
-    const { cpe, session, posts } = router();
-    const check = newWriteCheck();
-    const { value } = await session((s) => checkedWifi7(s, check, { mloEnable: true }));
-    assert.deepEqual(value, { mloEnable: true, dbhoEnable: true, before: { mloEnable: false, dbhoEnable: true }, observed: { mloEnable: true, dbhoEnable: true } });
-    assert.deepEqual(posts(), [{ path: "/api/wlan/wlandbho", body: '{"MloEnable":true,"DbhoEnable":true}' }]);
-    assert.deepEqual([check.readback, cpe.settings.wifi7.MloEnable], ["match", true]);
-    await assert.rejects(session((s) => checkedWifi7(s, newWriteCheck(), {})), CpeControlValidationError);
-
-    const ignoring = router({ shared: {}, ignore: true });
-    const differs = newWriteCheck();
-    await ignoring.session((s) => checkedWifi7(s, differs, { dbhoEnable: false }));
-    assert.equal(differs.readback, "mismatch");
-  });
-
   it("sets the antenna with the H168-383's codes and reads back the setting and the antenna in use", async (t) => {
     const waits: number[] = [];
     t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async (ms: number) => { waits.push(ms); });
@@ -462,6 +448,155 @@ describe("HiLink shared writes: router switches", () => {
   });
 });
 
+describe("the Wi-Fi 7 switches, written as the H168-383's own page does", () => {
+  const PATH = "/api/wlan/wlandbho";
+  /**
+   * A router whose `wlandbho` a test can bend: the answer to a POST (`answer`, instead of `errcode` 0),
+   * and what a GET after the first POST reads (`read`: a body, or `null` for no answer).
+   */
+  function wifi7(t: TestContext, bend: { answer?: string; read?: (nth: number) => string | null | undefined; ignore?: boolean } = {}) {
+    const waits: number[] = [];
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async (ms: number) => { waits.push(ms); });
+    const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", writes: { shared: {}, ignore: bend.ignore === true } });
+    const seen: string[] = [];
+    let reads = 0;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url).pathname !== PATH) return await cpe.fetchImpl(input, init);
+      const method = init?.method ?? "GET";
+      const headers = new Headers(init?.headers);
+      seen.push(method === "GET" ? "GET" : `POST ${String(init?.body)} | ${headers.get("content-type")} | ${headers.get("_responseformat")}`);
+      const answer = await cpe.fetchImpl(input, init);
+      if (method === "POST") return bend.answer === undefined ? answer : new Response(bend.answer, { headers: answer.headers });
+      const bent = seen.some((r) => r.startsWith("POST")) ? bend.read?.(++reads) : undefined;
+      if (bent === null) throw new Error("no answer");
+      return bent === undefined ? answer : new Response(bent);
+    };
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl, requestTimeoutMs: 2000 });
+    const check = newWriteCheck();
+    const write = (input: { mloEnable?: boolean; dbhoEnable?: boolean }, recheck?: () => void) => client.withSession((s) => updateWifi7Mlo(s, { check, ...(recheck ? { recheck } : {}) }, input));
+    return { cpe, seen, waits, check, write };
+  }
+  const post = (field: string, on: boolean): string => `POST {"data":{"${field}":${on}}} | application/json;charset=UTF-8 | JSON`;
+  const both = (mlo: boolean, dbho: boolean): string => JSON.stringify({ MloEnable: mlo, DbhoEnable: dbho });
+
+  it("sends only the switch asked for, inside data and with the page's two headers, and reads it back", async (t) => {
+    const mlo = wifi7(t);
+    assert.deepEqual(await mlo.write({ mloEnable: true }), {
+      mloEnable: true, dbhoEnable: true, sent: ["mloEnable"], before: { mloEnable: false, dbhoEnable: true }, observed: { mloEnable: true, dbhoEnable: true },
+    });
+    assert.deepEqual(mlo.seen, ["GET", post("MloEnable", true), "GET"]);
+    assert.deepEqual([mlo.check, mlo.waits], [{ endpoints: [PATH], readback: "match", reason: null }, []]);
+
+    const dbho = wifi7(t);
+    await dbho.write({ dbhoEnable: false });
+    assert.deepEqual(dbho.seen, ["GET", post("DbhoEnable", false), "GET"]);
+    assert.deepEqual(dbho.cpe.settings.wifi7, { MloEnable: false, DbhoEnable: false });
+
+    const none = wifi7(t);
+    await assert.rejects(none.write({}), CpeControlValidationError);
+    assert.deepEqual(none.seen, []);
+  });
+
+  it("sends two switches one after the other, the second once the first reads back as asked", async (t) => {
+    // The first switch takes two more reads to show
+    const { cpe, seen, waits, check, write } = wifi7(t, { read: (nth) => (nth <= 2 ? both(false, true) : undefined) });
+    let rechecks = 0;
+    const done = await write({ mloEnable: true, dbhoEnable: false }, () => { rechecks += 1; });
+    assert.deepEqual(seen, ["GET", post("MloEnable", true), "GET", "GET", "GET", post("DbhoEnable", false), "GET"]);
+    assert.deepEqual([waits, rechecks], [[1000, 1000], 1], "the write gate is asked again before the second");
+    assert.deepEqual([done?.sent, done?.observed], [["mloEnable", "dbhoEnable"], { mloEnable: true, dbhoEnable: false }]);
+    assert.deepEqual(check, { endpoints: [PATH], readback: "match", reason: null });
+    assert.deepEqual(cpe.settings.wifi7, { MloEnable: true, DbhoEnable: false });
+
+    // Turned off meanwhile: the second stays behind
+    const stopped = wifi7(t);
+    await assert.rejects(stopped.write({ mloEnable: true, dbhoEnable: false }, () => { throw new Error("turned off"); }), /turned off/);
+    assert.deepEqual(stopped.seen, ["GET", post("MloEnable", true), "GET"]);
+  });
+
+  it("holds the second switch back when the first does not read back as asked, or cannot be read", async (t) => {
+    const ignored = wifi7(t, { ignore: true });
+    const done = await ignored.write({ mloEnable: true, dbhoEnable: false });
+    assert.deepEqual(ignored.seen, ["GET", post("MloEnable", true), ...Array<string>(6).fill("GET")]);
+    assert.deepEqual(ignored.waits, [1000, 1000, 1000, 1000, 1000]);
+    assert.deepEqual([ignored.check.readback, ignored.check.reason], ["mismatch", "differs"]);
+    assert.deepEqual([done?.sent, done?.mloEnable, done?.dbhoEnable], [["mloEnable"], true, true], "the one not sent has the router's value");
+
+    // An old value read once, then nothing: judged by what was read last
+    const lost = wifi7(t, { read: (nth) => (nth === 1 ? both(false, true) : null) });
+    await lost.write({ mloEnable: true });
+    assert.equal(lost.check.readback, "mismatch");
+
+    const unread = wifi7(t, { read: () => null });
+    assert.equal((await unread.write({ mloEnable: true, dbhoEnable: false }))?.observed, null);
+    assert.equal(unread.seen.filter((r) => r.startsWith("POST")).length, 1);
+    assert.deepEqual([unread.check.readback, unread.check.reason], ["unknown", "unreadable"]);
+  });
+
+  it("calls it a mismatch when the write also moved the other switch", async (t) => {
+    const { check, write } = wifi7(t, { read: () => both(true, false) });
+    await write({ mloEnable: true });
+    assert.equal(check.readback, "mismatch");
+  });
+
+  it("fails on an errcode other than 0, a number or text, and on an XML error, without a read-back or a second POST", async (t) => {
+    for (const [answer, code] of [
+      ['{"errcode":100005}', "100005"],
+      ['{"errcode":"-1"}', "-1"],
+      ["<error><code>125002</code><message></message></error>", "125002"],
+    ] as const) {
+      const { seen, check, write } = wifi7(t, { answer });
+      await assert.rejects(write({ mloEnable: true, dbhoEnable: false }), (err) => err instanceof CpeApiError && err.code === code, answer);
+      assert.deepEqual(seen, ["GET", post("MloEnable", true)], answer);
+      assert.deepEqual(check, { endpoints: [PATH], readback: "none", reason: null });
+    }
+    // Text 0 is as good as the number
+    const text = wifi7(t, { answer: '{"errcode":"0"}' });
+    await text.write({ mloEnable: true });
+    assert.equal(text.check.readback, "match");
+  });
+
+  it("goes by the read-back alone when the answer has no errcode it can read", async (t) => {
+    for (const answer of ["", "<html>page</html>", "{}", "[]", "null", '{"errcode":null}', '{"errcode":"busy"}', "<response>OK</response>"]) {
+      const took = wifi7(t, { answer });
+      await took.write({ mloEnable: true });
+      assert.equal(took.check.readback, "match", answer);
+
+      const not = wifi7(t, { answer, ignore: true });
+      await assert.rejects(not.write({ mloEnable: true, dbhoEnable: false }), CpeAnswerFormatError, answer);
+      assert.equal(not.seen.filter((r) => r.startsWith("POST")).length, 1, answer);
+    }
+  });
+
+  it("gives up on read-backs that hang well inside the session's deadline", async (t) => {
+    let spentMs = 0;
+    let timeout = { ms: 0, cut: new AbortController() };
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async (ms: number) => { spentMs += ms; });
+    t.mock.method(AbortSignal, "timeout", (ms: number) => { timeout = { ms, cut: new AbortController() }; return timeout.cut.signal; });
+    const { cpe } = router();
+    let written = false;
+    const fetchImpl: typeof fetch = async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (new URL(url).pathname === PATH) {
+        if (init?.method === "POST") written = true;
+        else if (written) {
+          spentMs += timeout.ms;
+          timeout.cut.abort(new DOMException("The operation timed out", "TimeoutError"));
+          throw init?.signal?.reason;
+        }
+      }
+      return await cpe.fetchImpl(input, init);
+    };
+    // The request timeout FengSui runs with by default
+    const client = new HuaweiCpeClient({ cpeUrl: "http://192.168.8.1", cpePassword: cpe.password, fetchImpl, requestTimeoutMs: 15_000 });
+    const check = newWriteCheck();
+    await client.withSession((s) => updateWifi7Mlo(s, { check }, { mloEnable: true }));
+    assert.equal(check.readback, "unknown");
+    assert.equal(spentMs, 23_000);
+  });
+});
+
 describe("HiLink shared writes: access control and the checks of a write in parts", () => {
   const ctx = { requesterIp: null };
   /** The machine running FengSui (`IsLocalDevice`) and a phone. */
@@ -587,7 +722,7 @@ describe("HiLink shared writes: each write sent once, a read-back that fails nev
   it("sends a refused switch, Wi-Fi 7 or antenna write once", async () => {
     for (const [path, run] of [
       ["/api/security/upnp", (s: EphemeralCpeSession): Promise<unknown> => checkedSecuritySwitches(s, newWriteCheck(), { upnpEnabled: false })],
-      ["/api/wlan/wlandbho", (s: EphemeralCpeSession): Promise<unknown> => checkedWifi7(s, newWriteCheck(), { mloEnable: true })],
+      ["/api/wlan/wlandbho", (s: EphemeralCpeSession): Promise<unknown> => updateWifi7Mlo(s, { check: newWriteCheck() }, { mloEnable: true })],
       ["/api/device/antenna_set_type", (s: EphemeralCpeSession): Promise<unknown> => checkedAntennaMode(s, newWriteCheck(), "external")],
     ] as const) {
       const { client, posts } = faulty({ refuse: { path, code: "100005" } });
@@ -596,7 +731,7 @@ describe("HiLink shared writes: each write sent once, a read-back that fails nev
     }
   });
 
-  it("records the switches and Wi-Fi 7 as unknown when their read-back does not come, and sends nothing more", async () => {
+  it("records the switches and Wi-Fi 7 as unknown when their read-back does not come, and sends nothing more", async (t) => {
     const switches = faulty({ unread: "/api/security/dmz" });
     const check = newWriteCheck();
     await switches.client.withSession((s) => checkedSecuritySwitches(s, check, { upnpEnabled: false, dmz: { enabled: false } }));
@@ -605,9 +740,10 @@ describe("HiLink shared writes: each write sent once, a read-back that fails nev
     assert.deepEqual(check, { endpoints: ["/api/security/upnp", "/api/security/dmz"], readback: "unknown", reason: "unreadable" });
     assert.equal(switches.cpe.settings.switches.upnp["UpnpStatus"], "0");
 
+    t.mock.method(EphemeralCpeSession.prototype, "waitForRadio", async () => undefined);
     const wifi = faulty({ unread: "/api/wlan/wlandbho" });
     const wifiCheck = newWriteCheck();
-    const written = await wifi.client.withSession((s) => checkedWifi7(s, wifiCheck, { mloEnable: true }));
+    const written = await wifi.client.withSession((s) => updateWifi7Mlo(s, { check: wifiCheck }, { mloEnable: true }));
     assert.equal(written?.mloEnable, true, "the write the router took is reported as written");
     assert.deepEqual(wifiCheck, { endpoints: ["/api/wlan/wlandbho"], readback: "unknown", reason: "unreadable" });
     assert.equal(wifi.posts().length, 1);

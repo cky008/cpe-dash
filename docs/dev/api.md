@@ -522,7 +522,7 @@ export type AlertCode =
 >
 > **频段与频点边界（Phase 2.5）**：LTE 频段只接受 H168-383 在 `net-mode-list` 中通告的 14 个频段（`B1/B3/B5/B7/B8/B20/B28/B32/B38/B40/B41/B42/B43/B71`）；NR 频段只接受 H168-383 规格书中的 `N1/N3/N5/N7/N8/N20/N28/N38/N40/N41/N71/N75/N77/N78/N79`（路由器不通告 NR 频段；规格书的 LTE 列表与路由器通告的完全一致）；锁小区 / 锁频点的 `arfcn` 必须落在该频段的 3GPP 下行 EARFCN / NR-ARFCN 范围内（如 `B3` 为 `1200..1949`）。范围表见 [`docs/dev/protocol.md`](protocol.md) 4.1 节。
 >
-> **读-改-写不写猜测值**：防火墙与 Wi-Fi 7 开关需要先读取当前值再合并写入。读取失败或响应缺少字段时，请求在**任何写入之前**以 `502` 失败（防火墙读取发生在 UPnP / DMZ 写入之前），绝不按默认值回写未改动的开关。唯一依赖路由器状态的检查是「`dmz.enabled: true` 但未提供 `ipAddress`」：服务端需要在会话内读取路由器当前的 `DmzIPAddress`，若为空则在**任何写入之前**返回 `400`，不会留下 UPnP 等部分写入。
+> **读-改-写不写猜测值**：防火墙开关需要先读取当前值再合并写入；Wi-Fi 7 也先读，但只发点名的那一项。读取失败或响应缺少字段时，请求在**任何写入之前**以 `502` 失败（防火墙读取发生在 UPnP / DMZ 写入之前），绝不按默认值回写未改动的开关。唯一依赖路由器状态的检查是「`dmz.enabled: true` 但未提供 `ipAddress`」：服务端需要在会话内读取路由器当前的 `DmzIPAddress`，若为空则在**任何写入之前**返回 `400`，不会留下 UPnP 等部分写入。
 >
 > **熔断器已熔断时**：所有控制写路由（含短信发送、已读、删除）返回 `423 CIRCUIT_BREAKER_OPEN`（附 `circuitBreaker`），不会尝试登录；触发熔断的那一次请求（无论读写，即唯一一次密码尝试）同样返回 `423`。只读刷新路由返回 `200` 与缓存快照，`schedulerStatus.mode` 为 `circuit_tripped`。恢复方法：在控制台「烽燧设置 → 路由器」填写正确的密码并保存（先测试一次登录，成功才保存并解除熔断）；`108007` 锁定则等待锁定结束后调用 `POST /api/session/reset-breaker`。
 
@@ -536,7 +536,7 @@ export type AlertCode =
 | `POST /api/control/port-forwarding` | `{ revision, rules, confirm: true }` | 先读 portForward。每行含 name、enabled、protocol（tcp、udp 或 both）、lan、wanPorts、lanPorts，可选 remote（来源 IPv4，留空允许所有来源）和 macAddress。两侧端口数相同，不能使用保留端口。替换整表，需要 control 权限 |
 | `POST /api/control/sip-alg` | `{ revision, enabled, port, confirm: true }` | 先读 sipAlg。无上网模式冲突时才能改。端口为 1 到 65535 的整数，关闭时保留原值。需要 control 权限 |
 | `POST /api/control/security` | `{ upnpEnabled?: boolean; dmz?: { enabled: boolean; ipAddress?: string }; firewall?: Partial<RouterSettingsSnapshot["firewall"]>; expectedRouter?: string; expectedRevision?: string; confirm: true }` *(前三项至少提供其一；所有开关严格布尔校验；`dmz.ipAddress` 若提供须为合法 IPv4；`firewall` 仅接受上述 5 个键；后两个可选参数见下方「打开防火墙前核对名单」)* | `{ ok: true, settings: RouterSettingsSnapshot \| null }` |
-| `POST /api/control/wifi7` | `{ mloEnable?: boolean; dbhoEnable?: boolean; confirm: true }` *(至少提供其一；非布尔值返回 `400`)* | `{ ok: true, wifi7: { mloEnable: boolean; dbhoEnable: boolean; writes: SettingWrite[] } }` |
+| `POST /api/control/wifi7` | `{ mloEnable?: boolean; dbhoEnable?: boolean; confirm: true }` *(至少提供其一；非布尔值返回 `400`)*。两项都给时分两次发，先 MLO 后 DBHO，第一项读回一致才发第二项 | `{ ok: true, wifi7: { mloEnable: boolean; dbhoEnable: boolean; writes: SettingWrite[] } }`。`writes` 只列真正发出去的；没发的那一项给的是路由器当前的值。第二项被路由器拒绝时返回错误，第一项已经生效 |
 | `POST /api/control/antenna` | `{ mode: "auto" \| "internal" \| "external"; confirm: true }` | `{ ok: true, antenna: { mode: "auto" \| "internal" \| "external"; rawCode: number; writes: SettingWrite[] } }` |
 | `POST /api/control/mobile-data` | `{ enabled: boolean; confirm: true }` | `{ ok: true, mobileDataEnabled: boolean, writes: SettingWrite[] }` |
 | `POST /api/session/pause` | `{ minutes: number, confirm: true }` *(暂停连接路由器，详见下方「暂停连接」)* | `{ ok: true, pause: ConnectionPauseStatus, status: SchedulerStatusSnapshot }` |

@@ -117,7 +117,7 @@ sequenceDiagram
    - **取消**（Phase 2.5 第二轮）：`HuaweiCpeClient.abortActiveSession(reason)` 取消当前会话：在途请求中止，尚未开始的登录与占用重试不再发生，`finally` 登出照常执行。守护进程停机时调度器先给在途会话 2s 宽限，再以 `SchedulerStoppedError` 取消，保证进程退出前释放管理员槽位。
    - **短信发送例外**：`send-sms` 被路由器接受后消息已在发送途中；之后的任何失败（截止、取消、断线）都报告为「已提交、状态未确认」，绝不报告为发送失败，以免重发。
 2. **读取失败绝不变成数据**：会话内的可选读取只在路由器返回 CPE 错误码（如 `100002`）时降级为空；超时、连接重置等传输层失败使整个快照失败。遥测核心接口（`/api/device/signal`、`/api/monitoring/status`、`/api/monitoring/traffic-statistics`、`/api/monitoring/month_statistics`）与全部路由器配置接口必须成功。
-3. **读-改-写**：`/api/security/firewall-switch`、`/api/security/dmz`、`/api/wlan/wlandbho` 的写入以严格读取的当前值为基础，读取失败或缺字段即在任何写入之前中止。
+3. **读-改-写**：`/api/security/firewall-switch`、`/api/security/dmz` 的写入以严格读取的当前值为基础，读取失败或缺字段即在任何写入之前中止。`/api/wlan/wlandbho` 同样先读，读不到就不写，但只发要改的那一项，不把另一项一起写回（3.7 节）。
 4. **唯一 CPE 进程**：只有 `serve` 守护进程连接 CPE，并独占数据目录（`state.json.lock`）。`cpe-dash mcp` 是转发到守护进程 `/mcp` 的零状态 stdio 桥接，不会登录 CPE。跨主机的第二个守护进程由签名 LAN 信标（UDP `18385`，密钥派生自控制台保存的路由器密码）发现，较晚启动者待机、不登录 CPE。
 
 ---
@@ -496,7 +496,7 @@ sequenceDiagram
 
 | 能力域 | 方法与路径 | 载荷编码 | 关键字段与真机实测值 |
 | :--- | :--- | :--- | :--- |
-| **Wi-Fi 7 MLO 与双频优选** | `GET / POST /api/wlan/wlandbho` | **JSON** | `{"MloEnable":true,"DbhoEnable":true}`（原生支持 802.11be MLO 多链路聚合开关） |
+| **Wi-Fi 7 MLO 与双频优选** | `GET / POST /api/wlan/wlandbho` | **JSON** | 读到 `{"MloEnable":true,"DbhoEnable":true}`（原生支持 802.11be MLO 多链路聚合开关）；写入要多包一层 `data`，见表后的说明 |
 | **Wi-Fi 7 三射频模式与信道优化** | `GET /api/wlan/multi-security-settings-ex` | XML | `Radio.1`: `b/g/n/ax/be`；`Radio.2`: `a/n/ac/ax/be`；`Radio.3`: `a/n/ac/ax`；`WifiChannelAutoOptimize`: `0\|1` |
 | **外置/内置天线切换** | `GET / POST /api/device/antenna_set_type` | XML | `<antennasettype>0</antennasettype>`（`0`=自动检测, `1`=内置天线, `2`=外置天线） |
 | **物理外置天线插入状态** | `GET /api/device/antenna_type` | XML | `<antenna1insertstatus>0\|1</antenna1insertstatus>`、`<antenna2insertstatus>0\|1</antenna2insertstatus>` |
@@ -507,6 +507,20 @@ sequenceDiagram
 | **设备软重启控制** | `POST /api/device/control` | XML | `<request><Control>1</Control></request>`（高危写操作，前端须二次确认） |
 | **Ping / Traceroute 诊断** | `POST` 触发 -> `GET` 轮询 `/api/diagnosis/ping_result` & `traceroute_result` | XML | 重要边界：未先发送 `POST` 触发任务前直接 `GET` 返回 `100003`；触发后轮询 `<DiagnosticsState>` 直至 `Complete` |
 
+**`wlan/wlandbho` 的写法**：2026-12-24 机主在 H168-383 的原厂管理页上抓到的请求（四次写入，两项各关、开一次）：
+
+- 正文 `{"data":{"MloEnable":false}}` 或 `{"data":{"DbhoEnable":false}}`，每次只带一项。
+- 请求头 `Content-Type: application/json;charset=UTF-8`（分号后没有空格）和 `_ResponseFormat: JSON`，其余和烽燧别的 `POST` 一样。
+- 应答是 JSON，`errcode` 为数字 0。
+- 原厂页面在每次写入后约 3–4 秒才 `GET`，四次都读到新值，另一项不变。
+
+烽燧以前把两项放在一个正文里，没有 `data` 这一层，也没有 `_ResponseFormat`。H168-383 和 H165-383 都答成功，但值不变。现在照原厂页面写，两项都要改时分两次发，第一项读回一致才发第二项。新写法还没有用烽燧在真机上确认。
+
+抓包里没有的，烽燧这样处理：
+
+- **写后立刻读是不是新值，没有证据。** 所以先立刻读一次，还不是新值就每秒再读一次，最多 5 次，每次最多等 3 秒，写入不重发。重读失败时沿用上一次读到的。
+- **被拒绝时应答长什么样，没有证据。** XML 的 `<error><code>` 和 JSON 里不是 0 的 `errcode`（数字或文字）都算拒绝。应答里没有认得出的 `errcode` 时只看读回：读到新值算成功，否则报错。
+- **一次带两项会怎样，没有证据**，烽燧不这样发。
 
 ### 3.8 短信接口（Phase 2.2 纳入，封装于 `src/drivers/huawei/sms.ts`）
 
@@ -1092,7 +1106,7 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 
 **请求头**（**推断**，未在真机验证）：通用写入与烽燧其他明文 `POST` 一样带 `Content-Type: application/x-www-form-urlencoded; charset=UTF-8`（官方网页的做法，阶段 1 的旧式登录也是），请求体是 `<?xml version="1.0" encoding="UTF-8"?><request>…</request>`；参考项目的明文 `POST` 用 `application/xml`（`Session.py` 的 `_post`）。我们推断固件按 XML 解析请求体、不看这个头，两种都接受；如果某个型号只认其中一种，写入会被路由器拒绝，错误码记进「最近写入结果」，不重试。
 
-**沿用 H168-383 请求的写操作**（[`src/drivers/huawei/shared-writes.ts`](../../src/drivers/huawei/shared-writes.ts)；[#71](https://github.com/cky008/cpe-dash/issues/71) 之后加入。H165-383 的真机结果：安全开关只切换过 UPnP，与天线（自动、内置）、访问控制一起通过；在烽燧 1.12.0 上，5G 锁频和锁小区以 `-1` 被拒，Wi-Fi 7 收下但不生效，原因还在查，锁小区和 Wi-Fi 7 仍是实验性写入。其他型号没有真机结果）：锁小区、5G 锁频、路由器开关、Wi-Fi 7、天线和访问控制，以前因为参考项目没有写法或写法和 H168-383 不同而不做。H165-383 的两份报告和其他开源项目（见实现依据「华为：其他 HiLink 型号沿用 H168-383 的请求」）表明，同一代 HiLink 网页在这些接口上用的是 H168-383 的写法，所以烽燧照发 H168-383 的请求体（同一个构造函数），只把「这台路由器决定的东西」换掉：频段按 3GPP 表和路由器通告的 LTE 频段检查（不用 H168-383 的频段表），开关按路由器报告的整份设置写回。每项都只在识别时对应接口有答复的型号上提供（见下面的「能力判断」），写前读、只发一次、同一会话回读：
+**沿用 H168-383 请求的写操作**（[`src/drivers/huawei/shared-writes.ts`](../../src/drivers/huawei/shared-writes.ts)；[#71](https://github.com/cky008/cpe-dash/issues/71) 之后加入。H165-383 的真机结果：安全开关只切换过 UPnP，与天线（自动、内置）、访问控制一起通过；在烽燧 1.12.0 上，5G 锁频和锁小区以 `-1` 被拒，原因还在查；Wi-Fi 7 收下但不生效，当时烽燧的写法和原厂页面不一样，现已改正，等复测。锁小区和 Wi-Fi 7 仍是实验性写入。其他型号没有真机结果）：锁小区、5G 锁频、路由器开关、Wi-Fi 7、天线和访问控制，以前因为参考项目没有写法或写法和 H168-383 不同而不做。H165-383 的两份报告和其他开源项目（见实现依据「华为：其他 HiLink 型号沿用 H168-383 的请求」）表明，同一代 HiLink 网页在这些接口上用的是 H168-383 的写法，所以烽燧照发 H168-383 的请求体（同一个构造函数），只把「这台路由器决定的东西」换掉：频段按 3GPP 表和路由器通告的 LTE 频段检查（不用 H168-383 的频段表），开关按路由器报告的整份设置写回。每项都只在识别时对应接口有答复的型号上提供（见下面的「能力判断」），写前读、只发一次、同一会话回读：
 
 | 功能 | 请求 | 写前读与检查 | 回读 |
 | :--- | :--- | :--- | :--- |
@@ -1100,7 +1114,7 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 | 4G 锁频（`bandLock` 的 LTE 部分，只在 H155、H153、H158） | `POST /api/net/lock-freq` 一个请求带两边：要锁的一边 `lock_mode` 3、逐个 `freq_info/band`、`all_bands` 为十进制逗号列表（如 `1,3`；这几个型号自己的 4.x 管理页这样写，见实现依据），解除为 `lock_mode` 0；不锁的一边按读到的原样写回。网络制式为仅 4G（`03`）时不带 `nr_info`，仅 5G（`08`）时不带 `lte_info`，和它们的管理页一样 | 这几个型号的 `net/net-mode` 对带 `LTEBand` 的写入答 `-1`（cpe-band-scan 的一处观察，见实现依据），所以 4G 频段不经它：锁频、锁小区、解除和 3 分钟回退都只写 `lock-freq`，只在识别时 `lock-freq` 读到 4G 一边的路由器上这样做。制式在同一会话里读（读不到才用最近一次轮询的）。`GET /api/net/lock-freq` 必须有要锁的那一边；原样写回的一边读到的不是普通内容（模式不是 0–3、频段不是数字、`all_bands` 有别的字符）就一个都不写；仅 5G 时拒绝锁 4G 频段和 4G 小区，仅 4G 时拒绝 5G 的。锁 5G 小区时 4G 一边按读到的原样写回，4G 频段锁保留。解除和回退两边都写（不按制式省掉一边），免得制式改回来时还留着锁；锁频段时只省掉没人要改的那一边，要解的那一边照发。锁小区的回退只解小区，4G 频段锁保留。锁定状态按 `lock-freq` 两边实际保留的内容记（没动的一边沿用锁前读到的），不再借 `net-mode` 的掩码。锁之前的 4G 锁带只作辅载波的频段（`all_bands` 比 `freq_info` 多）时不保存要写回的设置，回退改为解锁 | 锁的一边按模式、频段和 `all_bands` 核对，原样写回的一边按模式和每条 `freq_info` 核对 |
 | 锁小区、锁频点（`cellLock`） | 同一接口，`lock_mode` 2（频段、频点、PCI）或 1（只有频段和频点），H168-383 的载荷 | 写的那一边（`lte_info` / `nr_info`）必须在应答里；频段同上（LTE 还要在通告的频段里），频点在频段的下行范围内 | 那一边的 `lock_mode` 和唯一一条 `freq_info` 与写入的相同，`all_bands` 的核对同上（只有这一个频段） |
 | 安全开关（`securitySwitches`） | `POST /api/security/upnp`、`/api/security/dmz`、`/api/security/firewall-switch` | 先读这三个接口，任一读不到或有不是普通设置的内容（标签与取值都按白名单；有嵌套、属性或重名的标签也算）就一个都不写，报错里写出是哪个接口，白名单不收的标签也写出标签名（都不带取值）；每个接口把读到的全部设置按原顺序写回，只改要改的开关（华为网页的做法，不会把烽燧不认识的设置清掉）；DMZ 主机必须是 IPv4 | 再读三个接口，每项设置都与写入的相同为一致 |
-| Wi-Fi 7 MLO 与「5 GHz 优先」（`wifi`） | `POST /api/wlan/wlandbho`，H168-383 的 JSON（`MloEnable`、`DbhoEnable`） | `GET` 同一接口 | 两个值与写入的相同 |
+| Wi-Fi 7 MLO 与「5 GHz 优先」（`wifi`） | `POST /api/wlan/wlandbho`，和 H168-383 是同一个函数（`requests.ts` 的 `updateWifi7Mlo`，写法见 3.7 节）：一次一项，两项都改时先 MLO 后 DBHO | `GET` 同一接口，读不到就不写 | 每发一项就 `GET` 一次；还不是写入的值就每秒再读一次，最多 5 次。第一项对上才发第二项。最后两项都和预期相同为一致 |
 | 天线（`antenna`） | `POST /api/device/antenna_set_type`，`antennasettype` 取 H168-383 的编号（`0` 自动、`1` 内置、`2` 外置） | 先读 `antennasettype`：不是 0、1、2 的（例如有的页面的「混合」）不写；「混合」没有记录的编号，烽燧不发 | 设置读回相同；路由器报告 `antenna_type` 的 `antenna1type` / `antenna2type`（0 内置、1 外置）时，选内置或外置还要两路都对上（设置已经读回、两路还报着原来的天线时，每 3 秒再读一次，最多 5 次，仍对不上才记为不一致；每次重读最多等 3 秒，没有应答就沿用上次读到的；写入不重发。H165-383 上写后立刻读到的还是原来的天线，13 秒后再读已经是新的，#71）；不报告时内置、外置记为「未知」（来源对编号的说法相反，单看设置分不出） |
 | 访问控制（`accessControl`） | H168-383 的 Wi-Fi MAC 过滤（`/api/wlan/multi-macfilter-settings`）与上网时段请求（[`access-control.ts`](../../src/drivers/huawei/access-control.ts)） | 和 H168-383 一样，不让一次修改切断运行烽燧的机器和发出请求的设备：设备列表（`system/HostInfo`）没标出这两台时，可能断开设备的改动不发 | 回读的名单或时段与写入的相同；读回失败记为无法核对，不算写入失败 |
 

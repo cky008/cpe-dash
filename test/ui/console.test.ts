@@ -1169,12 +1169,12 @@ describe("the console in a browser", () => {
     }
   });
 
-  it("keeps an accepted Wi-Fi 7 write and a redial apart from their effect, and reads nothing right behind them (H168-383)", async () => {
+  it("shows Wi-Fi 7 as read back by the write itself, keeps an accepted antenna write and a redial apart from their effect, and reads nothing right behind them (H168-383)", async () => {
     const d = live();
     const cpe = d.router.cpe;
     assert.ok(cpe);
     await signIn(page, d);
-    const reads = (): number => cpe.count("/api/wlan/wlandbho", "GET");
+    const reads = (): number => cpe.count("/api/device/antenna_set_type", "GET");
     const opened = reads();
     await showGroup(page, "wifi");
     const mlo = `document.querySelector('#controlsDialog input[aria-label="Wi-Fi 7 multi-link (MLO)"]')`;
@@ -1182,24 +1182,39 @@ describe("the console in a browser", () => {
     // The open drawer reads its group by itself, the first time within a second: the next such read is a quarter of a minute away
     await until(() => reads() > opened, "the drawer's own first read");
     const was = await page.evaluate<boolean>(`${mlo}.checked`);
-    const status = `document.querySelector('#controlsDialog [data-write="mloEnable"]')`;
-    const flip = async (): Promise<void> => {
-      await page.evaluate(`${mlo}.click(); true`);
-      await page.waitUntil(isOpen("confirmDialog"), "the MLO confirmation");
+    const wrote = cpe.stats.writes.length;
+    await page.evaluate(`${mlo}.click(); true`);
+    await page.waitUntil(isOpen("confirmDialog"), "the MLO confirmation");
+    await page.click("#confirmOk");
+    await page.waitUntil(`document.querySelector('#controlsDialog [data-write="mloEnable"]')?.dataset.state === 'confirmed'`, "the write, read back in its own session");
+    assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), !was, "the switch shows the value read back");
+    assert.deepEqual(cpe.stats.writes.slice(wrote).filter((w) => w.path === "/api/wlan/wlandbho").map((w) => w.body), [`{"data":{"MloEnable":${!was}}}`], "one switch, in the page's form");
+
+    const status = `document.querySelector('#controlsDialog [data-write="antennaMode"]')`;
+    const mode = (name: string): string => `document.querySelector('#controlsDialog [data-setting="antenna.${name}"]')`;
+    const choose = async (name: string): Promise<void> => {
+      await page.evaluate(`${mode(name)}.click(); true`);
+      await page.waitUntil(isOpen("confirmDialog"), "the antenna confirmation");
       await page.click("#confirmOk");
       await page.waitUntil(`${status}?.dataset.state === 'unread'`, "the write, submitted and not checked");
     };
-    await flip();
-    // The write itself reads the other half of the setting first; nothing after it does
+    // The antenna is with the mobile network's settings; a group just shown may read once more, which is not the write's doing
+    await showGroup(page, "cellular");
+    await page.waitUntil(`${mode("internal")}?.disabled === false`, "the antenna choice");
+    for (let seen = -1; seen !== reads(); ) {
+      seen = reads();
+      await sleep(1_200);
+    }
+    await choose("internal");
     const before = reads();
     await sleep(1_000);
-    assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), was, "the switch stays at the value read last");
+    assert.equal(await page.evaluate<string>(`${mode("auto")}.getAttribute('aria-pressed')`), "true", "the mode stays the one read last");
     assert.match(await page.evaluate<string>(`${status}.textContent`), /not checked yet/);
     assert.equal(reads(), before, "nothing is read right behind the write");
     await page.evaluate(`${status}.querySelector('[data-action=check-write]').click(); true`);
     await page.waitUntil(`${status}?.dataset.state === 'confirmed'`, "the reading asked for");
-    assert.equal(await page.evaluate<boolean>(`${mlo}.checked`), !was);
-    await flip();
+    assert.equal(await page.evaluate<string>(`${mode("internal")}.getAttribute('aria-pressed')`), "true");
+    await choose("auto");
 
     // The redial is with the mobile network's settings
     await showGroup(page, "cellular");

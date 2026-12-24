@@ -29,6 +29,7 @@ import {
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
 import { mockConnection } from "./helpers/connection.ts";
 import { tempDir } from "./helpers/temp-dir.ts";
+import { wlandbhoEndpoint } from "./helpers/wlandbho.ts";
 
 describe("TimeSeriesRingBuffer multi-scale circular buffer & tier seam joining", () => {
   it("records high-res 5s slots, seals 60s rollups, skips null channels accurately, and serves 1h/6h/12h/24h/custom", () => {
@@ -390,6 +391,7 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     let tokenSeq = 0;
     let lastFirstNonce = "";
     const nextToken = () => `st_${String(++tokenSeq).padStart(29, "0")}`;
+    const wlandbho = wlandbhoEndpoint();
 
     const fetchImpl: typeof fetch = async (input, init) => {
       const url = new URL(typeof input === "string" ? input : input.toString());
@@ -548,7 +550,7 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
         return makeRes("<response><bridgemode>0</bridgemode></response>");
       }
       if (p === "/api/wlan/wlandbho") {
-        return makeRes(method === "POST" ? '{"errcode":0}' : '{"MloEnable":true,"DbhoEnable":true}');
+        return makeRes(wlandbho.answer(method, init));
       }
       if (p === "/api/device/antenna_set_type") {
         return makeRes(method === "POST" ? "<response>OK</response>" : "<response><antennasettype>0</antennasettype></response>");
@@ -926,7 +928,7 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
       dbhoEnable: true,
     });
     assert.deepEqual([wifi7Result.mloEnable, wifi7Result.dbhoEnable], [true, true]);
-    assert.deepEqual(wifi7Result.writes.map((w) => [w.setting, w.state]), [["mloEnable", "unread"], ["dbhoEnable", "unread"]]);
+    assert.deepEqual(wifi7Result.writes.map((w) => [w.setting, w.state]), [["mloEnable", "confirmed"], ["dbhoEnable", "confirmed"]]);
 
     // 8. setAntennaMode
     const antResult = await core.controls.setAntennaMode("auto" satisfies AntennaModeName);
@@ -1326,16 +1328,16 @@ describe("MutexSessionScheduler single-flight coalescing, anti-flapping browser 
     assert.equal(settingsEvents.length, 4);
     const latest = core.monitor.getCachedSettings();
     assert.ok(latest);
-    // This router says OK to every write and changes nothing, as the H168-383 did for Wi-Fi 7
-    assert.deepEqual([latest.wifi7, latest.antenna, latest.mobileDataEnabled], [baseline.wifi7, baseline.antenna, true]);
+    // Wi-Fi 7 is read back in its own session; this router says OK to the other two and changes nothing
+    assert.deepEqual([latest.wifi7, latest.antenna, latest.mobileDataEnabled], [{ mloEnable: false, dbhoEnable: true }, baseline.antenna, true]);
     const records = (snap: RouterSettingsSnapshot | null): unknown[] => (snap?.writes ?? []).map((w) => [w.setting, w.requested, w.state]).sort();
-    assert.deepEqual(records(latest), [["antennaMode", "external", "unread"], ["mloEnable", false, "unread"], ["mobileDataEnabled", false, "unread"]]);
+    assert.deepEqual(records(latest), [["antennaMode", "external", "unread"], ["mloEnable", false, "confirmed"], ["mobileDataEnabled", false, "unread"]]);
     // Capture timestamps keep marking the last full read; untouched fields are carried over as-is
     assert.equal(latest.capturedAtMs, baseline.capturedAtMs);
     assert.equal(latest.natType, baseline.natType);
     assert.deepEqual(settingsEvents[3], latest);
 
-    assert.deepEqual(records(await core.monitor.refreshSettings()), [["antennaMode", "external", "unchanged"], ["mloEnable", false, "unchanged"], ["mobileDataEnabled", false, "unchanged"]]);
+    assert.deepEqual(records(await core.monitor.refreshSettings()), [["antennaMode", "external", "unchanged"], ["mloEnable", false, "confirmed"], ["mobileDataEnabled", false, "unchanged"]]);
 
     await stopFengSuiCore(core);
   });

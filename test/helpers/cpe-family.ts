@@ -1,6 +1,7 @@
 import crypto from "node:crypto";
 import { aesGcmDecrypt, aesGcmEncrypt, computeScram, curve25519Mul } from "../../src/protocols/hilink/crypto.ts";
 import { getXmlTag } from "../../src/protocols/hilink/xml.ts";
+import { WLANDBHO_ACCEPTED, wlandbhoChange } from "./wlandbho.ts";
 
 /**
  * Strict mock routers for the Huawei models FengSui has NOT verified, built from the facts in
@@ -97,7 +98,8 @@ export interface FamilyWrites {
   /**
    * The H168-383's lock, router switch, Wi-Fi 7 and antenna endpoints, as another model of the same web
    * interface answers them (the H165-383 in #71): reads report the state, a write in exactly the
-   * H168-383's form changes it, anything else answers `100005`. UPnP, the DMZ and the firewall take
+   * H168-383's form changes it, anything else answers `100005` (Wi-Fi 7: success, and nothing changes,
+   * see `wlandbho.ts`). UPnP, the DMZ and the firewall take
    * only the whole setting back, every key the read reported (as the HiLink page writes them).
    * `lockFreq`: the sides `net/lock-freq` reports (default both). Left out: none of them answers.
    * `allBands`: the one written form of `all_bands` this router reads (a hexadecimal band mask, or a
@@ -285,7 +287,7 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
     return fits ? { mode, entries, ...(mode === 3 && allBands !== own && allBands.includes(",") ? { allBands } : {}) } : null;
   };
   /** A write of the shared endpoints: applied, refused with a code, or `undefined` for any other path. */
-  const sharedWrite = (p: string, body: string, ignore: boolean): true | string | undefined => {
+  const sharedWrite = (p: string, body: string, headers: Headers, ignore: boolean): true | string | undefined => {
     if (!shared) return undefined;
     if (p === "/api/net/lock-freq") {
       // Either side may be left out (the H155-381's page does in 4G or 5G only), not both
@@ -313,9 +315,7 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
       return true;
     }
     if (p === "/api/wlan/wlandbho") {
-      const m = /^\{"MloEnable":(true|false),"DbhoEnable":(true|false)\}$/.exec(body);
-      if (!m) return "100005";
-      if (!ignore) Object.assign(wifi7, { MloEnable: m[1] === "true", DbhoEnable: m[2] === "true" });
+      if (!ignore) Object.assign(wifi7, wlandbhoChange(body, headers));
       return true;
     }
     if (p === "/api/device/antenna_set_type") {
@@ -586,19 +586,19 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
     }
     stats.writes.push({ path: p, body: plainBody });
     if (!opts.writes) return respond("<response>OK</response>");
-    return modelledWrite(p, plainBody.replace(/^<\?xml[^>]*\?>/, ""), opts.writes, xmlError, () => reply("<response>OK</response>"));
+    return modelledWrite(p, plainBody.replace(/^<\?xml[^>]*\?>/, ""), opts.writes, headers, xmlError, (answer) => reply(answer ?? "<response>OK</response>"));
   };
 
   /** A generic write in exactly the form appendix A.11 gives, else `100005`; an unmodelled one `100002`. */
-  const modelledWrite = (p: string, body: string, writes: FamilyWrites, xmlError: (code: string) => Response, ok: () => Response): Response => {
+  const modelledWrite = (p: string, body: string, writes: FamilyWrites, headers: Headers, xmlError: (code: string) => Response, ok: (answer?: string) => Response): Response => {
     const refused = writes.errors?.[p];
     if (refused) return xmlError(refused);
     const act = (change: () => void): Response => {
       if (!writes.ignore) change();
       return ok();
     };
-    const custom = writes.modelWrite?.(p, body, netMode) ?? sharedWrite(p, body, writes.ignore === true);
-    if (custom !== undefined) return custom === true ? ok() : xmlError(custom);
+    const custom = writes.modelWrite?.(p, body, netMode) ?? sharedWrite(p, body, headers, writes.ignore === true);
+    if (custom !== undefined) return custom === true ? ok(p === "/api/wlan/wlandbho" ? WLANDBHO_ACCEPTED : undefined) : xmlError(custom);
     if (p === "/api/net/net-mode" && twoField) {
       // What the H168-383 took: its page's two fields (00 with networkOption, 03 with LTEBandOption), or
       // the three fields followed by that same mode's field; anything else it refused with -1

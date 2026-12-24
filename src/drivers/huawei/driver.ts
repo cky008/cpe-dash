@@ -119,7 +119,6 @@ import {
   remainingFrequency,
   releasedRadios,
   checkedSecuritySwitches,
-  checkedWifi7,
   hilinkLockBands,
   LOCK_FREQ_WRITE,
   lockFreqForms,
@@ -1267,7 +1266,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   setWifi7(input: { mloEnable?: boolean; dbhoEnable?: boolean }, write: WriteContext): Promise<Wifi7Outcome> {
-    return write.generic ? checkedWifi7(this.#session, write.check, input) : updateWifi7Mlo(this.#session, input);
+    return updateWifi7Mlo(this.#session, write, input);
   }
 
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }> {

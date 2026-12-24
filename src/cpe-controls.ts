@@ -431,8 +431,8 @@ export class CpeControlService {
     }
     let writes: SettingWrite[] = [];
     const { value: { mloEnable, dbhoEnable } } = await this.#backend.setWifi7(input, ({ value }) => {
-      const { before, observed } = value;
-      writes = this.monitor.noteSettingWrites((["mloEnable", "dbhoEnable"] as const).filter((key) => input[key] !== undefined).map((key) => ({
+      const { before, observed, sent } = value;
+      writes = this.monitor.noteSettingWrites(sent.map((key) => ({
         setting: key, requested: value[key], before: before[key],
         ...(observed ? { observed: observed[key] } : observed === null ? { missedRead: "failed" as const } : {}),
       })), () => ({ wifi7: { ...(observed ?? before) } }));
