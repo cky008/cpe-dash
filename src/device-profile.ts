@@ -1013,7 +1013,12 @@ export function buildDeviceReport(input: {
   const model = input.probe ? inertText(input.probe.identity.model ?? "") : input.access?.model;
   const writes: DeviceReportWrite[] = (input.writes ?? [])
     .filter(write => model === undefined || (model !== "?" && write.model === model))
-    .map(({ id: _id, ...result }) => ({ ...result, endpoints: [...result.endpoints] }));
+    .map(({ id: _id, ...result }) => ({
+      ...result,
+      endpoints: [...result.endpoints],
+      // The written forms a write went through, with how each ended: what a reporter pastes so the form to send is known
+      ...(result.forms ? { forms: result.forms.map((attempt) => ({ ...attempt })) } : {}),
+    }));
   // A history export with no identity cannot establish that a feature works on this router.
   const checks = deviceReportChecks(access, model ? writes : [], input.statusReads, input.listData);
   if (!input.probe) return { ...base, verification: "unknown", identity: null, capabilities: null, endpoints: [], apiErrors, access, writes, checks };

@@ -22,7 +22,7 @@ To see what FengSui looks like on a router nobody verified, open the [live demo'
 What the marks mean:
 
 - **✓ Verified**: someone confirmed it on a real router, and it is recorded in the code (`VERIFIED_FEATURES`). Everything is verified on the H168-383 but the Battery, SIM card, Airplane mode, Data settings, USSD and LAN & security columns (added later: ✓ only where it was checked on a real one and recorded; the rest is marked like on any other model); it also works as usual on another firmware build and warns once with `FIRMWARE_UNVERIFIED`.
-- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each write is sent once and read back, and you can turn each one off under FengSui settings → Device.
+- **? Waiting for a report**: FengSui implements it from the interface notes and it is on by default; nobody has confirmed it on a real router yet. Each request is sent once and read back, and you can turn each one off under FengSui settings → Device.
 - **△ Partly, or with a condition**: the conditions are under each brand's table.
 - **— Not available**: the router or its interface does not have the feature (a CPE has no battery), or someone tested it and it did not work.
 - An empty cell: FengSui does not do this there yet.

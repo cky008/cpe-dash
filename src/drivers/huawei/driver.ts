@@ -121,6 +121,8 @@ import {
   checkedSecuritySwitches,
   checkedWifi7,
   hilinkLockBands,
+  LOCK_FREQ_WRITE,
+  lockFreqForms,
   type ListReview,
   type LockFreqGuard,
   compareLockFreq,
@@ -369,9 +371,14 @@ export class HilinkRouterSession implements RouterSession {
     return lteOnLockFreq(this.#ctx.device.current?.model);
   }
 
-  /** The band checks of a lock on another model, with `all_bands` in the form the model's own page writes. */
+  /**
+   * The band checks of a lock on another model, and the written forms of `all_bands` its lock goes
+   * through (`lockFreqForms`): the form that took on this model before first, else the one on record
+   * for it. The form that takes is remembered for the model.
+   */
   #hilinkBands(write: WriteContext): LockBandCheck {
-    return hilinkLockBands(write.lteBands, this.#lteOnLockFreq ? "decimal" : undefined);
+    const forms = lockFreqForms(this.#lteOnLockFreq, write.forms?.known(LOCK_FREQ_WRITE) ?? null);
+    return hilinkLockBands(write.lteBands, forms[0] === "decimal" ? "decimal" : undefined, { forms, onForm: (form) => write.forms?.took(LOCK_FREQ_WRITE, form) });
   }
 
   /** 4G bands on `lock-freq`: a model whose own page writes them there, whose lock-freq reported a 4G side. */

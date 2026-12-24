@@ -34,6 +34,12 @@ export interface WriteContext {
   readonly verify?: () => void;
   /** Before each further, independent command after one was already sent. */
   readonly recheck?: () => void;
+  /**
+   * For a write with several written forms on record (`kind`: the driver's own name for the write): the
+   * form that took on this router's model before, tried first, and where to note the one that took now.
+   * Left out, or `null`: none known yet.
+   */
+  readonly forms?: { known(kind: string): string | null; took(kind: string, form: string): void };
 }
 
 export interface ControlSummary {

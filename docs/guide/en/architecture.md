@@ -42,7 +42,7 @@ Locking a cell, for example:
 2. **Write gate.** Does this router have this write? Did you turn it off? A write that is not allowed is refused before it is queued, without a session.
 3. **Queue.** Writes go ahead of reads, but never cut into a session in progress.
 4. **Check again in the session.** If this run has not seen the router's model yet, the same session reads it first and decides by the model.
-5. **Sent once.** The write goes out once and is never sent again, whatever happens.
+5. **Each request sent once.** A request is never sent again, whatever happens. Where a setting has more than one written form and it is not known beforehand which one the router takes, each form is sent once in turn and read back, until one takes effect (see [Other models and brands](other-routers.md#safeguards)).
 6. **Read back.** The same session reads the setting back and alerts you if it differs from what was written.
 7. **Record.** The console, the audit log and the device report keep what was sent (names only, never values) and how the read-back went.
 8. **Recovery.** Experimental locks are watched for at least 3 minutes, with [host checks](locking.md#lock-check) by default if the WAN reading is missing or down. SIM, network mode, operator and APN recovery requires a router-reported outage lasting 3 minutes and a known previous setting. Mobile data off and airplane mode on are never reversed automatically.

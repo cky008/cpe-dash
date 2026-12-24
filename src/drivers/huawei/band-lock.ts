@@ -50,6 +50,31 @@ export interface LockBandCheck {
    * the 4.x pages of the H155, H153 and H158 write a comma list of band numbers (`decimal`).
    */
   allBands?: "decimal";
+  /**
+   * The written forms of `all_bands` to try in turn on a model nobody verified, the one to send first
+   * leading (`lockBandForms`). Left out: the one form `allBands` names, as on the H168-383.
+   */
+  forms?: ReadonlyArray<AllBandsForm>;
+  /** Told the form whose lock read back as written, so the next lock on this router starts with it. */
+  onForm?: (form: AllBandsForm) => void;
+}
+
+/**
+ * A written form of `all_bands`: `mask`, the hexadecimal band mask the H168-383's own page writes, or
+ * `decimal`, the comma list of band numbers the H155-381's 4.x page writes (Esi-Abolfazl/cpe-band-scan).
+ * The names are what a write result records (`WriteFormAttempt.form`).
+ */
+export type AllBandsForm = "mask" | "decimal";
+
+/** The forms a lock built with `check` goes through, in order. */
+export function lockBandForms(check: Pick<LockBandCheck, "allBands" | "forms">): ReadonlyArray<AllBandsForm> {
+  return check.forms && check.forms.length > 0 ? check.forms : [check.allBands === "decimal" ? "decimal" : "mask"];
+}
+
+/** `check` with `all_bands` written in `form`. */
+export function inAllBandsForm<T extends LockBandCheck>(check: T, form: AllBandsForm): T {
+  const { allBands: _allBands, ...rest } = check;
+  return (form === "decimal" ? { ...rest, allBands: "decimal" } : rest) as T;
 }
 
 /** `all_bands` of a lock-freq payload, in the form `check` says the router's own page writes. */

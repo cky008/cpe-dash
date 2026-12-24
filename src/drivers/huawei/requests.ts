@@ -724,6 +724,11 @@ export async function applyCellLock(
 
   await session.postRaw("/api/net/lock-freq", xml);
 
+  return cellLockStateOf(command, bandNum);
+}
+
+/** The lock state a cell or channel lock leaves once the router took it. */
+export function cellLockStateOf(command: CellLockCommand, bandNum: number): PersistedLockState {
   return {
     mode: "cell_lock",
     updatedAtIso: new Date().toISOString(),

@@ -15,7 +15,7 @@ import type {
   RouterSettingsSnapshot,
   TerminalTopologySnapshot,
 } from "./cpe-domain.ts";
-import { type ReadRecord, type WriteResultRecord, isReadRecord, isWriteResultRecord } from "./device-access.ts";
+import { type KnownWriteForm, MAX_KNOWN_FORMS, type ReadRecord, type WriteResultRecord, isKnownWriteForm, isReadRecord, isWriteResultRecord } from "./device-access.ts";
 import { type DeviceProbeResult, type LoginScheme, isDeviceProbeResult } from "./device-profile.ts";
 import { AtomicFileWriter, StorageCipher, assertKnownDataFormat } from "./encrypted-file.ts";
 import type { SerializedTimeSeriesSnapshot } from "./timeseries.ts";
@@ -64,6 +64,8 @@ export interface PersistedRuntimeState {
   deviceReads: ReadRecord | null;
   /** The last generic writes on a model nobody verified (endpoints, codes, read-backs; never a value). */
   genericWrites: WriteResultRecord[];
+  /** Per model, the written form that took for a write with several on record, tried first the next time. */
+  knownWriteForms: KnownWriteForm[];
   /**
    * The WAN redials self-heal spent in the last 24 h and the backoff of the outage it is in, so a
    * restart (a deploy, a crash loop) neither refills the day's budget nor shortens the next wait.
@@ -246,6 +248,7 @@ function createDefaultState(): PersistedRuntimeState {
     eccSigned: false,
     deviceReads: null,
     genericWrites: [],
+    knownWriteForms: [],
     selfHealReconnect: null,
     selfHealTarget: null,
     selfHealLockWatch: null,
@@ -338,6 +341,7 @@ export class EncryptedStateStore {
         eccSigned: loaded.eccSigned === true,
         deviceReads: isReadRecord(loaded.deviceReads) ? loaded.deviceReads : null,
         genericWrites: Array.isArray(loaded.genericWrites) ? keptWrites(loaded.genericWrites.filter(isWriteResultRecord)) : [],
+        knownWriteForms: Array.isArray(loaded.knownWriteForms) ? loaded.knownWriteForms.filter(isKnownWriteForm).slice(-MAX_KNOWN_FORMS) : [],
         recentAlerts: Array.isArray(loaded.recentAlerts) ? loaded.recentAlerts.slice(-100) : [],
         selfHealLinkWatches: Array.isArray(loaded.selfHealLinkWatches) ? loaded.selfHealLinkWatches.filter(isLinkWatchState).slice(-LINK_CHANGE_KINDS.length) : [],
         connectionPause: isPauseRecord(loaded.connectionPause) ? loaded.connectionPause : null,

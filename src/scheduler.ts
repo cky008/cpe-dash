@@ -4,7 +4,7 @@ import { PartialRollbackConflict } from "./control-error.ts";
 import { type AuditActor, type AuditOutcome, currentActor } from "./audit-log.ts";
 import { CpeAnswerFormatError, CpeApiError, CpeEncryptionUnavailableError, LOGIN_UNCONFIRMED_CODE, LoginMethodError, ReentrantCpeSessionError, hashCredentialsFingerprint } from "./session-errors.ts";
 import { CpeControlValidationError, type GlobalTelemetrySnapshot, type PersistedLockState, sectionUnavailableCode } from "./cpe-domain.ts";
-import { DeviceAccess, type DeviceAccessSnapshot, type WriteCheck, type WriteResultRecord, modelLabel, newWriteCheck } from "./device-access.ts";
+import { DeviceAccess, type DeviceAccessSnapshot, RESTORE_FORM, type WriteCheck, type WriteFormAttempt, type WriteResultRecord, modelLabel, newWriteCheck, withKnownForm } from "./device-access.ts";
 import { type ApiErrorSnapshot, type DeviceProbeResult, type LoginScheme, type TokenFlow, hardwareSeenIn, isRouterErrorCode, isDeviceProbeResult, withNicknameRow } from "./device-profile.ts";
 import { type DeviceFeature, CONTROL_FEATURES, type ControlAction, type ReadSection, type WriteFeature } from "./features.ts";
 import { verifiedModelsLabel } from "./firmware.ts";
@@ -1400,6 +1400,7 @@ export class MutexSessionScheduler extends EventEmitter {
           const write: WriteContext = {
             generic: verified ? this.device.writesGeneric(gateAction) : true, lteBands: verified ? this.device.experimentalLteBands : null,
             check: newWriteCheck(), requireFeature: feature => related.add(feature), verify,
+            forms: { known: kind => this.#knownForm(kind), took: (kind, form) => this.#noteForm(kind, form) },
             recheck: () => {
               try { verify(); }
               catch (error) {
@@ -1519,7 +1520,27 @@ export class MutexSessionScheduler extends EventEmitter {
 
   /** The writes kept that read themselves back, on any model, oldest first (`keptWrites`; the device report's "recent write results"). */
   get genericWrites(): WriteResultRecord[] {
-    return this.stateStore.getState().genericWrites.map((r) => ({ ...r, endpoints: [...r.endpoints] }));
+    return this.stateStore.getState().genericWrites.map((r) => ({ ...r, endpoints: [...r.endpoints], ...(r.forms ? { forms: r.forms.map((a) => ({ ...a })) } : {}) }));
+  }
+
+  /** The model a written form is remembered for: the one this run saw, or `null` before it saw one. */
+  get #formModel(): string | null {
+    const model = modelLabel(this.device.current?.model ?? "?");
+    return model === "?" ? null : model;
+  }
+
+  /** The written form that took on this model for a write with several on record (`WriteContext.forms`). */
+  #knownForm(kind: string): string | null {
+    const model = this.#formModel;
+    return this.stateStore.getState().knownWriteForms.find((k) => k.model === model && k.kind === kind)?.form ?? null;
+  }
+
+  /** Remember the form that took, so the next such write to this model starts with it. */
+  #noteForm(kind: string, form: string): void {
+    const model = this.#formModel;
+    if (model === null || this.#knownForm(kind) === form) return;
+    this.stateStore.update({ knownWriteForms: withKnownForm(this.stateStore.getState().knownWriteForms, { model, kind, form }) });
+    void this.stateStore.flushAsync().catch(() => undefined);
   }
 
   /**
@@ -1540,6 +1561,7 @@ export class MutexSessionScheduler extends EventEmitter {
       code: isRouterErrorCode(code) ? code : null,
       readback: check.readback,
       reason: check.reason,
+      ...(check.forms && check.forms.length > 0 ? { forms: check.forms.map((a) => ({ ...a })) } : {}),
     };
     this.#storeWrites([...this.stateStore.getState().genericWrites, record]);
     if (record.readback === "pending") this.#pendingRestarts.set(record.id, { kind: feature === "reboot" ? "reboot" : "reconnect", requestedAtMs: nowMs });
@@ -1824,19 +1846,37 @@ export function isRefusal(err: unknown): boolean {
   );
 }
 
+/**
+ * The written forms a write went through, for its owner: each form's name, what reading back showed and
+ * the router's code. Empty for a write with one form.
+ */
+function formsTried(locale: "zh-CN" | "en", attempts: ReadonlyArray<WriteFormAttempt> | undefined): string {
+  if (!attempts || attempts.length === 0) return "";
+  const forms = attempts
+    .map((a) => t(locale, a.code === null ? "controls.form_attempt" : "controls.form_attempt_code", {
+      form: a.form === RESTORE_FORM ? t(locale, "controls.form_restore") : a.form,
+      result: t(locale, `form_result.${a.result}`),
+      code: a.code ?? "",
+    }))
+    .join(t(locale, "controls.form_separator"));
+  return t(locale, "controls.forms_tried", { forms });
+}
+
 /** The same generic protocol carries both verified and experimental writes. */
-function readbackSuffix(record: Pick<WriteCheck, "readback" | "reason">, experimental: boolean): { zh: string; en: string } {
-  const say = (locale: "zh-CN" | "en"): string => {
-    const prefix = experimental ? t(locale, "controls.experimental_prefix") : "";
-    const reason = record.reason ? t(locale, readbackReasonKey(record.reason)) : "";
-    if (record.readback === "match") return t(locale, "controls.experimental_match", { prefix });
-    if (record.readback === "mismatch") return t(locale, "controls.experimental_mismatch", { prefix, reason });
-    if (record.readback === "pending") return t(locale, "controls.experimental_pending", { prefix });
-    // A write the router took that leaves nothing to read back (a search for networks, an answered USSD code)
-    if (record.readback === "accepted") return t(locale, "controls.experimental_accepted", { prefix });
-    // A write that shows nothing either way (a PIN the card refused)
-    if (record.readback === "none") return experimental ? t(locale, "controls.experimental_none") : "";
-    return t(locale, "controls.experimental_unknown", { prefix, reason });
-  };
+function readbackSuffix(record: Pick<WriteCheck, "readback" | "reason" | "forms">, experimental: boolean): { zh: string; en: string } {
+  const say = (locale: "zh-CN" | "en"): string => `${readbackSaid(record, experimental, locale)}${formsTried(locale, record.forms)}`;
   return { zh: say("zh-CN"), en: say("en") };
+}
+
+function readbackSaid(record: Pick<WriteCheck, "readback" | "reason">, experimental: boolean, locale: "zh-CN" | "en"): string {
+  const prefix = experimental ? t(locale, "controls.experimental_prefix") : "";
+  const reason = record.reason ? t(locale, readbackReasonKey(record.reason)) : "";
+  if (record.readback === "match") return t(locale, "controls.experimental_match", { prefix });
+  if (record.readback === "mismatch") return t(locale, "controls.experimental_mismatch", { prefix, reason });
+  if (record.readback === "pending") return t(locale, "controls.experimental_pending", { prefix });
+  // A write the router took that leaves nothing to read back (a search for networks, an answered USSD code)
+  if (record.readback === "accepted") return t(locale, "controls.experimental_accepted", { prefix });
+  // A write that shows nothing either way (a PIN the card refused)
+  if (record.readback === "none") return experimental ? t(locale, "controls.experimental_none") : "";
+  return t(locale, "controls.experimental_unknown", { prefix, reason });
 }

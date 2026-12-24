@@ -4278,7 +4278,7 @@ describe("the console in a browser", () => {
     const dlink = await choose("dlink");
     assert.match(dlink.note, /you can see: Signal and traffic, Connected devices, Read SMS, SIM card\. It can change: .*Reboot.*Access point \(APN\), USSD\./);
     assert.doesNotMatch(dlink.note, /Band lock|Cell lock|Nearby cells|off by default/);
-    assert.match(dlink.note, /on by default, each is sent once and read back/);
+    assert.match(dlink.note, /on by default, each request is sent once and read back/);
     assert.deepEqual([dlink.users, dlink.address], [1, "http://192.168.0.1"]);
     // TP-Link: its page asks for a password only, so the form has no user name
     const tplink = await choose("tplink");

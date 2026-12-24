@@ -128,7 +128,12 @@
     "experimental_mismatch": "（{prefix}回读不一致：{reason}）",
     "experimental_unknown": "（{prefix}无法回读核对：{reason}）",
     "experimental_pending": "（{prefix}之后的轮询会核对它）",
-    "experimental_none": "（实验性写入）"
+    "experimental_none": "（实验性写入）",
+    "forms_tried": "（试过的写法：{forms}）",
+    "form_attempt": "{form} {result}",
+    "form_attempt_code": "{form} {result}（{code}）",
+    "form_separator": "、",
+    "form_restore": "写回原来的设置"
   },
   "topology": {
     "section_title": "局域网接入终端拓扑",
@@ -184,10 +189,17 @@
     "wan_reconnect_exhausted": "WAN 仍未恢复，24 小时内的 {max} 次自动重拨已用完；烽燧不会自动重启路由器，请检查 SIM 卡、套餐或基站",
     "self_heal_read_only_reconnect": "WAN 已断开 {minutes} 分钟。烽燧本会自动重拨（WAN_AUTO_RECONNECT_AFTER_MIN），但在这台路由器（{model}）上不能重拨：烽燧在这个型号上没有重拨的实现，或者重拨已在「烽燧设置 → 设备」关闭。烽燧不写入：请在路由器自己的网页上重拨或重启",
     "self_heal_read_only_rollback": "锁定之后 WAN 仍未恢复，但烽燧不能在这台路由器（{model}）上自动解除锁定：锁频段和锁小区已在「烽燧设置 → 设备」关闭，或者烽燧在这个型号上没有它们的实现。请到那里重新打开后在控制台解除，或者在路由器自己的网页上解除",
-    "model_unverified": "路由器报告的型号是 {model}。已通过协议验证的型号为 {verified}。各项实测结果见「烽燧设置 → 设备」。烽燧在这个型号上实现了的写操作默认可用，每次只发一次，写后回读核对。部分功能仍待真机验证，你可以逐项关闭写操作。",
+    "model_unverified": "路由器报告的型号是 {model}。已通过协议验证的型号为 {verified}。各项实测结果见「烽燧设置 → 设备」。烽燧在这个型号上实现了的写操作默认可用，每个请求只发一次，写后回读核对。部分功能仍待真机验证，你可以逐项关闭写操作。",
     "firmware_unverified": "路由器报告 {model} 固件 {version}，烽燧只在 {verified} 上验证过协议：锁频、访问控制和短信等写操作可能不兼容。配置了 Telegram 时，推送会附带一段可交给编程智能体（如 Claude Code）核对兼容性的提示词",
     "write_readback_mismatch": "写入 {action} 在 {model} 上回读不一致：{reason}。路由器可能没有按请求生效；「烽燧设置 → 设备」列出最近的写入结果，可以附在兼容性报告里",
     "agent_test_still_on": "AI 智能体测试打开的设置还开着（{model}）：{items}。测完了请在「烽燧设置 → 设备」点「结束测试」，烽燧会恢复测试前的设置。在控制台的通知里看过这条提醒，或在 Telegram 里点了「知道了」，就不再提醒"
+  },
+  "form_result": {
+    "applied": "生效",
+    "refused": "被拒",
+    "no_effect": "没生效",
+    "differs": "回读成了别的",
+    "unknown": "读不回来"
   },
   "readback": {
     "differs": "路由器报告的值与写入的不同",

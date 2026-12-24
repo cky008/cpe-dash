@@ -8,8 +8,9 @@ import { type BandInput, type RatName, bandsToHexMask, parseBandNumber, validate
 import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
 import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../../band-mask.ts";
 import { ALL_LTE_BANDS, ALL_NR_BANDS } from "../bands.ts";
-import { type LockBandCheck, type LockFreqSide, type LockFreqState, allBandsText, buildNrBandLockXml, buildUnlockAllLocksXml, parseLockFreq } from "./band-lock.ts";
-import { applyCellLock, parseWifi7DbhoJson, readFirewallSwitches, updateAntennaMode } from "./requests.ts";
+import { sendInForms } from "../write-forms.ts";
+import { type AllBandsForm, type LockBandCheck, type LockFreqSide, type LockFreqState, allBandsText, buildNrBandLockXml, buildUnlockAllLocksXml, inAllBandsForm, lockBandForms, parseLockFreq } from "./band-lock.ts";
+import { cellLockStateOf, parseWifi7DbhoJson, prepareCellLockPayload, readFirewallSwitches, updateAntennaMode } from "./requests.ts";
 
 /**
  * The H168-383's own requests for the locks on `net/lock-freq` (5G bands, a channel, a cell), the
@@ -22,6 +23,12 @@ import { applyCellLock, parseWifi7DbhoJson, readFirewallSwitches, updateAntennaM
  * and is read back in its own session into its `WriteCheck`; a read-back that fails never fails a
  * write the router took. The access control is the same module's (`access-control.ts`, given the
  * check). The H168-383 itself never comes here: its requests are unchanged.
+ *
+ * A lock on `net/lock-freq` is the one write here with two written forms on record: `all_bands` as the
+ * H168-383's hexadecimal band mask, or as the comma list of band numbers the H155-381's own page
+ * writes. No other model's form is confirmed on a router, so a lock that names bands goes out in one
+ * form, is read back, and goes out in the other when the first did not show (`sendLockFreq`,
+ * `src/drivers/write-forms.ts`); the write's record names each form tried and what came of it.
  */
 
 const LOCK_FREQ = "/api/net/lock-freq";
@@ -46,6 +53,15 @@ const ANTENNA_SETTLE_MS = 3_000;
 const ANTENNA_SETTLE_READS = 5;
 /** How long each of those reads may take: with the waits, half a minute at most of a session's 90 s. */
 const ANTENNA_SETTLE_READ_TIMEOUT_MS = 3_000;
+/**
+ * How long a form of a lock gets to show before the next one goes out: read at once, then three more
+ * times 4 s apart. HiLink routers are on record answering a network-mode write with an error code and
+ * applying it all the same some seconds later (`h165NetworkMode` waits for that). Whether a
+ * `lock-freq` write does so too is not on record, and a second form sent on top of a lock that is
+ * still being applied would say nothing about either.
+ */
+const LOCK_SETTLE_MS = 4_000;
+const LOCK_SETTLE_READS = 4;
 
 /**
  * The HiLink models whose own 4.x web page (`js/lockband.js`) locks 4G bands on `net/lock-freq`, not
@@ -58,14 +74,29 @@ export function lteOnLockFreq(model: string | null | undefined): boolean {
   return /^H15[358]-\d{3}/i.test(model ?? "");
 }
 
+/** The name the lock on `net/lock-freq` goes by where FengSui remembers which written form a model takes. */
+export const LOCK_FREQ_WRITE = "lock-freq";
+
+/**
+ * The written forms of `all_bands` a lock goes through on a model nobody verified, the first to send
+ * leading: the form that took on this model before (`known`), else the one on record for it (the
+ * decimal list on the models whose own page writes it, `lteOnLockFreq`; the H168-383's mask on any
+ * other). The other form follows where the first did not show on reading back.
+ */
+export function lockFreqForms(decimalPage: boolean, known: string | null): AllBandsForm[] {
+  const first: AllBandsForm = known === "decimal" || known === "mask" ? known : decimalPage ? "decimal" : "mask";
+  return [first, first === "mask" ? "decimal" : "mask"];
+}
+
 /**
  * The band checks of a lock on another HiLink model: a band of the 3GPP tables, an LTE one among those
  * the router advertises (`net/net-mode-list`; with none advertised, any), and a channel inside the
  * band's downlink range.
  */
-export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null, allBands?: "decimal"): LockBandCheck {
+export function hilinkLockBands(advertisedLte: ReadonlyArray<number> | null, allBands?: "decimal", forms?: Pick<LockBandCheck, "forms" | "onForm">): LockBandCheck {
   return {
     ...(allBands ? { allBands } : {}),
+    ...forms,
     lte(input: BandInput): number {
       const band = parseBandNumber(input);
       if (!ALL_LTE_BANDS.includes(band)) throw new Error(`LTE band B${band} is not a 3GPP band`);
@@ -316,21 +347,96 @@ export function remainingFrequency(check: WriteCheck): PersistedLockState | null
  * as the H168-383's 5G unlock does), and read the lock back. Returns the lock read before.
  */
 export async function checkedNrBandLock(session: EphemeralCpeSession, check: WriteCheck, nrBands: ReadonlyArray<number> | "all", bands: LockBandCheck, guard?: LockFreqGuard): Promise<LockFreqState> {
-  const xml = nrBands === "all" ? buildUnlockAllLocksXml() : buildNrBandLockXml(nrBands, bands);
+  // Built before the read: a band the router cannot take sends nothing. The unlock names no band, so it has one form
+  const requests = nrBands === "all" ? [{ name: "mask" as const, built: buildUnlockAllLocksXml() }] : inEachForm(bands, (form) => buildNrBandLockXml(nrBands, form));
   const before = await lockFreqWithSides(session, ["NR"], guard);
-  check.endpoints.push(LOCK_FREQ);
-  await session.postRaw(LOCK_FREQ, xml);
-  const after = await lockFreqOrNull(session);
-  frequencyResults.set(check, { before, after });
-  if (after === null) settleCheck(check, null);
-  else if (nrBands === "all") settleCheck(check, unlocked(after, !!before.lte, true));
-  else {
+  const want = nrBands === "all" ? [] : [...new Set(nrBands)].sort((a, b) => a - b);
+  const shown = (after: LockFreqState): boolean => {
     const read = sideBands(after.nr);
-    const want = [...new Set(nrBands)].sort((a, b) => a - b);
-    settleCheck(check, (after.lte ? after.lte.mode === 0 : !before.lte) &&
-      read !== null && read.join(",") === want.join(",") && allBandsAgree(after.nr?.allBands ?? null, want));
-  }
+    return read !== null && read.join(",") === want.join(",") && allBandsAgree(after.nr?.allBands ?? null, want);
+  };
+  const took = (after: LockFreqState): boolean =>
+    nrBands === "all" ? unlocked(after, !!before.lte, true) : (after.lte ? after.lte.mode === 0 : !before.lte) && shown(after);
+  await sendLockFreq(session, check, before, bands, ["nr"], requests.map(({ name, built }) => ({ name, xml: built, shown, took })));
   return before;
+}
+
+/**
+ * One written form of a `lock-freq` request: its body, whether the lock read back shows the router
+ * took the form (`shown`: the sides the request names read as asked), and whether the whole lock reads
+ * as the write wanted (`took`: also what the request does to the other side).
+ */
+interface LockFreqForm {
+  name: AllBandsForm;
+  xml: string;
+  shown: (after: LockFreqState) => boolean;
+  took: (after: LockFreqState) => boolean;
+}
+
+/** A request in each written form of `all_bands` the router's lock bands come with, in the order to try. */
+function inEachForm<T>(bands: LockBandCheck, build: (form: LockBandCheck) => T): Array<{ name: AllBandsForm; built: T }> {
+  return lockBandForms(bands).map((name) => ({ name, built: build(inAllBandsForm(bands, name)) }));
+}
+
+/**
+ * The lock from before as one request, each side written back as the router reported it; `null` where
+ * a side reads as nothing FengSui would write back, so nothing is.
+ */
+function lockFreqRestore(session: EphemeralCpeSession, before: LockFreqState): (() => Promise<unknown>) | null {
+  try {
+    const lte = before.lte ? sideAsRead(before.lte, "LTE") : undefined;
+    const nr = before.nr ? sideAsRead(before.nr, "NR") : undefined;
+    if (!lte && !nr) return null;
+    const xml = buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) });
+    return () => session.postRaw(LOCK_FREQ, xml);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Send a `lock-freq` write and read the lock back into `check`. With one form (the unlock, a router
+ * with one form on record, or bands that read the same in every form: B1, B2) the request goes out
+ * once, as it always did. With more, the forms go out in turn until the sides the write names (`named`)
+ * read back as asked (`sendInForms`): the form that took is told to `bands.onForm`, and when none did,
+ * the lock from before is written back where the attempts changed it. A form that does not show at
+ * once is read again for a few seconds before the next goes out (`LOCK_SETTLE_MS`). A read-back that
+ * still lacks a side the write names says nothing about the form, so no other form follows it.
+ * Returns the lock read back (`null`: unreadable).
+ */
+async function sendLockFreq(
+  session: EphemeralCpeSession,
+  check: WriteCheck,
+  before: LockFreqState,
+  bands: Pick<LockBandCheck, "onForm">,
+  named: ReadonlyArray<"lte" | "nr">,
+  built: ReadonlyArray<LockFreqForm>
+): Promise<LockFreqState | null> {
+  const forms = built.filter((form, i) => built.findIndex((other) => other.xml === form.xml) === i);
+  const [first, ...others] = forms;
+  check.endpoints.push(LOCK_FREQ);
+  if (first && others.length === 0) {
+    await session.postRaw(LOCK_FREQ, first.xml);
+    const after = await lockFreqOrNull(session);
+    frequencyResults.set(check, { before, after });
+    settleCheck(check, after === null ? null : first.took(after));
+    return after;
+  }
+  const result = await sendInForms<LockFreqState, AllBandsForm>({
+    endpoint: LOCK_FREQ,
+    check,
+    forms: forms.map((form) => ({ name: form.name, send: () => session.postRaw(LOCK_FREQ, form.xml), took: form.shown })),
+    read: () => lockFreqOrNull(session),
+    unchanged: (after) => (["lte", "nr"] as const).every((key) => before[key] === null || sameSide(before[key], after[key])),
+    unclear: (after) => named.some((key) => after[key] === null || after[key].mode === null),
+    restore: lockFreqRestore(session, before),
+    onForm: bands.onForm,
+    settle: { reads: LOCK_SETTLE_READS, pause: () => session.waitForRadio(LOCK_SETTLE_MS) },
+  });
+  frequencyResults.set(check, { before, after: result.state });
+  // The form took: the write's own check then also covers what the request does to the other side
+  settleCheck(check, result.took && (forms.find((form) => form.name === result.form)?.took(result.state) ?? false));
+  return result.state;
 }
 
 /**
@@ -358,27 +464,23 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
  */
 export async function checkedCellLock(session: EphemeralCpeSession, check: WriteCheck, command: CellLockCommand, bands: LockBandCheck, inspect?: LockFreqGuard): Promise<PersistedLockState> {
   const before = await lockFreqWithSides(session, [command.rat], inspect);
-  check.endpoints.push(LOCK_FREQ);
-  const locked = await applyCellLock(session, command, bands);
-  const after = await lockFreqOrNull(session);
-  frequencyResults.set(check, { before, after });
+  const requests = inEachForm(bands, (form) => prepareCellLockPayload(command, form));
+  const band = prepareCellLockPayload(command, bands).bandNum;
+  const pci = command.pci ?? null;
+  const shown = (after: LockFreqState): boolean => {
+    const side = command.rat === "LTE" ? after.lte : after.nr;
+    const entry = side?.entries.length === 1 ? side.entries[0] : undefined;
+    const named = entry !== undefined && entry.band === band && entry.freq === command.arfcn && (pci === null || entry.pci === pci);
+    return side?.mode === (pci === null ? 1 : 2) && named && allBandsAgree(side.allBands, [band]);
+  };
+  const took = (after: LockFreqState): boolean => (command.rat === "LTE" || (after.lte ? after.lte.mode === 0 : !before.lte)) && shown(after);
+  await sendLockFreq(session, check, before, bands, [command.rat === "LTE" ? "lte" : "nr"], requests.map(({ name, built }) => ({ name, xml: built.xml, shown, took })));
+  const locked = cellLockStateOf(command, band);
   // A 4G cell lock names lte_info alone. A partial reply or a concurrent
   // edit on NR must not become the new rollback target.
   const kept = command.rat === "LTE" ? lockFreqStateAfter(before, { lte: "all" }) : null;
   const state = kept?.nrBands.length ? { ...locked, nrBands: kept.nrBands,
     ...(kept.retainedBandInfo ? { retainedBandInfo: kept.retainedBandInfo } : {}) } : locked;
-  const side = after === null ? undefined : command.rat === "LTE" ? after.lte : after.nr;
-  if (side === undefined) {
-    settleCheck(check, null);
-  } else {
-    const entry = side?.entries.length === 1 ? side.entries[0] : undefined;
-    const pci = command.pci ?? null;
-    const band = state.cellLock?.band;
-    const named = entry !== undefined && entry.band === band && entry.freq === command.arfcn && (pci === null || entry.pci === pci);
-    const lteReleased = command.rat === "LTE" || (after?.lte ? after.lte.mode === 0 : !before.lte);
-    settleCheck(check, lteReleased && side?.mode === (pci === null ? 1 : 2) && named &&
-      allBandsAgree(side?.allBands ?? null, band === undefined ? [] : [band]));
-  }
   if (command.rat === "NR" && ignoredRadio(check, "NR")) {
     return lockFreqStateAfter(before, releasedRadios(check).includes("LTE") ? { lte: "all" } : {});
   }
@@ -436,23 +538,33 @@ function sideWritten(read: LockFreqSide | null, written: SideWrite, checkBands: 
 /** What a `lock-freq` write does to one side: lock these bands, unlock (`"all"`), or take a channel or cell lock off and keep a band lock (`"cells"`). */
 export type LockFreqBandTarget = ReadonlyArray<number> | "all" | "cells";
 
-/** The sides to write, after the read before: each built, or written back as read, or left out. */
+/**
+ * The sides to write, after the read before: each built (`targetsOf`, once for every written form of
+ * `all_bands`), or written back as read, or left out.
+ */
 async function writeLockFreqSides(
   session: EphemeralCpeSession,
   check: WriteCheck,
   before: LockFreqState,
-  targets: { lte?: SideTarget; nr?: SideTarget },
+  bands: LockBandCheck,
+  targetsOf: (form: LockBandCheck) => { lte?: SideTarget; nr?: SideTarget },
   opts: { omit?: "lte" | "nr" }
 ): Promise<void> {
-  // Only a side nobody asked about is left out: an unlock asked for in that mode is still sent
-  const lte = targets.lte?.side ?? (opts.omit === "lte" || !before.lte ? undefined : sideAsRead(before.lte, "LTE"));
-  const nr = targets.nr?.side ?? (opts.omit === "nr" || !before.nr ? undefined : sideAsRead(before.nr, "NR"));
-  check.endpoints.push(LOCK_FREQ);
-  await session.postRaw(LOCK_FREQ, buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) }));
-  const after = await lockFreqOrNull(session);
-  frequencyResults.set(check, { before, after });
-  if (after === null) settleCheck(check, null);
-  else settleCheck(check, (lte === undefined || sideWritten(after.lte, lte, targets.lte?.checkBands === true)) && (nr === undefined || sideWritten(after.nr, nr, targets.nr?.checkBands === true)));
+  const requests = inEachForm(bands, (form) => {
+    const targets = targetsOf(form);
+    // Only a side nobody asked about is left out: an unlock asked for in that mode is still sent
+    const lte = targets.lte?.side ?? (opts.omit === "lte" || !before.lte ? undefined : sideAsRead(before.lte, "LTE"));
+    const nr = targets.nr?.side ?? (opts.omit === "nr" || !before.nr ? undefined : sideAsRead(before.nr, "NR"));
+    const lteWritten = (after: LockFreqState): boolean => lte === undefined || sideWritten(after.lte, lte, targets.lte?.checkBands === true);
+    const nrWritten = (after: LockFreqState): boolean => nr === undefined || sideWritten(after.nr, nr, targets.nr?.checkBands === true);
+    return {
+      xml: buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) }),
+      named: [...(targets.lte ? ["lte" as const] : []), ...(targets.nr ? ["nr" as const] : [])],
+      shown: (after: LockFreqState): boolean => (!targets.lte || lteWritten(after)) && (!targets.nr || nrWritten(after)),
+      took: (after: LockFreqState): boolean => lteWritten(after) && nrWritten(after),
+    };
+  });
+  await sendLockFreq(session, check, before, bands, requests[0]?.built.named ?? [], requests.map(({ name, built }) => ({ name, xml: built.xml, shown: built.shown, took: built.took })));
 }
 
 /** The lock read before, with the side each target names (refused before anything is sent when the answer lacks it). */
@@ -564,9 +676,12 @@ export async function checkedLockFreqBands(
     if (isCell(before.lte) && unknown(before.nr)) omit = "nr";
     if (isCell(before.nr) && unknown(before.lte)) omit = "lte";
   }
-  const lte = targets.lte === undefined || before.lte === null || (targets.lte === "cells" && omit === "lte") ? undefined : bandTarget(targets.lte, before.lte, "LTE", bands);
-  const nr = targets.nr === undefined || before.nr === null || (targets.nr === "cells" && omit === "nr") ? undefined : bandTarget(targets.nr, before.nr, "NR", bands);
-  await writeLockFreqSides(session, check, before, { ...(lte ? { lte } : {}), ...(nr ? { nr } : {}) }, omit ? { omit } : {});
+  const targetsOf = (form: LockBandCheck): { lte?: SideTarget; nr?: SideTarget } => {
+    const lte = targets.lte === undefined || before.lte === null || (targets.lte === "cells" && omit === "lte") ? undefined : bandTarget(targets.lte, before.lte, "LTE", form);
+    const nr = targets.nr === undefined || before.nr === null || (targets.nr === "cells" && omit === "nr") ? undefined : bandTarget(targets.nr, before.nr, "NR", form);
+    return { ...(lte ? { lte } : {}), ...(nr ? { nr } : {}) };
+  };
+  await writeLockFreqSides(session, check, before, bands, targetsOf, omit ? { omit } : {});
   return before;
 }
 
@@ -590,9 +705,12 @@ export async function checkedLockFreqCell(
   const band = rat === "LTE" ? bands.lte(command.band) : bands.nr(command.band);
   const freq = bands.arfcn(rat, band, command.arfcn);
   const pci = command.pci === undefined ? undefined : validatePci(rat, command.pci);
-  const side: SideWrite = { mode: pci === undefined ? 1 : 2, entries: [{ band, freq, ...(pci === undefined ? {} : { pci }) }], allBands: allBandsText([band], bands) };
   const before = await lockFreqWithSides(session, [rat], opts.guard);
-  await writeLockFreqSides(session, check, before, rat === "LTE" ? { lte: { side, checkBands: true } } : { nr: { side, checkBands: true } }, opts);
+  const targetsOf = (form: LockBandCheck): { lte?: SideTarget; nr?: SideTarget } => {
+    const side: SideWrite = { mode: pci === undefined ? 1 : 2, entries: [{ band, freq, ...(pci === undefined ? {} : { pci }) }], allBands: allBandsText([band], form) };
+    return rat === "LTE" ? { lte: { side, checkBands: true } } : { nr: { side, checkBands: true } };
+  };
+  await writeLockFreqSides(session, check, before, bands, targetsOf, opts);
   return { before, band };
 }
 

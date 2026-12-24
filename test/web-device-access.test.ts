@@ -10,7 +10,7 @@ import { en } from "../web/src/i18n/en.ts";
 import { zhCN } from "../web/src/i18n/zh-CN.ts";
 import { cellularOpen } from "../web/src/core/cellular-view.ts";
 import { canEditNickname, canWrite, experimentalOffer, experimentalWrites, firewallEditor, hasSwitch, isExperimentalWrite, locksGuarded, readbackTone, unavailableSection, unconfirmedWrite, unlockTextKeys, unverifiedModel, versionLabel, writeReason, writeState } from "../web/src/core/device-access-view.ts";
-import { deviceFeatureKey, featureKey, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, supportCells, switchScope, writeResultDetail, writeStateKey, writesText } from "../web/src/core/device-view.ts";
+import { deviceFeatureKey, featureKey, FORM_RESULT_KEYS, READBACK_KEYS, READ_STATE_KEYS, REASON_KEYS, SECTION_KEYS, WRITE_STATE_KEYS, readText, supportCells, switchScope, writeFormsText, writeResultDetail, writeStateKey, writesText } from "../web/src/core/device-view.ts";
 import { SETTINGS_TEXT } from "../web/src/i18n/settings.ts";
 import { withoutRegistrations } from "./helpers/registrations.ts";
 
@@ -274,8 +274,24 @@ describe("console: experimental writes on a model nobody verified", () => {
     const detail = writeResultDetail({ ...result, code: "100002" }, Date.parse("2026-11-03T08:05:00.000Z"), "en", t);
     assert.match(detail, /^5m ago · POST \/api\/device\/control · error code 100002 · the next polls show no restart or new connection$/);
     for (const locale of ["zh-CN", "en"] as const) {
-      for (const key of [...Object.values(WRITE_STATE_KEYS), ...Object.values(READBACK_KEYS), ...Object.values(REASON_KEYS)]) assert.ok(SETTINGS_TEXT[locale][key].trim(), `${locale}: ${key}`);
+      for (const key of [...Object.values(WRITE_STATE_KEYS), ...Object.values(READBACK_KEYS), ...Object.values(REASON_KEYS), ...Object.values(FORM_RESULT_KEYS)]) assert.ok(SETTINGS_TEXT[locale][key].trim(), `${locale}: ${key}`);
     }
+  });
+
+  it("lists the written forms a write went through, each with how it ended, and nothing for a write with one form", () => {
+    const text = (locale: "zh-CN" | "en") => (key: keyof (typeof SETTINGS_TEXT)["en"], params?: Record<string, string | number>): string =>
+      SETTINGS_TEXT[locale][key].replace(/\{(\w+)\}/g, (_, k: string) => String(params?.[k] ?? ""));
+    const endpoint = "/api/net/lock-freq";
+    const lock: WriteResultRecord = { id: "y", atIso: "2026-11-03T08:00:00.000Z", action: "lock_band", feature: "bandLock", model: "H165-383", endpoints: [endpoint, endpoint], outcome: "applied", code: null, readback: "match", reason: null,
+      forms: [{ endpoint, form: "mask", result: "refused", code: "-1" }, { endpoint, form: "decimal", result: "applied", code: null }] };
+    assert.equal(writeFormsText(lock, text("en")), "forms tried: mask refused (-1) / decimal took effect");
+    assert.equal(writeFormsText(lock, text("zh-CN")), "试过的写法：mask 被拒 (-1) / decimal 生效");
+    assert.match(writeResultDetail(lock, Date.parse("2026-11-03T08:05:00.000Z"), "en", text("en")), / · forms tried: mask refused \(-1\) \/ decimal took effect$/);
+    const failed: Pick<WriteResultRecord, "forms"> = { forms: [{ endpoint, form: "mask", result: "no_effect", code: null }, { endpoint, form: "decimal", result: "differs", code: null },
+      { endpoint, form: "restore", result: "unknown", code: null }] };
+    assert.equal(writeFormsText(failed, text("en")), "forms tried: mask no effect / decimal read back as something else / previous setting written back could not be read back");
+    assert.equal(writeFormsText({}, text("en")), "");
+    assert.equal(writeFormsText({ forms: [] }, text("en")), "");
   });
 
   it("shows the effective rollback window, cell scope and the need for evidence on both switches", () => {

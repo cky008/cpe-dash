@@ -403,19 +403,19 @@ export class FengSuiMcpServer {
       if (verified.length) unverified.push(`Writes verified by users (${verified.join(", ")}).`);
       if (experimental.length) unverified.push(`Experimental writes (${experimental.join(", ")}) still need confirmation on this model.`);
       unverified.push(open.length
-        ? "Each write is sent once and read back. The owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change."
+        ? "Each request is sent once and read back. The owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change."
         : "No write is open on it. No tool can change it.");
     } else if (device.writes === "experimental") {
       unverified =
         open.length === 0
           ? [`This router (${model}) is a model FengSui was not verified on, and no write is open on it (FengSui implements none for it, or its owner turned them off): no tool can change it.`]
           : [
-              `This router (${model}) is a model FengSui was not verified on. The writes FengSui implements for it are open as experimental writes (${open.join(", ")}): each is sent once and read back, and its owner can turn each off. Their tools say so and need confirm: true; pass it only when the user explicitly asked for that exact change.`,
+              `This router (${model}) is a model FengSui was not verified on. The writes FengSui implements for it are open as experimental writes (${open.join(", ")}): each request is sent once and read back, and its owner can turn each off. Their tools say so and need confirm: true; pass it only when the user explicitly asked for that exact change.`,
             ];
     } else if (device.hasExperimentalWrites) {
       const experimental = open.filter(feature => device.writeState(feature) === "enabled");
       if (experimental.length) {
-        unverified = [`FengSui was verified on this router's model (${model}), these writes apart: ${experimental.join(", ")}. They are open as experimental writes: each is sent once and read back, and its owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change.`];
+        unverified = [`FengSui was verified on this router's model (${model}), these writes apart: ${experimental.join(", ")}. They are open as experimental writes: each request is sent once and read back, and its owner can turn each off. Pass confirm: true only when the user explicitly asked for that exact change.`];
       }
     }
     return [...this.toolProviders.flatMap((p) => (p.instructions ? [p.instructions()] : [])), ...unverified].filter(Boolean).join(" ");

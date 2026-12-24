@@ -100,8 +100,11 @@ export interface FamilyWrites {
    * H168-383's form changes it, anything else answers `100005`. UPnP, the DMZ and the firewall take
    * only the whole setting back, every key the read reported (as the HiLink page writes them).
    * `lockFreq`: the sides `net/lock-freq` reports (default both). Left out: none of them answers.
+   * `allBands`: the one written form of `all_bands` this router reads (a hexadecimal band mask, or a
+   * comma list of band numbers); a lock whose `all_bands` does not name its bands in that form answers
+   * `-1` and changes nothing. Left out: either form.
    */
-  shared?: { lockFreq?: "both" | "lte" };
+  shared?: { lockFreq?: "both" | "lte"; allBands?: "mask" | "decimal" };
 }
 
 /** A side of `net/lock-freq` in the family mock (`shared`). */
@@ -213,10 +216,13 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
   const wifi7 = { MloEnable: false, DbhoEnable: true };
   let antennaSet = "0";
   const sharedPaths: Readonly<Record<string, "upnp" | "dmz" | "firewall">> = { "/api/security/upnp": "upnp", "/api/security/dmz": "dmz", "/api/security/firewall-switch": "firewall" };
+  /** A band lock's bands as `all_bands` reports them: a list, or a mask on a router that reads only masks. */
+  const bandsAsRead = (bands: ReadonlyArray<number>): string =>
+    shared?.allBands === "mask" ? bands.reduce((mask, band) => mask | (1n << BigInt(band - 1)), 0n).toString(16) : bands.join(",");
   const lockSideXml = (tag: string, side: FamilyLockSide): string =>
     `<${tag}><lock_mode>${side.mode}</lock_mode><freq_infos>${side.entries
       .map((e) => `<freq_info><band>${e.band}</band>${e.freq === undefined ? "" : `<freq>${e.freq}</freq>`}${e.pci === undefined ? "" : `<pci>${e.pci}</pci>`}</freq_info>`)
-      .join("")}</freq_infos><all_bands>${side.allBands ?? (side.mode === 3 ? side.entries.map((e) => e.band).join(",") : "")}</all_bands></${tag}>`;
+      .join("")}</freq_infos><all_bands>${side.allBands ?? (side.mode === 3 ? bandsAsRead(side.entries.map((e) => e.band)) : "")}</all_bands></${tag}>`;
   /** A read of the shared endpoints, or `null` for any other path. */
   const sharedRead = (p: string): string | null => {
     if (!shared) return null;
@@ -240,6 +246,14 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
     if (!/^[0-9A-Fa-f]*$/.test(raw)) return false;
     const mask = BigInt(`0x${raw || "0"}`);
     return [...Array(raw.length * 4).keys()].filter((bit) => ((mask >> BigInt(bit)) & 1n) === 1n).map((bit) => bit + 1).join(",") === want.join(",");
+  };
+  /** Whether `raw` names exactly `bands` in the one form a router that reads a single form takes (`shared.allBands`). */
+  const readsAllBands = (raw: string, bands: ReadonlyArray<number>, form: "mask" | "decimal"): boolean => {
+    const want = [...new Set(bands)].sort((a, b) => a - b).join(",");
+    if (form === "decimal") return /^\d{1,3}(?:,\d{1,3})*$/.test(raw) && [...new Set(raw.split(",").map(Number))].sort((a, b) => a - b).join(",") === want;
+    if (!/^[0-9A-Fa-f]{1,64}$/.test(raw)) return false;
+    const mask = BigInt(`0x${raw}`);
+    return [...Array(raw.length * 4).keys()].filter((bit) => ((mask >> BigInt(bit)) & 1n) === 1n).map((bit) => bit + 1).join(",") === want;
   };
   /** A side of a lock-freq write: what it locks, or `null` for a form the H168-383 never sends. */
   const lockSideOf = (xml: string | undefined): FamilyLockSide | null => {
@@ -279,6 +293,11 @@ export function createCpeFamily(opts: CpeFamilyOptions) {
       const lte = m?.[1] === undefined ? undefined : lockSideOf(m[1]);
       const nr = m?.[2] === undefined ? undefined : lockSideOf(m[2]);
       if (!m || lte === null || nr === null || (lte === undefined && nr === undefined) || (nr !== undefined && !lockFreq.nr)) return "100005";
+      // A router that reads one form of all_bands refuses a lock that names its bands in the other
+      for (const [side, xml] of [[lte, m[1]], [nr, m[2]]] as const) {
+        const raw = /<all_bands>([^<]*)<\/all_bands>$/.exec(xml ?? "")?.[1] ?? "";
+        if (shared.allBands && side && side.mode !== 0 && !readsAllBands(raw, side.entries.map((e) => e.band), shared.allBands)) return "-1";
+      }
       if (!ignore) {
         if (lte) lockFreq.lte = lte;
         if (nr && lockFreq.nr) lockFreq.nr = nr;

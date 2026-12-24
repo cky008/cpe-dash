@@ -16,7 +16,8 @@ import type {
   WriteResultRecord,
 } from "../../../src/api-contract.ts";
 import type { DeviceSupportRow, SupportMark } from "../../../src/device-catalog.ts";
-import type { WriteReason } from "../../../src/device-states.ts";
+import { RESTORE_FORM } from "../../../src/device-access.ts";
+import type { WriteFormResult, WriteReason } from "../../../src/device-states.ts";
 import type { BuildInfo } from "../../../src/version.ts";
 import { deviceIssueUrl } from "../../../src/feedback.ts";
 import type { DeviceFeature } from "../../../src/features.ts";
@@ -172,13 +173,37 @@ export function switchScope(feature: DeviceFeature, t: Text, afterMin?: number |
   return t(key);
 }
 
-/** One write result's detail line: when, the endpoints it posted to, the router's code and why the read-back was not a match. */
+export const FORM_RESULT_KEYS: Readonly<Record<WriteFormResult, SettingsTextKey>> = {
+  applied: "exp_form_applied",
+  refused: "exp_form_refused",
+  no_effect: "exp_form_no_effect",
+  differs: "exp_form_differs",
+  unknown: "exp_form_unknown",
+};
+
+/**
+ * The written forms a write went through, in the order sent, each with how it ended and the router's code
+ * (`mask refused (-1) / decimal took effect`). Empty for a write that has one form: nothing to tell apart.
+ */
+export function writeFormsText(result: Pick<WriteResultRecord, "forms">, t: Text): string {
+  if (!result.forms || result.forms.length === 0) return "";
+  const forms = result.forms
+    .map((attempt) => {
+      const name = attempt.form === RESTORE_FORM ? t("exp_form_restore") : attempt.form;
+      return `${name} ${t(FORM_RESULT_KEYS[attempt.result])}${attempt.code ? ` (${attempt.code})` : ""}`;
+    })
+    .join(" / ");
+  return t("exp_forms", { forms });
+}
+
+/** One write result's detail line: when, the endpoints it posted to, the router's code, why the read-back was not a match, and the written forms tried. */
 export function writeResultDetail(result: WriteResultRecord, nowMs: number, locale: Locale, t: Text): string {
   return [
     formatAgo(Date.parse(result.atIso), nowMs, locale),
     result.endpoints.map((endpoint) => `POST ${endpoint}`).join(", "),
     result.code ? t("exp_code", { code: result.code }) : "",
     result.reason ? t(REASON_KEYS[result.reason]) : "",
+    writeFormsText(result, t),
   ]
     .filter(Boolean)
     .join(" · ");

@@ -128,7 +128,12 @@
     "experimental_mismatch": " ({prefix}read back: differs, {reason})",
     "experimental_unknown": " ({prefix}not checked: {reason})",
     "experimental_pending": " ({prefix}the next polls check it)",
-    "experimental_none": " (experimental write)"
+    "experimental_none": " (experimental write)",
+    "forms_tried": " (forms tried: {forms})",
+    "form_attempt": "{form} {result}",
+    "form_attempt_code": "{form} {result} ({code})",
+    "form_separator": ", ",
+    "form_restore": "earlier setting written back"
   },
   "topology": {
     "section_title": "LAN Connected Terminal Topology",
@@ -184,10 +189,17 @@
     "wan_reconnect_exhausted": "The WAN is still down and the {max} automatic redials for the last 24 h are used up; FengSui never reboots the router on its own: check the SIM, the plan or the cell",
     "self_heal_read_only_reconnect": "The WAN has been down for {minutes} min. FengSui would redial it (WAN_AUTO_RECONNECT_AFTER_MIN), but it cannot on this router ({model}): it has no redial for this model, or the redial is turned off under FengSui settings → Device. It writes nothing: redial or restart on the router's own page",
     "self_heal_read_only_rollback": "The WAN is still down after the lock, but FengSui cannot take the lock off on this router ({model}): the band lock and the cell lock are turned off under FengSui settings → Device, or FengSui has neither for this model. Turn one back on there and clear the lock in the console, or clear it on the router's own page",
-    "model_unverified": "The router reports {model}. Protocol verification covers {verified}. Check the results for each feature under FengSui settings → Device. The writes FengSui implements for this model are available by default, each sent once and read back. Some still need a device check. You can turn writes off one at a time.",
+    "model_unverified": "The router reports {model}. Protocol verification covers {verified}. Check the results for each feature under FengSui settings → Device. The writes FengSui implements for this model are available by default, each request sent once and read back. Some still need a device check. You can turn writes off one at a time.",
     "firmware_unverified": "The router reports {model} firmware {version}, but FengSui's protocol is verified on {verified} only: locks, access control and SMS writes may not work. With Telegram configured, the notification comes with a prompt to hand to a coding agent (such as Claude Code) to check the build",
     "write_readback_mismatch": "The write {action} on {model} reads back differently: {reason}. The router may not have applied it; FengSui settings → Device lists the recent write results for a compatibility report",
     "agent_test_still_on": "What the AI agent test turned on is still on ({model}): {items}. When the test is done, choose “End test” under FengSui settings → Device and FengSui puts back the settings from before it. Once you have seen this in the console's alerts, or chosen “Got it” in Telegram, it is not repeated"
+  },
+  "form_result": {
+    "applied": "applied",
+    "refused": "refused",
+    "no_effect": "no effect",
+    "differs": "read back as something else",
+    "unknown": "could not be read back"
   },
   "readback": {
     "differs": "the router reports another value than was written",

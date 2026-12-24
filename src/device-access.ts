@@ -1,11 +1,11 @@
 import type { LanSection } from "./lan-settings.ts";
 import { type DeviceProbeResult, type EndpointState, experimentalEvidence, experimentalVerdicts, isRouterErrorCode, lanSectionFeature, lanSectionsOf, lockFreqRatsOf, unaskedWrites } from "./device-profile.ts";
-import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
+import type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteFormAttempt, WriteFormResult, WriteReason, WriteResultRecord } from "./device-states.ts";
 import { CONTROL_FEATURES, type ControlAction, READ_SECTIONS, type ReadSection, WRITE_FEATURES, type WriteFeature, isCellularWriteFeature, sectionFeature } from "./features.ts";
 import { type DeviceVerification, VERIFIED_FEATURES, type VerifiedFeature, deviceVerification, hasFeatureReports, isProtocolVerified, isUnsupportedFeature, isVerifiedFeature, isVerifiedModel, verificationCovers } from "./firmware.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily, familyCapabilities, isDriverFamily, routerVariant } from "./router-family.ts";
 
-export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteReason, WriteResultRecord } from "./device-states.ts";
+export type { ReadCapability, ReadState, ReadbackOutcome, ReadbackReason, WriteAccess, WriteFeatureState, WriteFormAttempt, WriteFormResult, WriteReason, WriteResultRecord } from "./device-states.ts";
 
 /**
  * What FengSui may do with the router it talks to: whether it may write, and which read sections
@@ -56,6 +56,31 @@ export interface WriteCheck {
   endpoints: string[];
   readback: ReadbackOutcome;
   reason: ReadbackReason | null;
+  /** The written forms it tried, in order, where the write has more than one on record (`noteFormAttempt`). */
+  forms?: WriteFormAttempt[];
+}
+
+/** How many form attempts one write keeps: the forms on record for a write are few, and each is sent once. */
+export const MAX_FORM_ATTEMPTS = 12;
+
+/** The name a write's record gives the earlier setting written back after no form took. */
+export const RESTORE_FORM = "restore";
+
+/**
+ * Record one written form a write tried: the endpoint, the form's name, what the read-back showed and
+ * the router's code where it is one (its text in a code's place would reach the device report).
+ */
+export function noteFormAttempt(check: WriteCheck, endpoint: string, form: string, result: WriteFormResult, code: string | null): void {
+  const attempts = (check.forms ??= []);
+  if (attempts.length < MAX_FORM_ATTEMPTS) attempts.push({ endpoint, form, result, code: isRouterErrorCode(code) ? code : null });
+}
+
+/**
+ * The forms a write tried, as a line for its owner: `decimal (-1), mask (applied)`. Empty when it had
+ * one form only.
+ */
+export function formAttemptsText(attempts: ReadonlyArray<WriteFormAttempt> | undefined): string {
+  return (attempts ?? []).map((attempt) => `${attempt.form} (${attempt.code ?? attempt.result.replace("_", " ")})`).join(", ");
 }
 
 /** The check a write starts with: nothing posted yet, nothing read back. */
@@ -94,7 +119,10 @@ export function settleCheck(check: WriteCheck, verdict: boolean | null, reason: 
  * only when every part matched.
  */
 export function mergeWriteChecks(check: WriteCheck, parts: ReadonlyArray<WriteCheck>): void {
-  for (const part of parts) check.endpoints.push(...part.endpoints);
+  for (const part of parts) {
+    check.endpoints.push(...part.endpoints);
+    for (const attempt of part.forms ?? []) noteFormAttempt(check, attempt.endpoint, attempt.form, attempt.result, attempt.code);
+  }
   const differs = parts.find((part) => part.readback === "mismatch");
   if (differs) return settleCheck(check, false, differs.reason ?? "differs");
   const unclear = parts.find((part) => part.readback !== "match");
@@ -104,7 +132,48 @@ export function mergeWriteChecks(check: WriteCheck, parts: ReadonlyArray<WriteCh
 
 const READBACKS: ReadonlySet<unknown> = new Set<ReadbackOutcome>(["match", "mismatch", "unknown", "pending", "accepted", "none"]);
 const REASONS: ReadonlySet<unknown> = new Set<ReadbackReason>(["differs", "unreadable", "send_failed", "send_unconfirmed", "no_change", "unclear_change", "no_restart", "no_evidence"]);
+/**
+ * The written form of a write that took on a model (`kind`: the driver's own name for the write, such as
+ * `lock-freq`), kept so the next such write to that model starts with it. Names only, never a value.
+ */
+export interface KnownWriteForm {
+  model: string;
+  kind: string;
+  form: string;
+}
+
+/** How many remembered forms the state keeps (a model has a handful of such writes at most). */
+export const MAX_KNOWN_FORMS = 64;
+
 const ENDPOINT_PATH = /^(\/api\/[a-z0-9_/-]{1,64}|[a-z0-9_-]+:[A-Za-z0-9_.-][A-Za-z0-9_.+=/-]{0,63})$/;
+const FORM_RESULTS: ReadonlySet<unknown> = new Set<WriteFormResult>(["applied", "refused", "no_effect", "differs", "unknown"]);
+const FORM_NAME = /^[a-z][a-z0-9-]{0,31}$/;
+
+/** A stored form attempt this version can read. */
+function isWriteFormAttempt(value: unknown): value is WriteFormAttempt {
+  if (typeof value !== "object" || value === null) return false;
+  const a = value as Record<string, unknown>;
+  return (
+    typeof a["endpoint"] === "string" && ENDPOINT_PATH.test(a["endpoint"]) &&
+    typeof a["form"] === "string" && FORM_NAME.test(a["form"]) &&
+    FORM_RESULTS.has(a["result"]) &&
+    (a["code"] === null || isRouterErrorCode(a["code"]))
+  );
+}
+
+/** A stored remembered form this version can read. */
+export function isKnownWriteForm(value: unknown): value is KnownWriteForm {
+  if (typeof value !== "object" || value === null) return false;
+  const k = value as Record<string, unknown>;
+  return typeof k["model"] === "string" && PLAIN_TEXT.test(k["model"]) && k["model"] !== "?" &&
+    typeof k["kind"] === "string" && FORM_NAME.test(k["kind"]) && typeof k["form"] === "string" && FORM_NAME.test(k["form"]);
+}
+
+/** The remembered forms with this one noted for its model's write, the newest last (the oldest dropped past the limit). */
+export function withKnownForm(known: ReadonlyArray<KnownWriteForm>, entry: KnownWriteForm): KnownWriteForm[] {
+  if (!isKnownWriteForm(entry)) return [...known];
+  return [...known.filter((k) => k.model !== entry.model || k.kind !== entry.kind), { model: entry.model, kind: entry.kind, form: entry.form }].slice(-MAX_KNOWN_FORMS);
+}
 
 /** A stored write result this version can read (anything else is dropped). */
 export function isWriteResultRecord(value: unknown): value is WriteResultRecord {
@@ -122,7 +191,8 @@ export function isWriteResultRecord(value: unknown): value is WriteResultRecord 
     (r["outcome"] === "applied" || r["outcome"] === "failed") &&
     (r["code"] === null || isRouterErrorCode(r["code"])) &&
     READBACKS.has(r["readback"]) &&
-    (r["reason"] === null || REASONS.has(r["reason"]))
+    (r["reason"] === null || REASONS.has(r["reason"])) &&
+    (r["forms"] === undefined || (Array.isArray(r["forms"]) && r["forms"].length <= MAX_FORM_ATTEMPTS && r["forms"].every(isWriteFormAttempt)))
   );
 }
 

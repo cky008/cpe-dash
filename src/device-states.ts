@@ -50,6 +50,27 @@ export type ReadbackOutcome = "match" | "mismatch" | "unknown" | "pending" | "ac
 export type ReadbackReason = "differs" | "unreadable" | "send_failed" | "send_unconfirmed" | "no_change" | "unclear_change" | "no_restart" | "no_evidence";
 
 /**
+ * What reading a setting back showed after one written form of a write went out (a write with several
+ * forms on record tries them in turn): `applied` (it reads as written: the form this router takes),
+ * `refused` (the router answered an error code and the setting reads as before), `no_effect` (the
+ * router answered OK, or nothing, and the setting reads as before), `differs` (the setting reads as
+ * neither) or `unknown` (the read-back failed, so no other form was sent).
+ */
+export type WriteFormResult = "applied" | "refused" | "no_effect" | "differs" | "unknown";
+
+/**
+ * One written form a write tried, in the order sent: the endpoint, the form's name (the driver's own,
+ * such as `decimal` or `mask`; `restore` is the earlier setting written back after no form took), what
+ * the read-back showed and the router's error code (`null`: it gave none). Never a value.
+ */
+export interface WriteFormAttempt {
+  endpoint: string;
+  form: string;
+  result: WriteFormResult;
+  code: string | null;
+}
+
+/**
  * One write that reads itself back (every experimental write, and the verified ones that do), as FengSui keeps it for the device report (the last
  * 20, `state.json`): the endpoints, the router's code and the read-back, never a value it wrote.
  */
@@ -66,6 +87,8 @@ export interface WriteResultRecord {
   code: string | null;
   readback: ReadbackOutcome;
   reason: ReadbackReason | null;
+  /** The written forms it tried, in order, where the write has more than one on record (left out otherwise). */
+  forms?: WriteFormAttempt[];
 }
 
 /**

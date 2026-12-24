@@ -1318,3 +1318,33 @@ MCP 根据 IPv4 选择设备时，只采用唯一的在线匹配，写入前再�
 - 依据 HiLink 管理页的改名流程和修改前后的设备列表结构。在 `/api/system/HostInfo` 的同一条记录里核对 `ID`、`MACAddress`、`HostName` 及 `ActualName`。向 `/api/lan/changedevicename` 只提交 `ID` 和 `ActualName`。写后按原设备标识和地址回读。设备上报的名称仍保留，恢复时将它写回昵称。
 - 32 个 UTF-8 字节是烽燧的输入限制。只读到设备列表不能证明固件一定接受改名。在有对应记录的未验证 HiLink 型号上按实验性写入处理。H168-383 也一样。测试使用虚构设备。
 - 设备选择凭据绑定当前路由器、设备和变更前的名称。设备报告只增加一个表示记录可用的标记。写入结果只含是否修改和是否核对成功，审计不保存名称或设备标识。操作核对见[访问控制实机核对](access-verification.md#设备昵称)。
+
+## 37. `net/lock-freq` 的 `all_bands`：两种写法都发，回读定夺（2026-12-24）
+
+**现象**：[#71](https://github.com/cky008/cpe-dash/issues/71) 的复测里，H165-383（4.4.0.1 SP1）对烽燧发的三种 `POST /api/net/lock-freq`（5G 锁频、4G 锁小区、5G 锁小区）都答 `-1`。烽燧当时发的是 H168-383 的写法，`all_bands` 是十六进制掩码。这个选择只凭两台是同一条固件线（第 26 节「华为：其他 HiLink 型号沿用 H168-383 的请求」），没有 H165-383 自己的请求作依据。
+
+**公开记录里有什么**：
+
+- **十进制逗号列表**：[Esi-Abolfazl/cpe-band-scan 的协议说明](https://github.com/Esi-Abolfazl/cpe-band-scan/blob/dabd4fc4dd78e53108a6a52061d2a8482a2d78cc/skills/bandscan/reference.md)（未声明许可证，`dabd4fc`，只取事实）第 34–35 行，读自一台 **H155-381**（4.0.0.5）自己的网页：`freq_info` 7、`all_bands` `3,7`。这是 H155 的记录，不是 H165-383 的。
+- **十六进制掩码**：只有 H168-383（协议文档 3.x 节，[#3](https://github.com/cky008/cpe-dash/issues/3) 真机验证）。
+- **H165-383 上被接受的锁定请求**：没有公开记录。#71 的两份报告里 `all_bands` 两边都是空的（当时没锁），定不了写法。
+- **错误码之后设置其实改了**：`net/net-mode` 上有这样的观察（cpe-band-scan 的协议说明第 16 行：H155 上带 `LTEBand` 的写入在应用了制式部分之后答 `-1`）。所以一个错误码不等于没改，每次都要回读。
+
+**所以怎么做**：H165-383 该发哪一种，现有记录定不下来；`-1` 也可能另有原因（请求里别的字段、当时的网络制式），换成列表不一定就被接受。烽燧不改成只发列表，而是两种都准备好，在同一会话里按顺序发，每发一种就回读，由回读说话（请求顺序和每种结果的记法见协议附录 A.11）。H165-383 等型号先发掩码（第一个请求和以前一样），被拒或没生效再发列表；H155、H153、H158 先发列表，再发掩码。生效的那一种按型号记住，下次先发。H168-383 不变，只发掩码。
+
+**尚未在真机验证**：列表写法在 H165-383 上能不能锁住，两种写法在 H155、H153、H158 上各自的结果，都还没有真机报告；测试只在模拟路由器上（一台只认列表、一台只认掩码、两种都拒、答 OK 却不改、读成别的频段）。锁仍是实验性写入，`VERIFIED_FEATURES` 没有因此登记任何一项。
+
+**有人复测之后怎么看**：设备报告「最近写入结果」里每条锁定带 `forms`，按顺序列出每种写法的结果和路由器的错误码（不含频段、频点、PCI）：
+
+| 报告里的 `forms` | 说明 | 接下来 |
+| :--- | :--- | :--- |
+| `mask` refused（`-1`），`decimal` applied | 这个型号要列表 | 把它记成先发列表的型号；有回读一致的记录后按 `CONTRIBUTING.md` 登记 |
+| `mask` applied | 掩码被接受，之前的 `-1` 另有原因 | 不用改写法，对照当时的制式和锁前状态找原因 |
+| 两种都 refused | 不是 `all_bands` 写法的问题 | 需要原厂管理页锁定时的请求（脱敏 HAR） |
+| 某一种 differs | 路由器把这种写法读成了别的频段 | 这种写法不能在这个型号上发，从它的顺序里去掉 |
+| no_effect | 路由器答 OK 但不改 | 记为路由器不执行这项设置 |
+| unknown | 回读失败，或回读里没有被锁的那一边 | 先看 `lock-freq` 读得到什么 |
+
+**风险与保护**：一种写法可能被只认另一种的路由器读成别的频段（`3` 是 B3 的列表，也是 B1 + B2 的掩码）。保护有三层：每次回读都核对 `freq_info` 的频段，对不上就记 `differs` 并发另一种；都不对就把锁前读到的设置写回一次；实验性锁定的断网观察（至少 3 分钟）照旧，到期仍断网就回退。同一种写法不发第二次。
+
+实现：[`src/drivers/write-forms.ts`](../../src/drivers/write-forms.ts)（不分品牌的顺序、回读和记录）、[`src/drivers/huawei/shared-writes.ts`](../../src/drivers/huawei/shared-writes.ts)（`lockFreqForms`、`sendLockFreq`）、[`src/drivers/huawei/band-lock.ts`](../../src/drivers/huawei/band-lock.ts)（`inAllBandsForm`）。测试：[`test/write-forms.test.ts`](../../test/write-forms.test.ts)、[`test/experimental-gate.test.ts`](../../test/experimental-gate.test.ts)。设计见架构文档第 37 节。

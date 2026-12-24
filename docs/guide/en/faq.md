@@ -25,7 +25,7 @@ No. FengSui stops immediately on its first failed login (the breaker trips) unti
 
 ## Can I use it if my router is not an H168-383?
 
-Yes. Device reports confirm 14 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). See [Supported devices](supported-devices.md) for the individual results. Other Huawei models connect, and so do routers from ZTE, Pinsu, Tozed, FiberHome, NRadio, D-Link and TP-Link, and OpenWrt routers with a Quectel or Fibocom module; FengSui tells the brand itself. What FengSui implements for those routers works straight away, and its writes are on by default: each is sent once and read back, and you can turn each one off. See [Other models and brands](other-routers.md). You can also submit a device report to help verify more models.
+Yes. Device reports confirm 14 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). See [Supported devices](supported-devices.md) for the individual results. Other Huawei models connect, and so do routers from ZTE, Pinsu, Tozed, FiberHome, NRadio, D-Link and TP-Link, and OpenWrt routers with a Quectel or Fibocom module; FengSui tells the brand itself. What FengSui implements for those routers works straight away, and its writes are on by default: each request is sent once and read back, and you can turn each one off. See [Other models and brands](other-routers.md). You can also submit a device report to help verify more models.
 
 ## Do I need a NAS?
 
