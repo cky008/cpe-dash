@@ -338,13 +338,15 @@ export class Store {
 
   /** Merge a batch of cached reads once. A push received in flight takes
    * priority, then the newest capture. Do not mix observation revisions. */
-  loadSnapshots(before: Readonly<AppState>, snapshots: Partial<Pick<AppState, "topology" | "accessControl" | "accessGuard" | "settings">>): void {
+  loadSnapshots(before: Readonly<AppState>, snapshots: Partial<Pick<AppState, "topology" | "accessControl" | "accessGuard" | "settings" | "neighbors">>): void {
     const now = this.#state;
     if (now.routerEpoch !== before.routerEpoch) return;
     const fields = ["topology", "accessControl", "settings"] as const;
+    // The nearby cells carry no revision: only a list drawn since the request takes priority
+    const all = [...fields, "neighbors"] as const;
     const pushed = fields.find(k => now[k] !== before[k] && now[k]?.routerRevision);
     const patch = { ...snapshots };
-    for (const field of fields) {
+    for (const field of all) {
       if (now[field] !== before[field] || (field === "settings" && now.settingsEpoch !== before.settingsEpoch)) delete patch[field];
     }
     const newest = fields.map(k => patch[k]).filter(item => item?.routerRevision)
@@ -354,7 +356,7 @@ export class Store {
       if (revision && patch[field] && patch[field]?.routerRevision !== revision) delete patch[field];
     }
     if (!("accessControl" in patch) || now.topology !== before.topology) delete patch.accessGuard;
-    const topics: Topic[] = fields.filter(k => k in patch);
+    const topics: Topic[] = all.filter(k => k in patch);
     if (topics.length) this.update(patch, topics);
   }
 

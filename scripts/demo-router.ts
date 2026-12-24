@@ -219,6 +219,8 @@ export interface DemoDaemonOptions {
    * with `TELEGRAM_CHAT_IDS=1003`: FengSui settings → Telegram can then link, list and unlink chats.
    */
   telegram?: boolean;
+  /** Stand in front of the mock router: a browser test records its requests, or holds and answers one itself. */
+  inFront?: (router: typeof fetch) => typeof fetch;
   log?: (line: string) => void;
 }
 
@@ -280,7 +282,7 @@ export async function startDemoDaemon(opts: DemoDaemonOptions): Promise<DemoDaem
   const stack = createFengSuiRuntime({
     config: demoConfig,
     envPath: envFile,
-    fetchImpl: router.fetchImpl,
+    fetchImpl: opts.inFront?.(router.fetchImpl) ?? router.fetchImpl,
     ...(brand?.certificate ? { certificateTrust: brand.certificate.trust, peekCertificate: brand.certificate.peekCertificate } : {}),
     notifyFetchImpl: offlineTelegram(),
     log: opts.log ?? (() => undefined),

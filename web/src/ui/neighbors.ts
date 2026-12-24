@@ -8,7 +8,8 @@ import type { AppContext } from "./context.ts";
 import { byId, h, icon, markBusy, mount, perFrame, setText } from "./dom.ts";
 import { meter, qualityReading } from "./gauge.ts";
 import { isDriverFamily } from "../../../src/router-family.ts";
-import { canWrite, unavailableSection } from "../core/device-access-view.ts";
+import { canWrite, unconfirmedWrite } from "../core/device-access-view.ts";
+import { missingNeighbors, routerScanOffered, routerScanResult } from "../core/neighbor-scan.ts";
 import { cardHead, emptyState, unavailableState } from "./widgets.ts";
 import { withHelp } from "./help.ts";
 
@@ -50,6 +51,8 @@ export function mountNeighbors(ctx: AppContext): void {
   // Kept here, not on the button: a redraw while the router scans keeps the button busy, so a
   // second press cannot start a second full-band scan
   let scanning = false;
+  // The same for the router's own scan, which takes it offline: from its confirmation to its answer
+  let routerScanning = false;
   // Serving cells as last drawn: a telemetry frame redraws the table only when they change
   let servingDrawn = "";
 
@@ -64,6 +67,27 @@ export function mountNeighbors(ctx: AppContext): void {
       ctx.toast(ctx.describeError(err), "error");
     } finally {
       scanning = false;
+      render();
+    }
+  };
+
+  const routerScan = async (): Promise<void> => {
+    if (routerScanning) return;
+    const body = [ctx.t("nb.router_scan_body")];
+    if (unconfirmedWrite(ctx.store.state.scheduler, ["neighborScan"])) body.push(ctx.t("ctl.experimental_note"));
+    // Looked at again after the answer: a second press may have asked meanwhile
+    if (!(await ctx.confirm({ title: ctx.t("nb.router_scan_title"), body, confirmLabel: ctx.t("nb.router_scan"), tone: "warning" })) || routerScanning) return;
+    routerScanning = true;
+    render();
+    try {
+      const { neighbors } = await ctx.api.routerCellScan();
+      const { found, text } = routerScanResult(ctx.t, neighbors.totalCount);
+      if (found) ctx.store.update({ neighbors }, ["neighbors"]);
+      ctx.toast(text, found ? "success" : "warning");
+    } catch (err) {
+      ctx.toast(ctx.describeError(err), "error");
+    } finally {
+      routerScanning = false;
       render();
     }
   };
@@ -136,10 +160,14 @@ export function mountNeighbors(ctx: AppContext): void {
     // No cell lock where the daemon would refuse one (not implemented for this model, or turned off by its owner)
     const locked = !canWrite(ctx.store.state.scheduler, "cellLock");
     const otherBrand = isDriverFamily(ctx.store.state.scheduler?.device.family);
-    const missing = unavailableSection(ctx.store.state.scheduler, "neighbors");
+    const offered = routerScanOffered(ctx.store.state.scheduler, routerScanning);
+    const missing = missingNeighbors(ctx.store.state.scheduler, offered, snapshot?.totalCount);
     const scanBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { focusKey: "nb-scan" } }, icon("radar"), ctx.t(scanning ? "nb.scanning" : "nb.scan"));
     if (scanning) markBusy(scanBtn);
     scanBtn.addEventListener("click", () => void scan());
+    const routerBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" }, data: { focusKey: "nb-router-scan" }, title: ctx.t("nb.router_scan_body") }, icon("radar"), ctx.t(routerScanning ? "nb.scanning" : "nb.router_scan"));
+    if (routerScanning) markBusy(routerBtn);
+    routerBtn.addEventListener("click", () => void routerScan());
     const manualBtn = h("button", { class: "btn btn-ghost btn-xs rounded-lg gap-1", attrs: { type: "button" } }, icon("lock"), ctx.t("nb.manual"));
     manualBtn.addEventListener("click", () => openCellLock(ctx, null));
     const filters = h(
@@ -197,7 +225,7 @@ export function mountNeighbors(ctx: AppContext): void {
     mount(
       root,
       // A router that does not provide nearby cells has none to filter or scan for; a cell can still be locked by hand
-      cardHead(withHelp(ctx, ctx.t("nb.title"), "neighbors"), agoLabel, snapshot && !missing ? h("span", { class: "text-[0.6875rem] faint" }, ctx.t("nb.count", { count: snapshot.totalCount })) : null, missing ? null : filters, locked ? null : manualBtn, missing ? null : scanBtn),
+      cardHead(withHelp(ctx, ctx.t("nb.title"), "neighbors"), agoLabel, snapshot && !missing ? h("span", { class: "text-[0.6875rem] faint" }, ctx.t("nb.count", { count: snapshot.totalCount })) : null, missing ? null : filters, locked ? null : manualBtn, missing || routerScanning ? null : scanBtn, offered ? routerBtn : null),
       h("div", { class: "fs-card-body pt-1" }, body)
     );
     updateAgo();

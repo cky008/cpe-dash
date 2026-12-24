@@ -69,6 +69,7 @@ import type {
   HealthResponse,
   LockStateResponse,
   MobileDataControlResponse,
+  NeighborScanResponse,
   NeighborsEndpointResponse,
   RebootResponse,
   ReconnectResponse,
@@ -124,7 +125,7 @@ import type { ApiClient, RequestOptions } from "./api.ts";
  */
 
 const CONTROL_TIMEOUT_MS = 120_000;
-/** A search for networks, or registering on one: the router itself may take three minutes, and the session waits its turn first. */
+/** A search for networks or nearby cells, or registering on a network: the router itself may take three minutes, and the session waits its turn first. */
 const SLOW_CONTROL_TIMEOUT_MS = 240_000;
 const SMS_SEND_TIMEOUT_MS = 180_000;
 
@@ -241,6 +242,8 @@ export function createEndpoints(api: ApiClient) {
     timeseries: (query: string, options?: RequestOptions) => call<TimeSeriesEndpointResponse>("timeseries", { query, options }),
     neighbors: () => call<NeighborsEndpointResponse>("neighbors"),
     scanNeighbors: () => call<NeighborsEndpointResponse & ReadNow>("neighborsScan", { body: {}, options: control }),
+    /** The router's own scan, a write: its session may take 150 s and waits its turn first. */
+    routerCellScan: () => call<NeighborScanResponse>("routerCellScan", { options: slow }),
     topology: () => call<TopologyEndpointResponse>("topology"),
     refreshTopology: () => call<TopologyEndpointResponse & ReadNow>("topologyRefresh", { body: {}, options: control }),
     settings: () => call<SettingsEndpointResponse>("settings"),

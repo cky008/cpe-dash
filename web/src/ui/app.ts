@@ -291,8 +291,8 @@ export async function startApp(transport: AppTransport = BROWSER_TRANSPORT): Pro
       );
       store.syncLocks(before, v);
     } else if (settings.status === "fulfilled") store.syncLocks(before, settings.value);
-    if (neighbors.status === "fulfilled") store.update({ neighbors: neighbors.value.neighbors }, ["neighbors"]);
     store.loadSnapshots(before, {
+      ...(neighbors.status === "fulfilled" && { neighbors: neighbors.value.neighbors }),
       ...(topology.status === "fulfilled" && { topology: topology.value.topology }),
       ...(access.status === "fulfilled" && { accessControl: access.value.accessControl, accessGuard: access.value.guard }),
       ...(settings.status === "fulfilled" && { settings: settings.value.settings }),

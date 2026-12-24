@@ -77,7 +77,9 @@ The three most important numbers are **RSRP** (signal strength), **RSRQ** (signa
 
 ## Nearby cells
 
-Lists neighboring cells the router detects, sorted by signal strength. The cell labeled "Serving" is the active one. You can click "Lock to this cell" on any row; see [Lock bands and cells](locking.md#lock-cell). The table refreshes every minute, or you can click "Scan now" to scan immediately.
+Lists neighboring cells the router detects, sorted by signal strength. The cell labeled "Serving" is the active one. You can click "Lock to this cell" on any row; see [Lock bands and cells](locking.md#lock-cell). The table refreshes every minute, or you can click "Scan now" to scan immediately. Both only read the list the router already has and do not interrupt the connection.
+
+Some routers ([ZTE zWRT and NRadio on NROS 2](other-routers.md)) can also scan by themselves, and get another button, "Router scan (goes offline)". Once you confirm, the mobile connection drops for about a minute, and the result can take up to two minutes. It is sent once; if no cells are found, the earlier list stays.
 
 ## Data usage
 

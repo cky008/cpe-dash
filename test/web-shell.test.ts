@@ -3,6 +3,7 @@ import { describe, it } from "node:test";
 import fs from "node:fs";
 import path from "node:path";
 import type { SmsStatusSnapshot } from "../src/api-contract.ts";
+import { CONTROL_HOLD_MS } from "../src/scheduler.ts";
 import { historyPreset } from "../src/history-retention.ts";
 import { ApiClient, ApiError, classifyApiError, isApiErrorEnvelope } from "../web/src/core/api.ts";
 import { createEndpoints, writing } from "../web/src/core/endpoints.ts";
@@ -229,6 +230,20 @@ describe("web core: writes on their way", () => {
 });
 
 describe("web core: endpoint table", () => {
+  it("waits for the router's own cell scan longer than its session may take", async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let signal: AbortSignal | null | undefined;
+    const ep = createEndpoints(new ApiClient({ fetchImpl: (_url, init) => new Promise((_resolve, reject) => {
+      signal = init?.signal;
+      signal?.addEventListener("abort", () => reject(new Error("aborted")));
+    }) }));
+    const scan = assert.rejects(ep.routerCellScan(), (err: unknown) => err instanceof ApiError && err.kind === "timeout");
+    t.mock.timers.tick((CONTROL_HOLD_MS.scan_neighbors ?? Number.NaN) + 30_000);
+    assert.equal(signal?.aborted, false, "the session's own limit and half a minute later it still waits");
+    t.mock.timers.tick(120_000);
+    await scan;
+  });
+
   it("calls every REST route of the contract with its method, path and body", async () => {
     const { fetchImpl, calls } = fakeFetch(() => json(200, { ok: true }));
     const ep = createEndpoints(new ApiClient({ fetchImpl }));
@@ -305,6 +320,7 @@ describe("web core: endpoint table", () => {
       refreshCellular: ["POST", "/api/cellular/refresh", {}],
       networkMode: ["POST", "/api/control/network-mode", { mode: "lte", confirm: true }],
       operatorScan: ["POST", "/api/control/operator-scan", { confirm: true }],
+      routerCellScan: ["POST", "/api/neighbors/router-scan", { confirm: true }],
       operator: ["POST", "/api/control/operator", { mode: "manual", plmn: "27202", rat: "4G", confirm: true }],
       simSlot: ["POST", "/api/control/sim-slot", { kind: "embedded", index: 1, confirm: true }],
       simPin: ["POST", "/api/control/sim-pin", { action: "enter", pin: "0000", confirm: true }],
@@ -422,6 +438,7 @@ describe("web core: endpoint table", () => {
     await ep.refreshCellular();
     await ep.networkMode("lte");
     await ep.operatorScan();
+    await ep.routerCellScan();
     await ep.operator({ mode: "manual", plmn: "27202", rat: "4G" });
     await ep.simSlot({ kind: "embedded", index: 1 });
     await ep.simPin("enter", "0000");
@@ -1246,6 +1263,21 @@ describe("web core: state store and SSE reducer", () => {
       assert.equal(store.state.accessControl, control);
       assert.equal(store.state.accessGuard, guardFirst ? recent : before.accessGuard);
     }
+  });
+
+  it("keeps nearby cells that arrived while an earlier list was on its way", () => {
+    const store = new Store();
+    const [older, found] = [{ totalCount: 2 }, { totalCount: 3 }] as never[];
+    const topics: string[] = [];
+    store.subscribe("neighbors", () => topics.push("neighbors"));
+    let before = store.state;
+    store.loadSnapshots(before, { neighbors: older });
+    assert.equal(store.state.neighbors, older, "nothing newer: the loaded list");
+    assert.deepEqual(topics, ["neighbors"]);
+    before = store.state;
+    store.update({ neighbors: found }, ["neighbors"]);
+    store.loadSnapshots(before, { neighbors: older, topology: { routerRevision: "a", capturedAtMs: 1 } as never });
+    assert.equal(store.state.neighbors, found, "a scan's answer is newer than a request sent before it");
   });
 
   it("clears the old router's devices and guards even when the new list arrives first", () => {

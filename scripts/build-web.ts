@@ -87,10 +87,13 @@ const DEMO_CSP =
 // services and bring the demo to 703.5 KiB; the console is at 339.1 KiB.
 // A month shown from the router's own count brings the demo to 706.1 KiB, so
 // its cap is 712 KiB. The console is at 339.8 KiB and its cap stays at 340.
+// The button for the router's own scan in the nearby-cells panel (its dialog,
+// waiting state and two messages, in two languages) brings the console to
+// 340.3 KiB, so its cap is 341 KiB; the demo is at 707.0 KiB under its 712.
 // These are the sizes CI measures, with the zlib a Node from nodejs.org carries.
 // A Node linked against the system's zlib (Homebrew's is) reports about 2 KiB
 // and 4 KiB less. Keep counting all lazy code.
-const GZIP_BUDGET_BYTES = (DEMO ? 712 : 340) * 1024;
+const GZIP_BUDGET_BYTES = (DEMO ? 712 : 341) * 1024;
 const GZIP_TARGET_BYTES = 80 * 1024;
 
 function contentHash(bytes: Buffer | string): string {
