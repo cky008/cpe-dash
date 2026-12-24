@@ -113,6 +113,75 @@ describe("zte-goform: login and digests", () => {
     }
   });
 
+  describe("the developer options of an MC889", () => {
+    const LTE_CELL = { rat: "LTE", band: 1, arfcn: 300, pci: 211, scsKhz: null } as const;
+    const MC889 = { hw: "MC889HW-1.0.0", model: "MC889" };
+    const lockB1 = { lte: [1], nr: null, networkMode: null };
+    /** Every goform action that reached the router, the logins included, taken or not. */
+    const sent = (mock: LanRouterMock): string[] => mock.requests.filter((r) => r.method === "POST").map((r) => LanRouterMock.form(r).get("goformId") ?? "");
+    const developerLogins = (mock: LanRouterMock): number => sent(mock).filter((id) => id === "DEVELOPER_OPTION_LOGIN").length;
+
+    it("opens them before the first lock of a session, once, with the password the login just took", async () => {
+      for (const model of ["MC889", "MC889 Pro", "MC889A Pro"]) {
+        const { mock, state, client } = zteRouter({ hw: "", model });
+        const [first, second] = [newCheck(), newCheck()];
+        await client.withSession(async (s) => {
+          await s.setBandLock(lockB1, first);
+          await s.setCellLock(LTE_CELL, second);
+          await s.unlockAll(newCheck());
+        });
+        assert.deepEqual(sent(mock).slice(0, 4), ["LOGIN", "DEVELOPER_OPTION_LOGIN", "BAND_SELECT", "LTE_LOCK_CELL_SET"], model);
+        assert.equal(developerLogins(mock), 1);
+        assert.equal(first.readback, "match");
+        // The record names the step and holds neither the password nor its digest
+        assert.deepEqual(first.endpoints, ["zte-goform:DEVELOPER_OPTION_LOGIN", "zte-goform:BAND_SELECT"]);
+        assert.deepEqual(second.endpoints, ["zte-goform:LTE_LOCK_CELL_SET"]);
+        const digest = zteLoginPassword({ kind: "sha256-ld", ld: LD }, PASSWORD);
+        assert.equal(state.posts[0]?.fields.get("password"), digest);
+        assert.ok(![PASSWORD, digest].some((secret) => JSON.stringify([first, second]).includes(secret)));
+        // A session of its own opens them again; one that locks nothing does not
+        await client.withSession((s) => s.telemetry());
+        assert.equal(developerLogins(mock), 1);
+        await client.withSession((s) => s.setBandLock(lockB1, newCheck()));
+        assert.equal(developerLogins(mock), 2);
+      }
+    });
+
+    it("sends no second password to the standard generation, nor after a refused login", async () => {
+      for (const model of ["MC801A", "MC7010"]) {
+        const { mock, state, client } = zteRouter({ hw: `${model}_HW1.0`, model });
+        await client.withSession((s) => s.setBandLock(lockB1, newCheck()));
+        assert.equal(developerLogins(mock), 0, model);
+        assert.equal(state.values["lte_band_lock"], "0x1");
+      }
+      const { mock, client } = zteRouter({ ...MC889, loginResult: "3" });
+      await assert.rejects(client.withSession((s) => s.setBandLock(lockB1, newCheck())));
+      assert.deepEqual(sent(mock), ["LOGIN"]);
+      assert.equal(client.getCircuitBreakerState().tripped, true);
+    });
+
+    it("tries a refused one no second time, leaves the breaker alone, and still sends the lock", async () => {
+      const { mock, client } = zteRouter({ ...MC889, refuse: ["DEVELOPER_OPTION_LOGIN"] });
+      const check = newCheck();
+      await client.withSession(async (s) => {
+        // The lock's own answer is what the write reports
+        await assert.rejects(s.setBandLock(lockB1, check), (err: unknown) => err instanceof CpeApiError && err.code === "failure");
+        await assert.rejects(s.setCellLock(LTE_CELL, newCheck()), CpeApiError);
+        assert.equal((await s.telemetry()).lte?.pci, 211);
+      });
+      assert.deepEqual(check.endpoints, ["zte-goform:DEVELOPER_OPTION_LOGIN", "zte-goform:BAND_SELECT"]);
+      assert.equal(developerLogins(mock), 1);
+      assert.ok(sent(mock).includes("BAND_SELECT") && sent(mock).includes("LTE_LOCK_CELL_SET"));
+      assert.equal(client.getCircuitBreakerState().tripped, false);
+      assert.equal((await client.withSession((s) => s.telemetry()))?.lte?.pci, 211);
+      // Firmware that locks without them: the lock takes all the same
+      const open = zteRouter({ refuse: ["DEVELOPER_OPTION_LOGIN"] });
+      const taken = newCheck();
+      await open.client.withSession((s) => s.setBandLock(lockB1, taken));
+      assert.deepEqual([taken.readback, developerLogins(open.mock)], ["match", 1]);
+    });
+  });
+
   it("logs in with the single SHA-256 or Base64 the page announces, and signs writes with MD5", async () => {
     for (const configJs of ["WEB_ATTR_IF_SUPPORT_SHA256:1", "var x = 1;"]) {
       const { state, client } = zteRouter({ ld: null, configJs, allowPlainLogin: true });

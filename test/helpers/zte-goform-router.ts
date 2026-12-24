@@ -63,7 +63,7 @@ export interface ZteRouterOptions {
   reqproc?: boolean;
   /** The unread count the firmware reports (some lag behind the rows). */
   unreadCount?: string;
-  /** Writes the router answers with `failure` (after checking the session and the signature). */
+  /** Writes the router answers with `failure` (after checking the session and the signature); a refused `DEVELOPER_OPTION_LOGIN` answers `3`, as a refused login does. */
   refuse?: ReadonlyArray<string>;
   /** Writes the router answers `success` and does nothing about. */
   ignore?: ReadonlyArray<string>;
@@ -248,6 +248,9 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
   const getPath = reqproc ? "/reqproc/proc_get" : "/goform/goform_get_cmd_process";
   const setPath = reqproc ? "/reqproc/proc_post" : "/goform/goform_set_cmd_process";
   let token = 0;
+  // An MC889 takes no band or cell lock until its developer options were opened in the session
+  let locksShut = /MC889/.test(`${version.hardwareVersion} ${version.modelName}`);
+  const wantsDeveloper = locksShut;
   if (reqproc) {
     // This firmware names itself in cr_version alone
     state.values["model_name"] = "";
@@ -328,12 +331,15 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
         if (fields.get("password") !== wanted) return { json: { result: "3" } };
         if (reqproc && (fields.get("username") !== Buffer.from("admin").toString("base64") || fields.get("CSRFToken") !== "")) return { json: { result: "3" } };
         state.loggedIn = true;
+        locksShut = wantsDeveloper;
         return { json: { result: "0" }, setCookie: [`${cookie}; Path=/; HttpOnly`] };
       }
       if (goformId === "DEVELOPER_OPTION_LOGIN") {
         // Signed like every write but LOGIN
         if (!reqproc && fields.get("AD") !== zteActionDigest(hash, version, `RD${state.rd}`)) return { json: { result: "failure" } };
         state.posts.push({ goformId, fields });
+        if (opts.refuse?.includes(goformId) || (!reqproc && (!signedIn(req) || fields.get("password") !== expectedPassword))) return { json: { result: "3" } };
+        locksShut = false;
         return { json: { result: "0" } };
       }
       if (!signedIn(req)) return { json: { result: "failure" } };
@@ -344,6 +350,7 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
       }
       state.posts.push({ goformId, fields });
       if (named(opts.refuse, goformId, fields)) return { json: { result: "failure" } };
+      if (locksShut && /LOCK|BAND_SELECT/.test(goformId)) return { json: { result: "failure" } };
       if (named(opts.ignore, goformId, fields)) return { json: { result: "success" } };
       const altered = named(Object.keys(opts.alters ?? {}), goformId, fields);
       if (altered !== undefined) {

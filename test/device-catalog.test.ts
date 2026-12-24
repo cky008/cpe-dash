@@ -17,7 +17,7 @@ import {
   supportedDevicesSection,
 } from "../src/device-catalog.ts";
 import { DEVICE_FEATURES, STATUS_READ_FEATURES, type StatusReadFeature, isCellularWriteFeature, FEATURE_COLUMNS } from "../src/features.ts";
-import { zteBranch } from "../src/drivers/zte/goform.ts";
+import { wantsDeveloperMode, zteBranch } from "../src/drivers/zte/goform.ts";
 import { lteOnLockFreq } from "../src/drivers/huawei/shared-writes.ts";
 import { DEVICE_REPORT_TEMPLATE, ISSUE_NEW_URL } from "../src/feedback.ts";
 import { VERIFIED_FEATURES, VERIFIED_FIRMWARE, type VerifiedFeature, UNSUPPORTED_FEATURES, type UnsupportedFeature, reportVerifiedModels } from "../src/firmware.ts";
@@ -286,10 +286,12 @@ describe("the supported devices guide page", () => {
     const huawei = DEVICE_CATALOG.filter((e) => e.families.includes("huawei")).map((e) => e.model);
     assert.deepEqual(huawei.filter((name) => lteOnLockFreq(name)).sort(), [...HUAWEI_LTE_ON_LOCK_FREQ_MODELS].sort());
     assert.ok(MODEL_FACTS.some((fact) => fact.family === "huawei" && fact.models === HUAWEI_LTE_ON_LOCK_FREQ_MODELS && fact.features.includes("bandLock")));
-    // ZTE: the goform models that open their developer options are the driver's branches 2 and 3
-    for (const name of ZTE_DEVELOPER_OPTION_MODELS) assert.ok([2, 3].includes(zteBranch({ hardwareVersion: "", modelName: name })), name);
+    // ZTE: the goform models the page says open their developer options are exactly the ones the driver opens them on
+    const goform = DEVICE_CATALOG.filter((e) => e.families.includes("zte-goform")).map((e) => e.model);
+    assert.deepEqual(goform.filter((name) => wantsDeveloperMode({ hardwareVersion: "", modelName: name })).sort(), [...ZTE_DEVELOPER_OPTION_MODELS].sort());
+    assert.equal(marksOf(zh, "zte", "MC889")?.[4], "△");
     assert.deepEqual([marksOf(zh, "zte", "MC8020")?.[4], marksOf(zh, "zte", "MC8020")?.[5], marksOf(zh, "zte", "MC801A")?.[4]], ["△", "△", "?"]);
-    assert.match(zh, /- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020 和 MC8830）。/);
+    assert.match(zh, /- △ 「锁频段」、「锁小区」：锁定前，烽燧会先用同一个管理密码打开路由器的开发者选项，并在这次写入的记录里写明（MC888 Ultra、MC888 Pro、MC888、MC888S、MC8020、MC889 Pro、MC889A Pro、MC889 和 MC8830）。/);
     // The F50 family opens none, and its cell lock is on record as working without a restart
     for (const name of ZTE_F50_MODELS) assert.equal(zteBranch({ hardwareVersion: "", modelName: name }), 5, name);
     assert.deepEqual([marksOf(zh, "zte", "F50")?.[4], marksOf(zh, "zte", "F50")?.[5]], ["?", "?"]);

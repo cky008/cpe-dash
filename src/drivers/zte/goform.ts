@@ -157,8 +157,8 @@ export function zteBranch(version: Pick<ZteVersion, "hardwareVersion" | "modelNa
 }
 
 /** The routers whose developer options are opened before a lock write (`#ensureDeveloperMode`). */
-function wantsDeveloperMode(version: Pick<ZteVersion, "hardwareVersion" | "modelName">): boolean {
-  return ["8020", "3351", "888", "MC8830"].some((mark) => `${version.hardwareVersion} ${version.modelName}`.includes(mark));
+export function wantsDeveloperMode(version: Pick<ZteVersion, "hardwareVersion" | "modelName">): boolean {
+  return ["8020", "3351", "888", "MC889", "MC8830"].some((mark) => `${version.hardwareVersion} ${version.modelName}`.includes(mark));
 }
 
 /**
@@ -1408,11 +1408,12 @@ class ZteGoformSession implements DriverSessionHandle {
   }
 
   /**
-   * On the MC8020 and the MC888 (`wantsDeveloperMode`) the login alone may not lock bands or cells:
-   * the router wants its developer options opened first, with the same password over a fresh nonce
-   * (`DEVELOPER_OPTION_LOGIN`, the one write besides the login that carries no `AD`). Sent once per
-   * session, before its first lock write, and named in that write's record. When it fails the lock
-   * write still goes out: the router's own answer to it is what the write reports.
+   * On some models (`wantsDeveloperMode`: the MC888 and MC889, the MC8830, and still the MC8020 and the
+   * V50's `3351` platform) the login alone may not lock bands or cells: the router wants its developer
+   * options opened first, with the same password over a fresh nonce (`DEVELOPER_OPTION_LOGIN`). Sent once
+   * per session, taken or refused, before its first lock write, and named in that write's record. A
+   * refusal is no failed login: the breaker never hears of it, and the lock write still goes out, since
+   * the router's own answer to it is what the write reports.
    */
   async #ensureDeveloperMode(check: WriteCheck): Promise<void> {
     if (this.#developerUnlocked || !wantsDeveloperMode(this.#version) || !this.#password) return;

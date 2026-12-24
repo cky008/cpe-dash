@@ -456,8 +456,8 @@ export const ZTE_REQPROC_MODELS: ReadonlyArray<string> = ["ZLT T10D MAX", "ZLT M
  */
 export const HUAWEI_LTE_ON_LOCK_FREQ_MODELS: ReadonlyArray<string> = ["H158-381", "H155-381", "H155-382", "H155-383", "H153-381", "H155-380"];
 
-/** The ZTE goform models that open their developer options before a lock (the driver's branches 2 and 3: `zteBranch`). */
-export const ZTE_DEVELOPER_OPTION_MODELS: ReadonlyArray<string> = ["MC8020", "MC888", "MC888 Pro", "MC888S", "MC888 Ultra", "MC888D", "MC8830"];
+/** The ZTE goform models that open their developer options before a lock (the driver's `wantsDeveloperMode`). */
+export const ZTE_DEVELOPER_OPTION_MODELS: ReadonlyArray<string> = ["MC8020", "MC888", "MC888 Pro", "MC888S", "MC888 Ultra", "MC888D", "MC889", "MC889 Pro", "MC889A Pro", "MC8830"];
 
 /** The models of the F50 family (the driver's branch 5), which need not restart for a cell lock. */
 export const ZTE_F50_MODELS: ReadonlyArray<string> = ["F50", "F50 Pro", "U30 Air"];

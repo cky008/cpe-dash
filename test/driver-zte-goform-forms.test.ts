@@ -868,6 +868,21 @@ describe("zte-goform forms: the two kinds of 5G judged apart", () => {
     assert.deepEqual([forms(check), check.readback], [[["split", "differs"], ["list", "applied"]], "match"]);
   });
 
+  it("opens the developer options once, however many forms go out", async () => {
+    const developerLogins = (r: Router): number => r.mock.requests.filter((req) => req.body.includes("goformId=DEVELOPER_OPTION_LOGIN")).length;
+    const r = router({ ...MC889, refuse: ["WAN_PERFORM_NR5G_SANSA_BAND_LOCK"] });
+    const check = newCheck();
+    await r.client.withSession(nr([78], check));
+    const written = (of: WriteCheck): Array<[string, string]> => forms(of).filter(([name]) => name === "split" || name === "list");
+    assert.deepEqual([written(check), developerLogins(r)], [[["split", "refused"], ["list", "applied"]], 1]);
+    // Refused: every form still goes out and is refused by the router, the password does not go out again
+    const shut = router({ ...MC889, refuse: ["DEVELOPER_OPTION_LOGIN"] });
+    const tried = newCheck();
+    await assert.rejects(shut.client.withSession(nr([78], tried)), CpeApiError);
+    assert.deepEqual(written(tried), [["split", "refused"], ["list", "refused"]]);
+    assert.equal(developerLogins(shut), 1);
+  });
+
   it("takes each kind with the bands it can have", async () => {
     const r = router(MC889);
     const check = newCheck();
