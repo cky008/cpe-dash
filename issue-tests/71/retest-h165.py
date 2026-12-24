@@ -38,6 +38,18 @@ WRITE_STATES = "verified enabled disabled unsupported not_implemented unknown".s
 WHY = {"unsupported": "the router does not support it", "not_implemented": "FengSui has not built it for this router", "disabled": "turned off in FengSui",
        "insufficient": "too little was read to tell", "unknown": "not identified yet, export again later"}
 REASONS = "differs unreadable send_failed send_unconfirmed no_change unclear_change no_restart no_evidence".split()
+# The writes that may try several written forms in turn, and what FengSui does on its own after an outage
+FORM_ACTIONS = "lock_band lock_cell unlock_rf_locks set_network_mode".split()
+ROLLBACKS = "auto_unlock_rf_locks auto_restore_network_mode auto_restore_operator auto_restore_apn auto_restore_sim_slot".split()
+FORMS = "mask decimal decimal-both option bands bands-option restore".split()
+FORM_RESULTS = "applied refused no_effect differs unknown".split()
+OLD_REPORT = "not in a report from an older version"
+NONE_RECORDED = "none recorded in this interval"
+# The reads whose answer structure a report shows. A test compares this list with FengSui's own.
+ANSWERS = ["/config/network/net-mode.xml"] + ["/api/" + name for name in (
+    "device/signal device/seccellinfo device/ri device/nbrcellinfo device/information device/basic_information device/antenna_set_type device/antenna_type "
+    "net/cell-info net/ca-scell-info net/current-plmn net/register net/net-mode net/net-mode-list net/lock-freq "
+    "monitoring/status monitoring/traffic-statistics monitoring/month_statistics monitoring/start_date dialup/mobile-dataswitch").split()]
 FIVE_G = "sa nsa sa_nsa".split()
 MODES = "auto lte nr_sa nr_nsa nr_lte lte_tdd lte_fdd lte_wcdma wcdma gsm".split()
 CAPABILITY = "supported unsupported restricted unknown".split()
@@ -126,6 +138,70 @@ def all_bands_form(data):
     return {"4G": form("lte_info.all_bands"), "5G": form("nr_info.all_bands")}
 
 
+def error_code(value):
+    return {"code": value} if isinstance(value, str) and re.fullmatch(r"-1|[0-9]{4,8}", value) else {}
+
+
+def forms_tried(row, old):
+    """Which written forms a write tried, in order, and which took. Names and results only, never the endpoint or a value."""
+    listed = row.get("forms")
+    forms = []
+    for item in map(obj, listed if isinstance(listed, list) else []):
+        forms.append({"form": choice(item.get("form"), FORMS, "other"), "result": choice(item.get("result"), FORM_RESULTS, "unknown"), **error_code(item.get("code"))})
+    if not forms:
+        return {"forms": OLD_REPORT if old else "one form sent, or recorded before the upgrade"}
+    sent = [item for item in forms if item["form"] != "restore"]
+    took = [item["form"] for item in sent if item["result"] == "applied"]
+    unclear = any(item["result"] == "unknown" for item in sent)
+    return {"formThatTook": took[-1] if took else "cannot tell which form took" if unclear else "no form took", "forms": forms}
+
+
+SHAPE = re.compile(r"empty|null|bool|private|mac|ipv4|ipv6|(?:int\(-?[0-9]{1,2}\)|decimal\(-?[0-9]{1,2}\.[0-9]{1,2}\))(?:\+unit)?|(?:text|hex|list|0x)\([0-9]{1,6}\)")
+IDENTIFIER = re.compile(r"[0-9A-Fa-f]{12}|[0-9]{8}")
+
+
+def shape_only(value):
+    """One field of an answer: a name that is no address or identifier, a shape, how often it came, and nothing else."""
+    field = obj(value)
+    tag, shape = field.get("tag"), field.get("shape")
+    if set(field) - {"tag", "shape", "count"} or type(field.get("count")) is not int:
+        return False
+    if (not isinstance(tag, str) or not re.fullmatch(r"[A-Za-z0-9_.*\[\]{}-]{1,120}", tag)
+            or re.search(r"(?:^|\.)[0-9](?![Gg]_)", tag) or IDENTIFIER.search(tag)):
+        return False
+    if not isinstance(shape, str):
+        return False
+    for one in shape.split("|"):
+        items = re.split(r"[,;]", one)
+        if len(items) > 1 and items[-1] == "…":
+            items.pop()
+        if not all(SHAPE.fullmatch(item) for item in items):
+            return False
+    return True
+
+
+def answer_structure(answers):
+    """Which reads the answer structure covers and how many fields each has. Whatever is no name or shape is reported, never shown."""
+    if not isinstance(answers, list):
+        return OLD_REPORT
+    if not answers:
+        return "the section is there, nothing read yet"
+    per_read, other, clean = {}, 0, True
+    for answer in map(obj, answers):
+        request = answer.get("request") if isinstance(answer.get("request"), str) else ""
+        fields = answer.get("fields")
+        if request in ANSWERS:
+            per_read[request] = len(fields) if isinstance(fields, list) else 0
+        else:
+            other += 1
+        clean = (clean and bool(re.fullmatch(r"/[A-Za-z0-9_./-]{1,80}", request)) and not IDENTIFIER.search(request)
+                 and isinstance(fields, list) and all(map(shape_only, fields))
+                 and answer.get("format") in ("xml", "json", "text") and isinstance(answer.get("truncated"), bool)
+                 and not set(answer) - {"request", "format", "fields", "truncated"})
+    return {"fieldsPerRead": per_read, "otherReads": other,
+            "content": "names and shapes only" if clean else "something else is in it, read it before sharing"}
+
+
 def compare(after_path, before_path):
     data, end, firmware = report(after_path)
     start = float("-inf")
@@ -149,6 +225,9 @@ def compare(after_path, before_path):
     details = []
     lan_results = {key: [] for key in LAN}
     sms_send_status = missing
+    # Reports have carried the answer structure since the version that records the written forms
+    old = not isinstance(data.get("answers"), list)
+    lock_writes, rollbacks, wifi7 = [], [], []
     for _, row in sorted(events, key=lambda event: event[0]):
         action, feature = row.get("action"), row.get("feature")
         outcome = row.get("outcome")
@@ -161,6 +240,15 @@ def compare(after_path, before_path):
             if isinstance(row.get("code"), str) and re.fullmatch(r"-1|[0-9]{4,8}", row["code"]):
                 detail["code"] = row["code"]
             details.append(detail)
+        told = {"result": result}
+        if choice(row.get("reason"), REASONS, None):
+            told["reason"] = row["reason"]
+        told.update(error_code(row.get("code")))
+        if action == "set_wifi7_mlo":
+            wifi7.append(told)
+        for names, written in ((FORM_ACTIONS, lock_writes), (ROLLBACKS, rollbacks)):
+            if action in names:
+                written.append({"action": action, **told, **forms_tried(row, old)})
         if action in ACTIONS:
             actions[action] = result
             if isinstance(feature, str) and LAN.get(feature) == action:
@@ -214,10 +302,16 @@ def compare(after_path, before_path):
         else:
             router_review[key] = "multiple matches, check restoration manually"
     write_access = {feature: choice(access.get(feature), WRITE_STATES) for feature in ROUND}
-    return {"version": version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version) else "unknown",
+    result = {"version": version if isinstance(version, str) and re.fullmatch(r"[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}", version) else "unknown",
             "evidence": "writes since baseline" if before_path else "latest recorded writes; these may predate this version",
             "reads": reads, "readTimes": read_times, "actions": actions, "features": features, "writeSequence": sequence, "writeDetails": details, "routerReview": router_review, "smsSendStatus": sms_send_status, "ussd": capability(data),
-            "writeAccess": write_access, "whyUnavailable": why, "lockFreqAllBands": all_bands_form(data)}
+            "writeAccess": write_access, "whyUnavailable": why, "lockFreqAllBands": all_bands_form(data),
+            "exportedBy": "an older version, this report has no written forms and no answer structure" if old else "a version with written forms and answer structure",
+            "lockAndModeWrites": lock_writes or NONE_RECORDED, "wifi7Writes": wifi7 or NONE_RECORDED}
+    if wifi7:
+        result["wifi7Note"] = "the report does not say which switch, go by your notes"
+    result.update({"rollbacks": rollbacks or NONE_RECORDED, "answerStructure": answer_structure(data.get("answers"))})
+    return result
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -511,6 +605,40 @@ ZH = {
   "send operation failed": "发送操作失败",
   "no confirmed result": "无确定结果",
     "version": "烽燧版本",
+    "exportedBy": "这份报告由哪种版本导出",
+    "an older version, this report has no written forms and no answer structure": "这份报告是旧版本导出的，没有试过的写法，也没有应答结构",
+    "a version with written forms and answer structure": "带写法记录和应答结构的版本",
+    "not in a report from an older version": "这份报告是旧版本导出的，没有这一项",
+    "none recorded in this interval": "这段时间没有记录",
+    "lockAndModeWrites": "锁定和制式的写入（按时间排序）",
+    "forms": "依次试过的写法",
+    "form": "写法",
+    "formThatTook": "生效的写法",
+    "one form sent, or recorded before the upgrade": "只发了一种写法，或者是升级前的记录",
+    "no form took": "哪种写法都没生效",
+    "cannot tell which form took": "看不出哪种写法生效",
+    "mask": "mask（十六进制掩码）",
+    "decimal": "decimal（十进制频段列表）",
+    "decimal-both": "decimal-both（十进制频段列表，4G 和 5G 两边都写）",
+    "restore": "写回原设置",
+    "applied": "生效",
+    "refused": "被拒",
+    "no_effect": "没生效",
+    "wifi7Writes": "Wi-Fi 7 的写入（按时间排序）",
+    "wifi7Note": "Wi-Fi 7 说明",
+    "the report does not say which switch, go by your notes": "报告不写是哪个开关，请对照你自己的记录",
+    "rollbacks": "自动回退",
+    "auto_restore_network_mode": "自动改回网络制式",
+    "auto_restore_operator": "自动改回运营商选择",
+    "auto_restore_apn": "自动改回接入点",
+    "auto_restore_sim_slot": "自动切回 SIM 卡槽",
+    "answerStructure": "应答结构",
+    "the section is there, nothing read yet": "这一段在，但还没读到内容",
+    "fieldsPerRead": "每个读取的应答有几个字段",
+    "otherReads": "其他读取的个数",
+    "content": "里面有什么",
+    "names and shapes only": "只有字段名和形状",
+    "something else is in it, read it before sharing": "还有别的东西，分享前请先看一遍",
     "writeAccess": "这一轮的写入在本机的状态",
     "verified": "已验证",
     "enabled": "已开启",

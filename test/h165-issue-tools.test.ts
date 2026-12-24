@@ -161,6 +161,115 @@ describe("the standalone Python and Node tools for issue 71", () => {
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
 
+  const LOCK_TRY = { model: "H165-383", outcome: "applied", code: null, reason: null, endpoints: ["/api/net/lock-freq"] };
+  const TRIED = { fengsuiVersion: "1.11.6", identity: { model: "H165-383", softwareVersion: "test" }, generatedAtIso: "2026-01-01T10:30:00Z", checks: [] };
+
+  it("list the written forms each lock and mode change tried, the Wi-Fi 7 writes and any rollback, in time order (#71)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-forms-"));
+    try {
+      const file = join(dir, "report.json");
+      const tried = (form: string, result: string, code: string | null = null) => ({ endpoint: "/api/net/lock-freq", form, result, code });
+      await writeFile(file, JSON.stringify({ ...TRIED, answers: [], writes: [
+        { ...LOCK_TRY, atIso: "2026-01-01T10:09:00Z", action: "auto_unlock_rf_locks", feature: "bandLock", readback: "match" },
+        { ...LOCK_TRY, atIso: "2026-01-01T10:01:00Z", action: "lock_band", feature: "bandLock", readback: "match", forms: [tried("mask", "refused", "-1"), tried("decimal", "applied")] },
+        { ...LOCK_TRY, atIso: "2026-01-01T10:02:00Z", action: "unlock_rf_locks", feature: "bandLock", readback: "match" },
+        { ...LOCK_TRY, atIso: "2026-01-01T10:03:00Z", action: "lock_cell", feature: "cellLock", readback: "mismatch", reason: "differs",
+          forms: [tried("mask", "no_effect"), tried("decimal", "differs"), tried("decimal-both", "refused", "100006"), tried("restore", "applied")] },
+        { ...LOCK_TRY, atIso: "2026-01-01T10:04:00Z", action: "lock_cell", feature: "cellLock", readback: "match", forms: [tried("mask", "refused"), tried("decimal", "unknown")] },
+        { ...LOCK_TRY, atIso: "2026-01-01T10:05:00Z", action: "set_network_mode", feature: "networkMode", readback: "match" },
+        { ...LOCK_TRY, atIso: "2026-01-01T10:06:00Z", action: "set_wifi7_mlo", feature: "wifi", readback: "match" },
+        { ...LOCK_TRY, atIso: "2026-01-01T10:07:00Z", action: "set_wifi7_mlo", feature: "wifi", readback: "mismatch", reason: "differs" },
+      ] }));
+      const [out] = await outputs([file]);
+      const result = JSON.parse(out ?? "{}") as Record<string, unknown>;
+      const single = "one form sent, or recorded before the upgrade";
+      assert.deepEqual(result.lockAndModeWrites, [
+        { action: "lock_band", result: "match", formThatTook: "decimal", forms: [{ form: "mask", result: "refused", code: "-1" }, { form: "decimal", result: "applied" }] },
+        { action: "unlock_rf_locks", result: "match", forms: single },
+        { action: "lock_cell", result: "mismatch", reason: "differs", formThatTook: "no form took",
+          forms: [{ form: "mask", result: "no_effect" }, { form: "decimal", result: "differs" }, { form: "decimal-both", result: "refused", code: "100006" }, { form: "restore", result: "applied" }] },
+        { action: "lock_cell", result: "match", formThatTook: "cannot tell which form took", forms: [{ form: "mask", result: "refused" }, { form: "decimal", result: "unknown" }] },
+        { action: "set_network_mode", result: "match", forms: single },
+      ]);
+      assert.deepEqual(result.wifi7Writes, [{ result: "match" }, { result: "mismatch", reason: "differs" }]);
+      assert.equal(result.wifi7Note, "the report does not say which switch, go by your notes");
+      assert.deepEqual(result.rollbacks, [{ action: "auto_unlock_rf_locks", result: "match", forms: single }]);
+      assert.doesNotMatch(out ?? "", /lock-freq/, "no endpoint");
+      const [zh] = await outputs(["--lang", "zh", file]);
+      for (const label of ["锁定和制式的写入（按时间排序）", "生效的写法", "被拒", "没生效", "写回原设置", "哪种写法都没生效", "自动撤销锁定", "Wi-Fi 7 的写入（按时间排序）"]) assert.ok(zh?.includes(`"${label}`), label);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("say which reads the answer structure covers, and that a report from an older version has neither it nor the forms (#71)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-answers-"));
+    try {
+      const file = join(dir, "report.json");
+      const lock = { ...LOCK_TRY, atIso: "2026-01-01T10:01:00Z", action: "lock_band", feature: "bandLock", outcome: "failed", code: "-1", readback: "none" };
+      const read = async (part: object): Promise<Record<string, unknown>> => {
+        await writeFile(file, JSON.stringify({ ...TRIED, writes: [], ...part }));
+        return JSON.parse((await outputs([file]))[0] ?? "{}") as Record<string, unknown>;
+      };
+      const old = await read({ writes: [lock] });
+      assert.equal(old.exportedBy, "an older version, this report has no written forms and no answer structure");
+      assert.deepEqual(old.lockAndModeWrites, [{ action: "lock_band", result: "failed", code: "-1", forms: "not in a report from an older version" }]);
+      assert.equal(old.answerStructure, "not in a report from an older version");
+      assert.equal(old.rollbacks, "none recorded in this interval");
+      assert.equal(old.wifi7Writes, "none recorded in this interval");
+      assert.equal(old.wifi7Note, undefined);
+      const [zh] = await outputs(["--lang", "zh", file]);
+      assert.match(zh ?? "", /这份报告是旧版本导出的，没有试过的写法，也没有应答结构/);
+
+      const empty = await read({ answers: [] });
+      assert.equal(empty.exportedBy, "a version with written forms and answer structure");
+      assert.equal(empty.answerStructure, "the section is there, nothing read yet");
+
+      const fields = (...shapes: string[]) => shapes.map((shape, i) => ({ tag: `lte_info.field${i}`, shape, count: 1 }));
+      const clean = [
+        { request: "/api/net/lock-freq", format: "xml", truncated: false, fields: fields("empty", "int(-2)", "decimal(-3.1)+unit", "text(5)|hex(4)|mac", "int(3),empty;text(2)", "int(1),…", "private", "0x(8)", "list(3)") },
+        { request: "/api/device/signal", format: "xml", truncated: false, fields: [] },
+        { request: "/api/later/read", format: "xml", truncated: false, fields: fields("bool") },
+      ];
+      assert.deepEqual((await read({ answers: clean })).answerStructure, {
+        fieldsPerRead: { "/api/net/lock-freq": 9, "/api/device/signal": 0 }, otherReads: 1, content: "names and shapes only",
+      });
+      const odd = [
+        { ...clean[0], fields: fields("198.51.100.42") }, { ...clean[0], fields: [{ tag: "a", shape: "int(1)", count: 1, value: "7" }] },
+        { ...clean[0], fields: [{ tag: "192.0.2.1", shape: "ipv4", count: 1 }] }, { ...clean[0], fields: [{ tag: "unit_860000000000000", shape: "empty", count: 1 }] },
+        { ...clean[0], request: "/api/x?name=phone" }, { ...clean[0], note: "phone" }, "phone",
+      ];
+      for (const item of odd) {
+        const { answerStructure } = await read({ answers: [item] });
+        assert.equal((answerStructure as { content: string }).content, "something else is in it, read it before sharing", JSON.stringify(item));
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  it("let no value of a report into the output, whatever field it stands in (#71)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-leak-"));
+    try {
+      const file = join(dir, "report.json"), before = join(dir, "before.json");
+      const secrets = ["02:00:5E:10:00:01", "192.168.8.30", "198.51.100.42", "2001:db8::42", "860000000000000", "272010000000000", "+353830000011", "134217758",
+        "650000", "211", "Kitchen-Phone", "home-wifi", "correct horse", "fst_0123456789", "MCI-10001"];
+      for (const secret of secrets) {
+        // Four to eight digits is what an error code looks like, and one is shown
+        const code = /^\d{4,8}$/.test(secret) ? null : secret;
+        const lock = { ...LOCK_TRY, atIso: "2026-01-01T10:01:00Z", action: "lock_cell", feature: "cellLock", readback: secret, reason: secret, code, note: secret,
+          forms: [{ endpoint: secret, form: secret, result: secret, code, value: secret }, { form: "mask", result: "refused", code: `-1 ${secret}` }, secret] };
+        const report = { ...TRIED, deviceName: secret, writes: [lock, { ...lock, action: secret, feature: secret }, { ...lock, action: "auto_restore_apn" }, { ...lock, action: "set_wifi7_mlo", feature: "wifi" }, { ...lock, forms: secret }, { ...lock, forms: { [secret]: secret } }],
+          answers: [{ request: secret, format: secret, truncated: secret, fields: [{ tag: secret, shape: secret, count: secret, value: secret }, secret] }, { request: "/api/net/lock-freq", fields: secret }, secret],
+          access: { features: { [secret]: secret, bandLock: secret }, writeReasons: { bandLock: secret }, readAtIso: { telemetry: secret } }, checks: [{ feature: secret, result: secret }],
+          endpoints: [{ path: "/api/net/lock-freq", fields: [{ tag: "lte_info.all_bands", shape: secret, value: secret }] }] };
+        await writeFile(file, JSON.stringify(report));
+        await writeFile(before, JSON.stringify({ ...TRIED, writes: [], generatedAtIso: "2026-01-01T09:00:00Z" }));
+        for (const language of ["en", "zh"]) {
+          for (const out of await outputs(["--lang", language, file, before])) assert.ok(!out.includes(secret), `${language}: ${secret}`);
+        }
+        await writeFile(file, JSON.stringify({ ...report, answers: secret }));
+        for (const out of await outputs([file])) assert.ok(!out.includes(secret), secret);
+      }
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
   it("make only the four authenticated reads and disclose no raw radio or SMS data", async () => {
     const paths: string[] = [];
     let age = 0;

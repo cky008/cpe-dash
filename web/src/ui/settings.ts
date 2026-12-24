@@ -851,7 +851,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
     // Made for the router in use: its brand and the reads and writes open on it
     const prompt =
       access && plan?.available
-        ? agentTestPrompt({ family: access.family, variant: identity?.variant ?? null, model, firmware: identity?.softwareVersion ?? null, reads: access.reads, features: access.features, sms: plan.sms, issueUrl, reportsConnection: reportsConnection(ctx.store.state.telemetry), lockWanCheck: ctx.store.state.selfHeal?.lockRollback.probeEnabled === true, lockRollbackAfterMin: ctx.store.state.selfHeal?.lockRollback.afterMin ?? null, verifiedModel: access.writes === "allowed" }, ctx.tr.locale, t)
+        ? agentTestPrompt({ family: access.family, variant: identity?.variant ?? null, model, firmware: identity?.softwareVersion ?? null, reads: access.reads, features: access.features, sms: plan.sms, issueUrl, reportsConnection: reportsConnection(ctx.store.state.telemetry), lockWanCheck: ctx.store.state.selfHeal?.lockRollback.probeEnabled === true, lockRollbackAfterMin: ctx.store.state.selfHeal?.lockRollback.afterMin ?? null, verifiedModel: access.writes === "allowed", lockRats: access.lockRats }, ctx.tr.locale, t)
         : "";
     let test: HTMLElement | null = null;
     if (plan?.available || current) {

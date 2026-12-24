@@ -237,11 +237,22 @@ describe("the agent test in the Device tab", () => {
     const dlink = agentPromptPlan(routerOf("dlink", null));
     assert.ok(!dlink.writeTools.some((tool) => ["lock_band", "lock_cell", "unlock_rf_locks"].includes(tool)));
     assert.ok(dlink.askFirst.includes("ussd") && dlink.askFirst.includes("apn"));
-    // A Huawei router nobody verified: the HiLink probe, a 4G band lock only, and access control left out of the test
+    // A Huawei router nobody verified whose lock-freq has no 5G part: the HiLink probe, a 4G band lock only, and access control left out of the test
     const huawei = agentPromptPlan(routerOf("huawei", null));
     assert.deepEqual([huawei.probe, huawei.nrBand, huawei.accessControl], [true, false, true]);
     assert.match(agentTestPrompt(routerOf("huawei", null), "en", en), /set_device_internet_access, set_wifi_mac_filter, manage_internet_time_rule\) are no part of this test/);
     assert.doesNotMatch(agentTestPrompt(routerOf("huawei", null), "en", en), /5G band in use/);
+    assert.equal(agentPromptPlan({ ...routerOf("huawei", null), lockRats: ["LTE"] }).nrBand, false);
+    // One that locks 5G too (the H165-383): the 5G band lock, both Wi-Fi 7 switches and the written forms a write tried are asked for
+    const nr = { ...routerOf("huawei", null), lockRats: ["LTE", "NR"] as const };
+    assert.equal(agentPromptPlan(nr).nrBand, true);
+    assert.equal(agentPromptPlan({ ...nr, features: { ...nr.features, bandLock: "disabled" } }).nrBand, false);
+    for (const [text, band] of [[agentTestPrompt(nr, "en", en), /only the 5G band in use/], [agentTestPrompt(nr, "zh-CN", zh), /只锁正在用的那个 5G 频段/]] as const) {
+      assert.match(text, band);
+      assert.match(text, /set_wifi_and_antenna[^\n]*mloEnable[^\n]*dbhoEnable/);
+      assert.match(text, /get_device_report[^\n]*readback[^\n]*\bforms\b/, "after each write");
+      assert.match(text, /endpoints[,、] ?forms[,、] ?code/, "and for a failed one");
+    }
     // A cell lock alone still gets its unlock
     const cellOnly = agentPromptPlan(routerOf("tplink", null, { bandLock: "disabled" }));
     assert.ok(cellOnly.writeTools.includes("unlock_rf_locks") && !cellOnly.writeTools.includes("lock_band"));

@@ -127,6 +127,8 @@ export interface AgentPromptRouter {
   /** A router WAN reading can cover both locks and cellular changes. The host can only check a lock. */
   reportsConnection: boolean;
   lockWanCheck?: boolean;
+  /** What the lock of a Huawei router nobody verified covers. */
+  lockRats?: ReadonlyArray<"LTE" | "NR"> | null;
   lockRollbackAfterMin?: number | null;
   /** A model verified as a whole: only its experimental writes are tested, as the daemon counts them; the verified ones are left alone. */
   verifiedModel?: boolean;
@@ -172,8 +174,8 @@ export function agentPromptPlan(router: AgentPromptRouter): AgentPromptPlan {
       ({ tool, features }) => (features.some((feature) => writes.includes(feature)) || (tool === "unlock_rf_locks" && writes.includes("cellLock"))) && !(tool === "delete_sms" && router.sms.delete === "none")
     ).map(({ tool }) => tool),
     askFirst: writes.filter((feature) => AGENT_TEST_ASK_FIRST.has(feature)),
-    // A Huawei router nobody verified gets the 4G band lock its interface notes give; FengSui locks its 5G bands on a verified model only
-    nrBand: writes.includes("bandLock") && ROUTER_FAMILY_FACTS[router.family].nrBandLock && router.family !== "huawei",
+    // A Huawei router locks its 5G bands where its lock-freq has a 5G part (`lockRats`)
+    nrBand: writes.includes("bandLock") && ROUTER_FAMILY_FACTS[router.family].nrBandLock && (router.family !== "huawei" || router.lockRats?.includes("NR") === true),
     accessControl: has("accessControl"),
     probe: router.family === "huawei",
     rows: familyFeatures(router.family, router.variant).filter(({ feature, access }) => {

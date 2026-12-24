@@ -8,15 +8,15 @@ Use the FengSui release named in the current request on #71. Download one script
 
 ## Previous results · 已有结果
 
-On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester, and a retest on 1.12.0 brought that to 22. SMS worked only with 5G mode set to SA on that network. The new options depend on the firmware and what FengSui observed. Check the report before testing. No new SMS round trip is needed.
+On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester, and a retest on 1.12.0 brought that to 22. SMS worked only with 5G mode set to SA on that network. This release changes how the 5G band lock, the 4G and 5G cell locks and the two Wi-Fi 7 switches are written. That has not been tried on a real H165-383, so these items matter most. The new options depend on the firmware and what FengSui observed. Check the report before testing. No new SMS round trip is needed.
 
-烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上已确认 14 项，1.12.0 的复测之后是 22 项。报告人的网络上仅在 5G 模式为 SA 时能收发短信。本轮无需收发短信。新增项目是否可用，请以本机报告为准。
+烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上已确认 14 项，1.12.0 的复测之后是 22 项。报告人的网络上仅在 5G 模式为 SA 时能收发短信。这一版改了 5G 锁频、4G 和 5G 锁小区、Wi-Fi 7 两个开关的写法，还没在 H165-383 真机上试过，最需要帮忙试这几项。本轮无需收发短信。新增项目是否可用，请以本机报告为准。
 
 ## Start offline · 先离线比较
 
-After an upgrade, reload any open console page and reconnect your AI assistant, or it will not see the new tools. After an upgrade or restart, wait a minute or two until no write under **FengSui settings → Device** says "not identified yet". Create a device report there immediately before each item. Keep the original settings locally. Ask separately for permission to change and restore. Verify the effect on the test device. After checking restoration, export another report from the same router and firmware. Keep dates and time zones intact. Newest file goes first. Stop on an unclear result. Never repeat a write automatically.
+After an upgrade, reload any open console page, sign in again and reconnect your AI assistant, or it will not see the new tools. Coming from 1.12.0 the page needs this one reload by hand. Under **FengSui settings → Tokens & AI**, check that its token may change the router. Without that permission the lock and Wi-Fi 7 tools are not listed. After an upgrade or restart, wait a minute or two until no write under **FengSui settings → Device** says "not identified yet". Create a device report there immediately before each item. Keep the original settings locally. Ask separately for permission to change and restore. Verify the effect on the test device. After checking restoration, export another report from the same router and firmware. Keep dates and time zones intact. Newest file goes first. Stop on an unclear result. Never repeat a write automatically.
 
-升级后先刷新开着的控制台页面，再让 AI 助手重新连接烽燧，否则看不到新工具。升级或重启后先等一两分钟，等「烽燧设置 → 设备」里没有「还没识别到」的写入。每项开始前从那里导出 before.json。在本地保留原设置，变更和恢复分别确认，在测试设备上核实效果。恢复核对后立即从同一台路由器、同一固件导出 after.json。保留日期和时区，新的放前面。结果不明时停下核实，不自动重试。
+升级后先刷新开着的控制台页面并重新登录，再让 AI 助手重新连接烽燧，否则看不到新工具。从 1.12.0 升上来要手动刷新这一次。到「烽燧设置 → 令牌与 AI」看看它的令牌能不能「改动路由器」，没有这项权限就看不到锁定和 Wi-Fi 7 的工具。升级或重启后先等一两分钟，等「烽燧设置 → 设备」里没有「还没识别到」的写入。每项开始前从那里导出 before.json。在本地保留原设置，变更和恢复分别确认，在测试设备上核实效果。恢复核对后立即从同一台路由器、同一固件导出 after.json。保留日期和时区，新的放前面。结果不明时停下核实，不自动重试。
 
 | Task / 操作 | Python | Node |
 | --- | --- | --- |
@@ -37,6 +37,11 @@ Use `--lang en` for English or `--lang zh` for Chinese. On Windows, `py -3` can 
 | `reads` / `readTimes` | Latest report only. Check UPnP mappings and router log availability without sharing details. `works` can be left over from before a restart or upgrade. `readTimes` says whether it was read this time. | 只看最新报告。核对是否能读取 UPnP 映射和日志，不公开明细。「正常」可能是重启或升级前留下的，是不是这次读的看 `readTimes`。 |
 | `actions` / `writeSequence` | Last action result and each feature's readbacks in time order. Unknown or invalid timestamps are excluded. | 查看各动作最后结果和每项功能按时间排列的回读。缺时区或时间无效的记录会被跳过。 |
 | `writeDetails` | Writes that did not read back as written, with the reason and the router's error code. | 没有回读一致的写入，附原因和路由器的错误码。 |
+| `exportedBy` | Whether the version that made the report records written forms and the answer structure. A report from an older version has neither, and the output says so. | 导出报告的版本有没有写法记录和应答结构。旧版本导出的两样都没有，输出里会写明。 |
+| `lockAndModeWrites` | Each band lock, cell lock, unlock and network mode write in time order, with the written forms tried, each result and `formThatTook`. The H165-383 has one form for the network mode and for unlocking, so no list there is normal. Bands, channels and cells are never shown. | 按时间列出每次锁频、锁小区、解除锁定和改制式：试了哪几种写法、各自的结果、哪种生效。H165-383 的改制式和解除锁定只有一种写法，没有列表是正常的。不显示频段、频点和小区。 |
+| `wifi7Writes` | The Wi-Fi 7 writes in time order. The report does not say which of the two switches each was, so match them with your notes. | 按时间列出 Wi-Fi 7 的写入。报告不写是两个开关里的哪一个，请对照自己的记录。 |
+| `rollbacks` | What FengSui changed back by itself after an outage, and the result. None recorded is normal when nothing went offline. | 断网后烽燧自动改回了什么、结果如何。没断过网，这里就没有记录。 |
+| `answerStructure` | Which reads the report describes and how many fields each has. `content` says whether the section holds names and shapes only. Read the section yourself before sharing it. | 报告描述了哪些读取、各有几个字段。`content` 说明这一段是不是只有字段名和形状。分享前请自己再看一遍。 |
 | `routerReview` | Review firewall MAC filtering, nicknames, DHCP, IP and domain filters, port forwarding and SIP ALG. Check both effect and restoration yourself, even after several matches. | 复核外网 MAC 名单、昵称、固定 IP、IP 过滤、域名过滤、端口转发和 SIP ALG。多次回读一致仍需核对实际效果与恢复。 |
 | `lockFreqAllBands` | A text field alone cannot distinguish a list from a mask with a prefix. A hex shape means a mask. Two known locked bands can disambiguate digits. | 仅凭文本长度无法区分列表和带前缀的掩码。十六进制形状表示掩码。只有数字时，可用已有双频段锁定记录帮助识别。 |
 
@@ -55,6 +60,6 @@ python3 retest-h165.py --lang zh --live http://localhost:18384
 node --experimental-strip-types retest-h165.ts --lang en --live http://localhost:18384
 ```
 
-Choose one command and substitute your own FengSui address. Enter a read token at the Python hidden prompt or set `FENGSUI_TEST_TOKEN` privately. Keep tokens out of commands, chat and files shared with others. Post only a reviewed summary with firmware, FengSui version, the chosen item, readback, observed effect, restoration and error code. Omit all identifiers, names, message content, locations, logs and network addresses.
+Choose one command and substitute your own FengSui address. Enter a read token at the Python hidden prompt or set `FENGSUI_TEST_TOKEN` privately. Keep tokens out of commands, chat and files shared with others. Post only a reviewed summary with firmware, FengSui version, the chosen item, the written forms tried, readback, observed effect, restoration and error code. Omit all identifiers, names, message content, locations, logs and network addresses.
 
-任选一条命令，换成自己的烽燧地址。在 Python 隐藏提示输入只读令牌，或私下设置 `FENGSUI_TEST_TOKEN`。不要在命令、聊天或共享文件里附令牌。只发布自己审核过的摘要，包含固件、烽燧版本、测试项、回读、实际效果、恢复情况和错误码。省略一切标识符、名称、短信、位置、日志和网络地址。
+任选一条命令，换成自己的烽燧地址。在 Python 隐藏提示输入只读令牌，或私下设置 `FENGSUI_TEST_TOKEN`。不要在命令、聊天或共享文件里附令牌。只发布自己审核过的摘要，包含固件、烽燧版本、测试项、试过的写法、回读、实际效果、恢复情况和错误码。省略一切标识符、名称、短信、位置、日志和网络地址。

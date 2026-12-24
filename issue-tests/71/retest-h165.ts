@@ -2,7 +2,8 @@
  * H165-383 retest for issue #71. Download this single file; Node 22.12+ needs no dependencies.
  * node --experimental-strip-types retest-h165.ts after.json [before.json] [--live http://localhost:18384]
  * The files are exports from FengSui settings → Device → Create device report. A report also shows which of the writes added after
- * v1.11.5 this router offers, including LAN controls, and how its lock-freq names locked bands (the shape only, never the bands).
+ * v1.11.5 this router offers, including LAN controls, how its lock-freq names locked bands (the shape only, never the bands), which written forms a lock
+ * tried and which took, any rollback, and which reads the answer structure covers.
  * --live reads cached telemetry, network mode and 5G mode, SMS status and USSD availability
  * from FengSui using FENGSUI_TEST_TOKEN (a read-only API token). No writes and no router login.
  */
@@ -35,6 +36,16 @@ const WHY: Dict = { unsupported: "the router does not support it", not_implement
   insufficient: "too little was read to tell", unknown: "not identified yet, export again later" };
 const REASONS = ["differs", "unreadable", "send_failed", "send_unconfirmed", "no_change", "unclear_change", "no_restart", "no_evidence"];
 const FIVE_G = ["sa", "nsa", "sa_nsa"];
+// The writes that may try several written forms in turn, and what FengSui does on its own after an outage
+const FORM_ACTIONS = ["lock_band", "lock_cell", "unlock_rf_locks", "set_network_mode"];
+const ROLLBACKS = ["auto_unlock_rf_locks", "auto_restore_network_mode", "auto_restore_operator", "auto_restore_apn", "auto_restore_sim_slot"];
+const FORMS = ["mask", "decimal", "decimal-both", "option", "bands", "bands-option", "restore"];
+const FORM_RESULTS = ["applied", "refused", "no_effect", "differs", "unknown"];
+const OLD_REPORT = "not in a report from an older version";
+const NONE_RECORDED = "none recorded in this interval";
+// The reads whose answer structure a report shows. A test compares this list with FengSui's own.
+const ANSWERS = new Set(["/config/network/net-mode.xml", ..."device/signal device/seccellinfo device/ri device/nbrcellinfo device/information device/basic_information device/antenna_set_type device/antenna_type net/cell-info net/ca-scell-info net/current-plmn net/register net/net-mode net/net-mode-list net/lock-freq monitoring/status monitoring/traffic-statistics monitoring/month_statistics monitoring/start_date dialup/mobile-dataswitch"
+  .split(" ").map(name => "/api/" + name)]);
 // This downloadable file runs on its own. A test compares its allowlist with the capability registry.
 const READS = ["telemetry", "neighbors", "topology", "smsRead", "routerLog", "upnpMappings", "battery", "simCard", "airplaneMode"];
 // The section each read is timed under in access.readAtIso
@@ -85,6 +96,52 @@ function allBandsForm(data: Dict): Record<string, string> {
   return { "4G": form("lte_info.all_bands"), "5G": form("nr_info.all_bands") };
 }
 
+/** Which written forms a write tried, in order, and which took. Names and results only, never the endpoint or a value. */
+function formsTried(row: Dict, old: boolean) {
+  const forms = (Array.isArray(row.forms) ? row.forms : []).map(record).map(item => ({
+    form: allowed(item.form, FORMS, "other"), result: allowed(item.result, FORM_RESULTS), ...errorCode(item.code),
+  }));
+  if (!forms.length) return { forms: old ? OLD_REPORT : "one form sent, or recorded before the upgrade" };
+  const sent = forms.filter(item => item.form !== "restore");
+  const took = sent.findLast(item => item.result === "applied")?.form;
+  return { formThatTook: took ?? (sent.some(item => item.result === "unknown") ? "cannot tell which form took" : "no form took"), forms };
+}
+
+function errorCode(value: unknown): { code?: string } {
+  return typeof value === "string" && /^(?:-1|[0-9]{4,8})$/.test(value) ? { code: value } : {};
+}
+
+const SHAPE = /^(?:empty|null|bool|private|mac|ipv4|ipv6|(?:int\(-?[0-9]{1,2}\)|decimal\(-?[0-9]{1,2}\.[0-9]{1,2}\))(?:\+unit)?|(?:text|hex|list|0x)\([0-9]{1,6}\))$/;
+/** One field of an answer: a name that is no address or identifier, a shape, how often it came, and nothing else. */
+function shapeOnly(value: unknown): boolean {
+  const field = record(value);
+  const { tag, shape, count } = field;
+  if (Object.keys(field).some(key => !["tag", "shape", "count"].includes(key)) || !Number.isInteger(count)) return false;
+  if (typeof tag !== "string" || !/^[A-Za-z0-9_.*[\]{}-]{1,120}$/.test(tag) || /(?:^|\.)[0-9](?![Gg]_)/.test(tag) || /[0-9A-Fa-f]{12}|[0-9]{8}/.test(tag)) return false;
+  return typeof shape === "string" && shape.split("|").every(one => {
+    const items = one.split(/[,;]/);
+    return items.every((item, i) => SHAPE.test(item) || (item === "…" && i > 0 && i === items.length - 1));
+  });
+}
+
+/** Which reads the answer structure covers and how many fields each has. Whatever is no name or shape is reported, never shown. */
+function answerStructure(answers: unknown) {
+  if (!Array.isArray(answers)) return OLD_REPORT;
+  if (!answers.length) return "the section is there, nothing read yet";
+  const fieldsPerRead: Record<string, number> = {};
+  let otherReads = 0, clean = true;
+  for (const answer of answers.map(record)) {
+    const request = typeof answer.request === "string" ? answer.request : "";
+    const fields: unknown[] = Array.isArray(answer.fields) ? answer.fields : [];
+    if (ANSWERS.has(request)) fieldsPerRead[request] = fields.length;
+    else otherReads++;
+    clean &&= /^\/[A-Za-z0-9_./-]{1,80}$/.test(request) && !/[0-9A-Fa-f]{12}|[0-9]{8}/.test(request) && Array.isArray(answer.fields) && fields.every(shapeOnly)
+      && ["xml", "json", "text"].includes(String(answer.format)) && typeof answer.truncated === "boolean"
+      && Object.keys(answer).every(key => ["request", "format", "fields", "truncated"].includes(key));
+  }
+  return { fieldsPerRead, otherReads, content: clean ? "names and shapes only" : "something else is in it, read it before sharing" };
+}
+
 export function assessReports(latest: unknown, baseline?: unknown) {
   const current = report(latest);
   const before = baseline === undefined ? null : report(baseline);
@@ -121,6 +178,16 @@ export function assessReports(latest: unknown, baseline?: unknown) {
     ...(typeof row.reason === "string" && REASONS.includes(row.reason) ? { reason: row.reason } : {}),
     ...(typeof row.code === "string" && /^(?:-1|[0-9]{4,8})$/.test(row.code) ? { code: row.code } : {}),
   }));
+  // Reports have carried the answer structure since the version that records the written forms
+  const old = !Array.isArray(current.data.answers);
+  const told = (row: Dict) => ({
+    result: outcome(row), ...(typeof row.reason === "string" && REASONS.includes(row.reason) ? { reason: row.reason } : {}), ...errorCode(row.code),
+  });
+  const withForms = (actions: string[]) => {
+    const written = history.filter(row => actions.includes(String(row.action))).map(row => ({ action: String(row.action), ...told(row), ...formsTried(row, old) }));
+    return written.length ? written : NONE_RECORDED;
+  };
+  const wifi7 = history.filter(row => row.action === "set_wifi7_mlo").map(told);
   const routerReview: Record<string, string> = {};
   for (const [feature, action] of Object.entries(LAN)) {
     const results = history.filter(row => row.feature === feature && row.action === action).map(outcome);
@@ -162,7 +229,11 @@ export function assessReports(latest: unknown, baseline?: unknown) {
   const writeAccess = Object.fromEntries(ROUND.map(feature => [feature, allowed(access[feature], WRITE_STATES, "not reported")]));
   return { version: typeof version === "string" && /^\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(version) ? version : "unknown",
     evidence: before ? "writes since baseline" : "latest recorded writes; these may predate this version", reads, readTimes, actions, features, writeSequence, writeDetails, routerReview, smsSendStatus,
-    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported"), writeAccess, whyUnavailable, lockFreqAllBands: allBandsForm(current.data) };
+    ussd: allowed(ussd.state, ["supported", "unsupported", "restricted", "unknown"], "not reported"), writeAccess, whyUnavailable, lockFreqAllBands: allBandsForm(current.data),
+    exportedBy: old ? "an older version, this report has no written forms and no answer structure" : "a version with written forms and answer structure",
+    lockAndModeWrites: withForms(FORM_ACTIONS), wifi7Writes: wifi7.length ? wifi7 : NONE_RECORDED,
+    ...(wifi7.length ? { wifi7Note: "the report does not say which switch, go by your notes" } : {}),
+    rollbacks: withForms(ROLLBACKS), answerStructure: answerStructure(current.data.answers) };
 }
 
 export function liveReadings(response: unknown, now: number) {
@@ -417,6 +488,40 @@ const ZH: Readonly<Record<string, string>> = {
   lockFreq: "锁定请求的结构", sides: "带了哪几边（按顺序）", elements: "这一边的字段（按顺序）", entries: "锁了几项", entryElements: "每一项里的字段", otherElements: "烽燧不认识的字段名",
   blank: "空的", list: "逗号分隔的列表", "short digits": "只有数字，不超过三位：只锁一个频段时分不清是频段号还是掩码", "long digits": "只有数字，超过三位：是掩码", other: "别的写法", missing: "没有这个字段",
   version: "烽燧版本",
+  exportedBy: "这份报告由哪种版本导出",
+  "an older version, this report has no written forms and no answer structure": "这份报告是旧版本导出的，没有试过的写法，也没有应答结构",
+  "a version with written forms and answer structure": "带写法记录和应答结构的版本",
+  "not in a report from an older version": "这份报告是旧版本导出的，没有这一项",
+  "none recorded in this interval": "这段时间没有记录",
+  lockAndModeWrites: "锁定和制式的写入（按时间排序）",
+  forms: "依次试过的写法",
+  form: "写法",
+  formThatTook: "生效的写法",
+  "one form sent, or recorded before the upgrade": "只发了一种写法，或者是升级前的记录",
+  "no form took": "哪种写法都没生效",
+  "cannot tell which form took": "看不出哪种写法生效",
+  mask: "mask（十六进制掩码）",
+  decimal: "decimal（十进制频段列表）",
+  "decimal-both": "decimal-both（十进制频段列表，4G 和 5G 两边都写）",
+  restore: "写回原设置",
+  applied: "生效",
+  refused: "被拒",
+  no_effect: "没生效",
+  wifi7Writes: "Wi-Fi 7 的写入（按时间排序）",
+  wifi7Note: "Wi-Fi 7 说明",
+  "the report does not say which switch, go by your notes": "报告不写是哪个开关，请对照你自己的记录",
+  rollbacks: "自动回退",
+  auto_restore_network_mode: "自动改回网络制式",
+  auto_restore_operator: "自动改回运营商选择",
+  auto_restore_apn: "自动改回接入点",
+  auto_restore_sim_slot: "自动切回 SIM 卡槽",
+  answerStructure: "应答结构",
+  "the section is there, nothing read yet": "这一段在，但还没读到内容",
+  fieldsPerRead: "每个读取的应答有几个字段",
+  otherReads: "其他读取的个数",
+  content: "里面有什么",
+  "names and shapes only": "只有字段名和形状",
+  "something else is in it, read it before sharing": "还有别的东西，分享前请先看一遍",
   writeAccess: "这一轮的写入在本机的状态", verified: "已验证", enabled: "已开启", disabled: "已关闭", not_implemented: "未实现",
   "readTimes": "这些读数是什么时候读的",
   "since FengSui started": "烽燧这次启动后",

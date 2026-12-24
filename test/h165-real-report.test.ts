@@ -8,7 +8,8 @@ import type { DeviceReportResponse } from "../src/api-contract.ts";
 import { createFengSuiRuntime, startServeDaemon } from "../src/cli.ts";
 import { loadConfig } from "../src/config.ts";
 import type { DeviceReport } from "../src/device-profile.ts";
-import type { ReadbackOutcome, ReadbackReason, WriteFeatureState, WriteReason } from "../src/device-states.ts";
+import { SHOWN_ANSWERS } from "../src/drivers/huawei/requests.ts";
+import type { ReadbackOutcome, ReadbackReason, WriteFeatureState, WriteFormResult, WriteReason } from "../src/device-states.ts";
 import { FEATURES, WRITE_FEATURES, type WriteFeature } from "../src/features.ts";
 import type { LanSection } from "../src/lan-settings.ts";
 import { MCP_TOOLS, toolDefinition } from "../src/operations/registry.ts";
@@ -68,6 +69,7 @@ type Summary = {
   reads: Record<string, string>; actions: Record<string, string>; features: Record<string, string>; writeSequence: Record<string, string[]>;
   routerReview: Record<string, string>; writeAccess: Record<string, string>; whyUnavailable: Record<string, string>; readTimes: Record<string, string>;
   writeDetails: Array<{ action: string; result: string; reason?: string; code?: string }>;
+  exportedBy: string; wifi7Writes: unknown; answerStructure: { fieldsPerRead: Record<string, number>; otherReads: number; content: string };
 };
 
 async function withH165(cpe: ReturnType<typeof h165>, fn: (fx: Awaited<ReturnType<typeof daemon>>) => Promise<void>): Promise<void> {
@@ -148,6 +150,7 @@ const READBACK_REASONS = {
   differs: "读回来的不一样", unreadable: "没能读回来", send_failed: "路由器报告发送失败", send_unconfirmed: "没等到发送结果",
   no_change: "短信条数没变", unclear_change: "短信条数变化对不上", no_restart: "没看到断线重连或重启", no_evidence: "没有读数能判断",
 } as const satisfies Record<ReadbackReason, string>;
+const FORM_RESULTS = { applied: "生效", refused: "被拒", no_effect: "没生效", differs: "读回来的不一样", unknown: "未知" } as const satisfies Record<WriteFormResult, string>;
 const STATES = { verified: "已验证", enabled: "已开启", disabled: "已关闭", unsupported: "不支持", not_implemented: "未实现", unknown: "未知" } as const satisfies Record<WriteFeatureState, string>;
 const WHY = {
   unsupported: ["the router does not support it", "路由器不支持"],
@@ -330,6 +333,40 @@ describe("the issue 71 tools on reports this version makes", () => {
       for (const reason of why) assert.ok(explained.zh.includes(WHY[reason][1]), reason);
     });
   });
+
+  it("find the answers' structure and both Wi-Fi 7 switches in the export, with every read known by name and no value", async () => {
+    await withH165(h165(), async (fx) => {
+      await fx.identified();
+      const before = await fx.exportReport();
+      for (const body of [{ dbhoEnable: false }, { dbhoEnable: true }, { mloEnable: false }]) assert.equal((await fx.write("wifi7", body)).status, 200);
+      const { file, report } = await fx.exportReport();
+      const { summary, en, zh } = await retest(file, before.file);
+      assert.equal(summary.exportedBy, "a version with written forms and answer structure");
+      assert.deepEqual(summary.wifi7Writes, [{ result: "match" }, { result: "match" }, { result: "match" }]);
+      assert.ok(report.answers?.length);
+      assert.deepEqual(summary.answerStructure, {
+        fieldsPerRead: Object.fromEntries(report.answers.map((answer) => [answer.request, answer.fields.length])), otherReads: 0, content: "names and shapes only",
+      });
+      for (const out of [en, zh]) assert.doesNotMatch(out, PRIVATE);
+      // Each read a HiLink router's answers are shown for is known to both tools
+      const answers = [...SHOWN_ANSWERS].map((request) => ({ request, format: "xml", truncated: false, fields: [] }));
+      fs.writeFileSync(file, JSON.stringify({ ...report, answers }));
+      assert.deepEqual(Object.keys((await retest(file)).summary.answerStructure.fieldsPerRead).toSorted(), [...SHOWN_ANSWERS].toSorted());
+    });
+  });
+
+  it("know every written form's result a report can carry", async () => {
+    await withH165(h165(), async (fx) => {
+      await fx.identified();
+      const { file, report } = await fx.exportReport();
+      const results = Object.keys(FORM_RESULTS) as WriteFormResult[];
+      const forms = [...results.map((result) => ({ endpoint: "/api/net/lock-freq", form: "mask", result, code: null })), { endpoint: "/api/net/lock-freq", form: "restore", result: "applied" as const, code: null }];
+      const writes: DeviceReport["writes"] = [{ atIso: report.generatedAtIso, action: "lock_band", feature: "bandLock", model: "H165-383", endpoints: ["/api/net/lock-freq"], outcome: "applied", code: null, readback: "match", reason: null, forms }];
+      fs.writeFileSync(file, JSON.stringify({ ...report, writes }));
+      const { zh } = await retest(file);
+      for (const label of [...Object.values(FORM_RESULTS), "写回原设置"]) assert.ok(zh.includes(`"${label}"`), label);
+    });
+  });
 });
 
 describe("the issue 71 prompts", () => {
@@ -351,7 +388,8 @@ describe("the issue 71 prompts", () => {
         for (const { text } of facts) assert.ok(text.includes(arg), arg);
       }
     };
-    for (const fact of ["DEVICE_NOT_IDENTIFIED", "hidden=true", "nameReplaced=true", "storage=local", "1-65535", "Cannot read the complete", "whyUnavailable", "writeDetails", "readTimes"]) {
+    for (const fact of ["DEVICE_NOT_IDENTIFIED", "hidden=true", "nameReplaced=true", "storage=local", "1-65535", "Cannot read the complete", "whyUnavailable", "writeDetails", "readTimes",
+      "exportedBy", "lockAndModeWrites", "formThatTook", "wifi7Writes", "rollbacks", "answerStructure", "identifiersMasked"]) {
       for (const { text } of facts) assert.ok(text.includes(fact), fact);
     }
     takes("get_lan_settings", "section");
@@ -361,5 +399,10 @@ describe("the issue 71 prompts", () => {
     takes("set_device_internet_access", "expectedMode");
     takes("set_network_mode", "mode", "fiveGMode");
     for (const tool of ["get_cellular_settings", "get_access_control", "get_router_settings"]) takes(tool, "refresh");
+    takes("lock_band", "nrBands");
+    takes("lock_cell", "rat", "band", "arfcn", "pci");
+    takes("set_wifi_and_antenna", "mloEnable", "dbhoEnable", "antennaMode");
+    takes("set_security_switches", "dmzEnabled", "dmzIpAddress", "firewallMainSwitch");
+    takes("set_domain_filter", "revision", "mode", "rules");
   });
 });
