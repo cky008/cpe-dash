@@ -103,7 +103,7 @@ describe("zte-goform: writing the cellular settings", () => {
     const check = newCheck();
     await client.withSession((s) => cellularOf(s).setRoaming(true, check));
     assert.deepEqual(posted(state, "SET_CONNECTION_MODE"), [{ ConnectionMode: "auto_dial", roam_setting_option: "on" }]);
-    assert.deepEqual(check, { endpoints: ["zte-goform:SET_CONNECTION_MODE"], readback: "match", reason: null });
+    assert.deepEqual(check, { endpoints: ["zte-goform:SET_CONNECTION_MODE"], readback: "match", reason: null, forms: [{ endpoint: "zte-goform:SET_CONNECTION_MODE", form: "plain", result: "applied", code: null }] });
     await client.withSession((s) => cellularOf(s).setRoaming(false, newCheck()));
     assert.equal(state.values["roam_setting_option"], "off");
   });

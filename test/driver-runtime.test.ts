@@ -11,6 +11,7 @@ import { DeviceAccess, type DeviceAccessSnapshot, newWriteCheck } from "../src/d
 import { bandsToHex } from "../src/drivers/bands.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import { ROUTER_FAMILY_FACTS, type RouterFamily } from "../src/router-family.ts";
+import { LanHttp } from "../src/protocols/transport.ts";
 import { CircuitBreakerOpenError, ConnectionChangedError, type ControlAppliedEvent, type ControlAuditEvent, DeviceReadOnlyError, DeviceWriteDisabledError } from "../src/scheduler.ts";
 import { SELF_HEAL_RETRY_MS, WanSelfHeal } from "../src/self-heal.ts";
 import { type AlertEventRecord, EncryptedStateStore } from "../src/state-store.ts";
@@ -985,7 +986,9 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
   }
 
   for (const action of ["one", "both", "switch", "switch-nr", "repeat-lte", "unlock", "refused"] as const) for (const edit of [false, true]) {
-    it(`keeps a watch after an unconfirmed goform release (${action}, later manual change ${edit})`, async () => {
+    it(`keeps a watch after an unconfirmed goform release (${action}, later manual change ${edit})`, async (t) => {
+      // The pauses between two readings of a lock
+      t.mock.method(LanHttp.prototype, "sleep", async () => undefined);
       const refuse: string[] = [];
       const zte = zteRouter({ refuse });
       const values = zte.state.values;
@@ -3006,7 +3009,9 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
   }
 
   for (const key of ["lte_band_lock", "nr5g_band_mask"]) {
-    it(`retires a full goform reset with a late ${key} answer`, async () => {
+    it(`retires a full goform reset with a late ${key} answer`, async (t) => {
+      // The pauses between two readings of a lock
+      t.mock.method(LanHttp.prototype, "sleep", async () => undefined);
       const zte = zteRouter();
       const { values, posts } = zte.state;
       values["ppp_status"] = "ppp_disconnected";
@@ -3017,11 +3022,12 @@ describe("driver runtime: the 3-minute rollback of a band lock", () => {
         const url = new URL(input instanceof Request ? input.url : input);
         const response = await zte.mock.fetchImpl(input, init);
         if (missing && posts.slice(threshold).some(row => row.goformId?.includes("BAND_LOCK")) && url.searchParams.get("cmd")?.startsWith("lte_band_lock,")) {
-          missing = false;
           const body = await response.json() as Record<string, unknown>;
           delete body[key];
           return Response.json(body);
         }
+        // Every read of the release's own session, however many a written form takes
+        if (posts.slice(threshold).some(row => row.goformId === "LOGOUT")) missing = false;
         return response;
       };
       const fx = runtimeFixture({ family: "zte-goform", url: "http://192.168.0.1", username: "admin", password: ZTE_PASSWORD, fetchImpl });

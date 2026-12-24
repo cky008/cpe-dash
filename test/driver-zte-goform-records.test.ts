@@ -77,9 +77,9 @@ describe("zte-goform records: the digest a write is signed with", () => {
     assert.equal(asked, 1);
   });
 
-  it("sends a refused write once: no second digest is tried", async () => {
-    // The router signs with MD5 and does not show its page: today's SHA-256 is refused
-    const { mock, state, client } = zteRouter({ ...MC801A, signs: "md5" });
+  it("sends a refused write once where the page shows its digest: no second one is tried", async () => {
+    // The page says SHA-256, the router checks MD5: nothing the driver may second-guess
+    const { mock, state, client } = zteRouter({ ...MC801A, signs: "md5", serviceJs: signing("SHA256") });
     await assert.rejects(client.withSession((s) => s.setBandLock({ lte: [1], nr: null, networkMode: null }, newCheck())));
     assert.equal(mock.requests.filter((r) => r.body.includes("goformId=BAND_SELECT")).length, 1);
     assert.deepEqual(state.posts, []);

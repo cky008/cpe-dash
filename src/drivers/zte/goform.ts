@@ -7,11 +7,12 @@ import { type WriteCheck, settleAccepted, settleCheck } from "../../device-acces
 import { type BatteryStatus, type SimCardStatus, type SimState, type TemperatureSensor, countValue, percentValue } from "../../router-status.ts";
 import { detectSmsTextMode } from "../../sms/text-mode.ts";
 import type { SmsCounters, SmsWireMessage } from "../../sms/types.ts";
-import { bandLockOf, bandsToHex, bandsToList, checkCellLock, checkLockBands, listToBands, maskOrListToBands, spacingOf } from "../bands.ts";
+import { bandLockOf, bandsToHex, bandsToList, checkCellLock, checkLockBands, defaultSpacing, listToBands, maskOrListToBands, spacingOf } from "../bands.ts";
 import { hexToBands } from "../../band-mask.ts";
-import { FENGSUI_APN_PROFILE, sameDataLimit, settleNothingToRead } from "../cellular.ts";
+import { FENGSUI_APN_PROFILE, longTextOf, sameDataLimit, settleNothingToRead } from "../cellular.ts";
 import { emptyUssd, settleUssd } from "../../protocols/ussd.ts";
 import {
+  type ZteApnProfile,
   ZTE_APN_PROFILE_KEYS,
   ZTE_GOFORM_SLOTS,
   ZTE_MODE_NAMES,
@@ -30,10 +31,11 @@ import {
 import { carriersFromRows, neighbourOf, ratOf, ratOfChannel, servingModeOf } from "../cells.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "../client.ts";
 import { DriverLoginMethodError, DriverSessionClosedError, loginLocked, loginUnplaced, md5Hex, sha256Hex, signedInElsewhere, wrongPassword } from "../login.ts";
-import { acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
+import { acceptedLockStep, awaitConnection, noteSent, sameBands, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "../readback.ts";
 import { settleSmsListing, storedIndices, ucs2Hex } from "../sms.ts";
 import { ZTE_SMS_CMD_DELETE, ZTE_SMS_CMD_SEND, awaitZteCommand, parseZteSmsRows, zteIdList, zteSmsCounters, zteSmsTime } from "./sms.ts";
 import { cellHasData } from "../snapshot.ts";
+import { FORMS_WITHIN_MS, type FormsResult, askWriteGate, formsInOrder, sendInForms, tookForm } from "../write-forms.ts";
 import { type CellLockState, type DriverCarrier, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../../protocols/readings.ts";
 import { type LanHttp, parseJsonText } from "../../protocols/transport.ts";
 import type {
@@ -159,7 +161,24 @@ function wantsDeveloperMode(version: Pick<ZteVersion, "hardwareVersion" | "model
   return ["8020", "3351", "888", "MC8830"].some((mark) => `${version.hardwareVersion} ${version.modelName}`.includes(mark));
 }
 
-/** `sha256-ld`: double SHA-256 with the login nonce; `sha256`: one SHA-256; `base64`: the oldest pages. */
+/**
+ * What a model takes or reports beside its generation. `pocket4g`: ZTE's 4G sticks and pocket routers
+ * (MF79U, MF9xx, F30A; not the MF28x home routers), whose 4G band lock is on record as
+ * `SET_NETWORK_BAND_LOCK`. `splitNr`: the MC888 and MC889, whose 5G band lock is on record written apart
+ * for standalone 5G and for 5G beside a 4G anchor, and read back from those two keys.
+ */
+export interface ZteMarks {
+  pocket4g: boolean;
+  mf289f: boolean;
+  splitNr: boolean;
+}
+
+export function zteMarks(version: Pick<ZteVersion, "hardwareVersion" | "modelName">): ZteMarks {
+  const text = `${version.hardwareVersion} ${version.modelName}`;
+  return { pocket4g: /(?:^|[^A-Z0-9])(?:MF(?!28)\d{2,3}|F30A)/i.test(text), mf289f: /MF289F/i.test(text), splitNr: zteBranch(version) === 2 || /MC889/i.test(text) };
+}
+
+/** `sha256-ld`: double SHA-256 with the login nonce; `sha256`: one SHA-256, of the password's Base64 text; `base64`: the oldest pages. */
 export type ZteLoginMethod = { kind: "sha256-ld"; ld: string } | { kind: "sha256" } | { kind: "base64" };
 
 /** The login scheme of a method, as the client remembers and compares it (`loginSchemeStrength`). */
@@ -186,8 +205,9 @@ export function zteMethodRefusal(method: ZteLoginMethod, credentials: Pick<Drive
 /** The `password` field of `goformId=LOGIN`, as the router's page computes it. */
 export function zteLoginPassword(method: ZteLoginMethod, password: string): string {
   if (method.kind === "sha256-ld") return sha256Hex(`${sha256Hex(password, true)}${method.ld}`, true);
-  if (method.kind === "sha256") return sha256Hex(password, true);
-  return Buffer.from(password, "utf8").toString("base64");
+  // Both older pages start from the Base64 text; the switch at `1` sends its SHA-256, not the password's own
+  const encoded = Buffer.from(password, "utf8").toString("base64");
+  return method.kind === "sha256" ? sha256Hex(encoded, true) : encoded;
 }
 
 export type ZteDigest = "sha256" | "md5";
@@ -205,7 +225,7 @@ const SHA256_SWITCH = "WEB_ATTR_IF_SUPPORT_SHA256";
 /**
  * The login method from the nonce and the page's configuration (`null`: none FengSui can be sure of).
  * The configuration's `WEB_ATTR_IF_SUPPORT_SHA256` (notes library A: `:2` the nonce's double hash, `:1`
- * one SHA-256, else Base64) is read with any spaces or quotes around its value; a switch that is
+ * one SHA-256 of the Base64 text, else Base64) is read with any spaces or quotes around its value; a switch that is
  * there with a value FengSui cannot read sends no password rather than Base64 on a guess.
  */
 export function zteLoginMethodOf(ld: string | null, configJs: string | null): ZteLoginMethod | null {
@@ -261,8 +281,10 @@ let pageDigest: { key: string; digest: ZteDigest | null; retryAt: number | null 
 const PAGE_DIGEST_RETRY_MS = 60_000;
 const PAGE_DIGEST_TIMEOUT_MS = 3000;
 
+const digestKey = (http: LanHttp, version: ZteVersion): string => [http.origin, version.modelName, version.hardwareVersion, version.waInnerVersion, version.crVersion].join("\n");
+
 async function ztePageDigest(http: LanHttp, version: ZteVersion): Promise<ZteDigest | null> {
-  const key = [http.origin, version.modelName, version.hardwareVersion, version.waInnerVersion, version.crVersion].join("\n");
+  const key = digestKey(http, version);
   if (pageDigest?.key === key && (pageDigest.retryAt === null || Date.now() < pageDigest.retryAt)) return pageDigest.digest;
   let digest: ZteDigest | null = null;
   let retryAt: number | null = null;
@@ -534,6 +556,10 @@ export const ZTE_LTE_ALL_MASK = "a3e2ab0908df";
 /** The bands of `ZTE_LTE_ALL_MASK`: a lock that names them all is no lock. */
 const ZTE_LTE_ALL_BANDS: ReadonlyArray<number> = hexToBands(ZTE_LTE_ALL_MASK) ?? [];
 
+/** Every LTE band the MF289F has, the mask its lock is taken off with (zte-cpe-rs). */
+const MF289F_ALL_MASK = "20880800C5";
+const MF289F_ALL_BANDS: ReadonlyArray<number> = hexToBands(MF289F_ALL_MASK) ?? [];
+
 /** Every NR band, as ZTE's own pages unlock them. */
 export const ZTE_NR_ALL_BANDS: ReadonlyArray<number> = [1, 2, 3, 5, 7, 8, 20, 28, 38, 41, 50, 51, 66, 70, 71, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84];
 
@@ -599,6 +625,17 @@ function jsonTextOf(value: unknown): unknown {
   }
 }
 
+/**
+ * A cell identity of the MC8020: hexadecimal, unless that is more than the network has room for (28
+ * bits on 4G, 36 on 5G) and the same digits in decimal are not.
+ */
+function mc8020CellId(value: unknown, rat: "LTE" | "NR"): string | null {
+  const fits = (id: string | null): id is string => id !== null && BigInt(id) < (rat === "LTE" ? 1n << 28n : 1n << 36n);
+  const hex = identityOf(value, 16);
+  const decimal = identityOf(value, 10);
+  return fits(hex) || !fits(decimal) ? hex : decimal;
+}
+
 /** One telemetry read (`ZTE_TELEMETRY_KEYS`) in FengSui's shape; `branch` 5 reads the F50 family's own block first. */
 export function parseZteGoformTelemetry(raw: Record<string, unknown>, branch: ZteBranch = 1): DriverTelemetry {
   const block = raw["network_information"];
@@ -611,14 +648,17 @@ export function parseZteGoformTelemetry(raw: Record<string, unknown>, branch: Zt
   const channel = (rat: "LTE" | "NR") => (x: unknown): number | null => arfcnOf(x, rat);
   const pci = (rat: "LTE" | "NR") => (x: unknown): number | null => pciOf(x, rat, 10);
   const identity = (x: unknown): string | null => identityOf(x, 10);
+  // The MC8020 may print these in decimal: read so only where hexadecimal gives no such PCI or cell
+  const hexPci = (rat: "LTE" | "NR") => (x: unknown): number | null => pciOf(x, rat, 16) ?? (branch === 3 ? pciOf(x, rat, 10) : null);
+  const hexCell = (rat: "LTE" | "NR") => (x: unknown): string | null => (branch === 3 ? mc8020CellId(x, rat) : identityOf(x, 16));
   const mode = servingModeOf(v("network_type")) ?? servingModeOf(i("network_type"));
 
   const lte: DriverCell = {
     ...emptyCell(),
     band: own(bandOf, "Lte_bands") ?? firstOf(bandOf, v("wan_active_band"), v("lte_ca_pcell_band"), v("ZCELLINFO_band"), i("Lte_bands")),
     arfcn: own(channel("LTE"), "Lte_fcn") ?? firstOf((x) => arfcnOf(x, "LTE"), v("wan_active_channel"), v("lte_ca_pcell_arfcn"), v("Z_dl_earfcn"), i("Lte_fcn")),
-    pci: own(pci("LTE"), "Lte_pci") ?? firstOf((x) => pciOf(x, "LTE", 16), v("lte_pci"), v("Z_PCI"), f50 ? null : i("Lte_pci")),
-    cellId: own(identity, "Lte_cell_id") ?? firstOf((x) => identityOf(x, 16), v("cell_id"), f50 ? null : i("Lte_cell_id")),
+    pci: own(pci("LTE"), "Lte_pci") ?? firstOf(hexPci("LTE"), v("lte_pci"), v("Z_PCI"), f50 ? null : i("Lte_pci")),
+    cellId: own(identity, "Lte_cell_id") ?? firstOf(hexCell("LTE"), v("cell_id"), f50 ? null : i("Lte_cell_id")),
     tac: firstOf((x) => identityOf(x, 16), v("lac_code"), i("lte_tac")),
     rsrpDbm: own(rsrpOf, "lte_rsrp") ?? firstOf(rsrpOf, v("lte_rsrp"), i("lte_rsrp")),
     rsrqDb: own(rsrqOf, "lte_rsrq") ?? firstOf(rsrqOf, v("lte_rsrq"), i("lte_rsrq")),
@@ -635,8 +675,8 @@ export function parseZteGoformTelemetry(raw: Record<string, unknown>, branch: Zt
     ...emptyCell(),
     band: own(bandOf, "Nr_bands") ?? firstOf(bandOf, v("nr5g_action_band"), v("nr5g_action_nsa_band"), v("Z5g_CELLINFO_band"), i("Nr_bands")),
     arfcn: own(channel("NR"), "Nr_fcn") ?? firstOf((x) => arfcnOf(x, "NR"), v("nr5g_action_channel"), v("Z5g_dlEarfcn"), v("nr_ca_pcell_freq"), i("Nr_fcn")),
-    pci: own(pci("NR"), "Nr_pci") ?? firstOf((x) => pciOf(x, "NR", 16), v("nr5g_pci"), v("Z5g_PCI"), f50 ? null : i("Nr_pci")),
-    cellId: own(identity, "Nr_cell_id") ?? firstOf((x) => identityOf(x, 16), v("nr5g_cell_id"), v("Z5g_CELL_ID"), f50 ? null : i("Nr_cell_id")),
+    pci: own(pci("NR"), "Nr_pci") ?? firstOf(hexPci("NR"), v("nr5g_pci"), v("Z5g_PCI"), f50 ? null : i("Nr_pci")),
+    cellId: own(identity, "Nr_cell_id") ?? firstOf(hexCell("NR"), v("nr5g_cell_id"), v("Z5g_CELL_ID"), f50 ? null : i("Nr_cell_id")),
     tac: firstOf((x) => identityOf(x, "auto"), i("nr_tac"), v("Z5g_tac")),
     rsrpDbm: own(rsrpOf, "nr_rsrp") ?? firstOf(rsrpOf, v("Z5g_rsrp"), i("nr_rsrp")),
     rsrqDb: own(rsrqOf, "nr_rsrq") ?? firstOf(rsrqOf, v("Z5g_rsrq"), i("nr_rsrq")),
@@ -783,6 +823,25 @@ const CELLULAR_KEYS: ReadonlyArray<string> = [
   "profile_name",
 ];
 
+/** The data limit's form: each field as most routers name it, and as the MC888 Pro's page does. */
+const LIMIT_FIELDS = {
+  switch: ["data_volume_limit_switch", "flux_data_volume_limit_switch"],
+  unit: ["data_volume_limit_unit", "flux_data_volume_limit_unit"],
+  size: ["data_volume_limit_size", "flux_data_volume_limit_size"],
+  percent: ["data_volume_alert_percent", "flux_data_volume_alert_percent"],
+  clear: ["wan_auto_clear_flow_data_switch", "flux_auto_clear_flow_data_switch"],
+  day: ["traffic_clear_date", "flux_clear_date"],
+} as const satisfies Readonly<Record<string, readonly [string, string]>>;
+type LimitField = keyof typeof LIMIT_FIELDS;
+const LIMIT_PLAN: ReadonlyArray<readonly [string, string]> = [LIMIT_FIELDS.switch, LIMIT_FIELDS.unit, LIMIT_FIELDS.size, LIMIT_FIELDS.percent];
+/** One more field of the MC888 Pro's page, sent back as it reads. */
+const LIMIT_DISCONNECT = "flux_limited_disconnect";
+
+/** The access point's keys, and the names the MC888 Pro reads them back by. */
+const APN_PREFIXED: ReadonlyArray<readonly [string, string]> = ["wan_apn", "ipv6_wan_apn", "pdp_type", "ipv6_pdp_type", "ppp_auth_mode", "Current_index", "m_profile_name"].map((key) => [key, `apn_${key}`] as const);
+/** The fields of its `APN_PROC_EX` that carry the prefix there. The user name and password have no other name on record. */
+const APN_PREFIXED_FIELDS: ReadonlySet<string> = new Set(["pdp_type", "pdp_select", "wan_dial", "wan_apn", "ppp_auth_mode", "ipv6_wan_apn", "ipv6_ppp_auth_mode"]);
+
 /** The slot number `SET_SIM_SLOT` takes (`null`: a slot ZTE's interface does not have). */
 function zteSlotNumber(slot: SimSlotRef): string | null {
   const index = ZTE_GOFORM_SLOTS.findIndex((known) => known.kind === slot.kind && known.index === slot.index);
@@ -908,8 +967,8 @@ function ngbrCellRow(row: string[], serving: { arfcn: number; pci: number } | nu
 const SERVING_KEYS = ["lte_pci", "Z_PCI", "wan_active_channel", "lte_ca_pcell_arfcn", "Z_dl_earfcn"] as const;
 
 /** Nearby cells from whichever list the firmware fills (`null`: it names none). */
-export function parseZteNeighbours(raw: Record<string, unknown>): DriverNeighbour[] | null {
-  const servingPci = firstOf((x) => pciOf(x, "LTE", 16), raw["lte_pci"], raw["Z_PCI"]);
+export function parseZteNeighbours(raw: Record<string, unknown>, branch: ZteBranch = 1): DriverNeighbour[] | null {
+  const servingPci = firstOf((x) => pciOf(x, "LTE", 16) ?? (branch === 3 ? pciOf(x, "LTE", 10) : null), raw["lte_pci"], raw["Z_PCI"]);
   const servingArfcn = firstOf((x) => arfcnOf(x, "LTE"), raw["wan_active_channel"], raw["lte_ca_pcell_arfcn"], raw["Z_dl_earfcn"]);
   const serving = servingPci !== null && servingArfcn !== null ? { arfcn: servingArfcn, pci: servingPci } : null;
   let seen = false;
@@ -968,12 +1027,23 @@ function f50CellOf(raw: Record<string, unknown>, rat: "LTE" | "NR"): CellLockSta
  * table's comma list contradicts it), so a mask with no letter in it ("5": B1 + B3) reads as a mask
  * there, and a list only when it is not one; elsewhere a value without `0x` or a letter is a list.
  */
-function lteLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | "all" | null {
-  if (branch === 5) return f50BandsOf(raw["lte_band_lock"], ZTE_LTE_ALL_BANDS);
+function lteLockOf(raw: Record<string, unknown>, branch: ZteBranch, { mf289f = false, lteList = false }: ZteLockFacts = {}): number[] | "all" | null {
+  if (branch === 5 || lteList) return f50BandsOf(raw["lte_band_lock"], ZTE_LTE_ALL_BANDS);
   const text = textOf(raw["lte_band_lock"]);
   if (text === null) return null;
   const bands = branch === 4 ? (hexToBands(text) ?? listToBands(text)) : /^0x/i.test(text) || /[a-f]/i.test(text) ? hexToBands(text) : listToBands(text);
-  return bandLockOf(bands, ZTE_LTE_ALL_BANDS);
+  return bandLockOf(bands, mf289f ? MF289F_ALL_BANDS : ZTE_LTE_ALL_BANDS);
+}
+
+/** What reading the locks goes by beside the branch: the model's marks, and an LTE lock seen as a decimal list on branch 4. */
+export interface ZteLockFacts extends Partial<ZteMarks> {
+  lteList?: boolean;
+}
+
+/** On branch 4, how the router writes its LTE lock, where the value itself shows it (`null`: digits that could be either). */
+export function zteLteNotation(text: string): "list" | "mask" | null {
+  if (/^\d{1,3}(?:\s*[,;]\s*\d{1,3})+$/.test(text)) return "list";
+  return /^(?:0x)?[0-9a-f]{1,16}$/i.test(text) && (/^0x|[a-f]/i.test(text) || listToBands(text) === null) ? "mask" : null;
 }
 
 /** The key each branch writes its NR band lock to (`zteNrBandForm`): read back first on that branch. */
@@ -983,24 +1053,31 @@ const NR_LOCK_KEYS = ["nr5g_band_mask", "Z5g_lockband_no_format_mask", "Z5g_lock
 /** The 5G bands for use beside a 4G anchor, which a router can limit apart from the standalone ones. */
 const NSA_LOCK_KEYS = ["nr5g_nsa_band_lock", "Z5g_lockband_nsa_mask"] as const;
 
+/** What the NSA keys read (`null`: the router names none), also where it is the same as the other list. */
+function nsaLockOf(raw: Record<string, unknown>): number[] | "all" | null {
+  return firstOf((value) => {
+    const text = textOf(value);
+    return text === null ? null : bandLockOf(maskOrListToBands(text), ZTE_NR_ALL_BANDS);
+  }, ...NSA_LOCK_KEYS.map((key) => raw[key]));
+}
+
 /**
  * The 5G band lock from both sets of keys. Where only the NSA keys have a value (the MC801A leaves
  * the others empty) they are the reading; where they differ from it they are shown beside it.
  */
-function nrLocksOf(raw: Record<string, unknown>, branch: ZteBranch): Pick<DriverLockState, "nrBands" | "nrNsaBands"> {
-  const nrBands = nrLockOf(raw, branch);
-  const nsa = firstOf((value) => {
-    const text = textOf(value);
-    return text === null ? null : bandLockOf(maskOrListToBands(text), ZTE_NR_ALL_BANDS);
-  }, ...NSA_LOCK_KEYS.map((key) => raw[key]));
+function nrLocksOf(raw: Record<string, unknown>, branch: ZteBranch, facts: ZteLockFacts): Pick<DriverLockState, "nrBands" | "nrNsaBands"> {
+  const nrBands = nrLockOf(raw, branch, facts);
+  const nsa = nsaLockOf(raw);
   if (nrBands === null || nsa === null) return { nrBands: nrBands ?? nsa };
   return String(nsa) === String(nrBands) ? { nrBands } : { nrBands, nrNsaBands: nsa };
 }
 
-function nrLockOf(raw: Record<string, unknown>, branch: ZteBranch): number[] | "all" | null {
+function nrLockOf(raw: Record<string, unknown>, branch: ZteBranch, { splitNr = branch === 2 }: ZteLockFacts): number[] | "all" | null {
   if (branch === 5) return f50BandsOf(raw["nr_band_lock"], ZTE_NR_ALL_BANDS);
   const own = NR_LOCK_KEY[branch];
-  for (const key of [own, ...NR_LOCK_KEYS.filter((other) => other !== own)]) {
+  // Written apart, the standalone bands are in the key of their own; the joint ones may keep an older list
+  const first = splitNr ? ["nr5g_sa_band_lock", own] : [own];
+  for (const key of [...first, ...NR_LOCK_KEYS.filter((other) => !first.includes(other))]) {
     const text = textOf(raw[key]);
     if (text === null) continue;
     const lock = bandLockOf(maskOrListToBands(text), ZTE_NR_ALL_BANDS);
@@ -1041,22 +1118,41 @@ function mergedNrCellOf(raw: Record<string, unknown>): CellLockState | null {
 }
 
 /**
- * The NR cell lock as the firmware reports it. The merged firmware (branch 2) locks with
- * `Z5g_lockcell_*` and reads it back there (notes library A, read-back package C), so those fields
- * come first on it: its packed `nr5g_cell_lock` may still say "no lock" while the cell is locked.
+ * The NR cell lock as the firmware reports it. The merged firmware (branch 2) takes it in either of two
+ * forms, each read back in fields of its own: whichever holds a lock is the answer. Without a lock in
+ * them the `Z5g_lockcell_*` fields come first, where the firmware has them.
  */
 function nrCellOf(raw: Record<string, unknown>, branch: ZteBranch): CellLockState | null {
   // An incomplete primary record must not fall through to a stale
   // "unlocked" in the other format. Only an absent form may fall back.
   const merged = ["arfcn", "pci", "band", "scs"].some(k => textOf(raw[`Z5g_lockcell_${k}`]) !== null);
   const packed = textOf(raw["nr5g_cell_lock"]) !== null;
-  return (branch === 2 ? merged : !packed) ? mergedNrCellOf(raw) : packedNrCellOf(raw);
+  if (branch === 2 && merged) {
+    const fields = mergedNrCellOf(raw);
+    const other = packedNrCellOf(raw);
+    return fields?.locked !== true && other?.locked === true ? other : fields;
+  }
+  return packed ? packedNrCellOf(raw) : mergedNrCellOf(raw);
 }
 
-export function parseZteLockState(raw: Record<string, unknown>, branch: ZteBranch = 1): DriverLockState {
+/** The two places the MC888 keeps a 5G cell lock in, one for each form. */
+interface NrCellPlaces {
+  packed: CellLockState | null;
+  fields: CellLockState | null;
+}
+
+const nrCellPlacesOf = (raw: Record<string, unknown>): NrCellPlaces => ({ packed: packedNrCellOf(raw), fields: mergedNrCellOf(raw) });
+
+const holdsNrCell = (cell: CellLockState | null, target: DriverCellLockTarget): boolean =>
+  cell?.locked === true && cell.arfcn === target.arfcn && cell.pci === target.pci && (cell.band === null || cell.band === target.band) && (cell.scsKhz == null || cell.scsKhz === target.scsKhz);
+
+/** One place holds another lock than `target`. Which of the two the router follows is not on record. */
+const otherNrCell = (places: NrCellPlaces, target: DriverCellLockTarget): boolean => [places.packed, places.fields].some((cell) => cell?.locked === true && !holdsNrCell(cell, target));
+
+export function parseZteLockState(raw: Record<string, unknown>, branch: ZteBranch = 1, facts: ZteLockFacts = {}): DriverLockState {
   return {
-    lteBands: lteLockOf(raw, branch),
-    ...nrLocksOf(raw, branch),
+    lteBands: lteLockOf(raw, branch, facts),
+    ...nrLocksOf(raw, branch, facts),
     lteCell: branch === 5 ? f50CellOf(raw, "LTE") : lteCellOf(raw),
     nrCell: branch === 5 ? f50CellOf(raw, "NR") : nrCellOf(raw, branch),
     networkMode: networkModeOf(raw["net_select"]) ?? networkModeOf(raw["BearerPreference"]),
@@ -1067,21 +1163,42 @@ export function parseZteLockState(raw: Record<string, unknown>, branch: ZteBranc
 
 type Form = Array<[string, string]>;
 
-/** The LTE band lock of `branch` (`"all"`: the router's every-band mask). */
-export function zteLteBandForm(branch: ZteBranch, bands: ReadonlyArray<number> | "all"): { goformId: string; fields: Form } {
-  // A decimal list, empty to take the lock off
-  if (branch === 5) return { goformId: "LTE_BAND_LOCK", fields: [["lte_band_lock", bands === "all" ? "" : bandsToList(bands, ",")]] };
+/**
+ * The LTE band lock's written forms: `select` (`BAND_SELECT`, a `0x` mask), `network`
+ * (`SET_NETWORK_BAND_LOCK`, the 4G sticks' and a second one for the MC8020), `lte`
+ * (`SET_LTE_BAND_LOCK`, the MF289F's), and `LTE_BAND_LOCK` with a decimal `list` or a bare `mask`.
+ */
+export type ZteLteForm = "select" | "network" | "lte" | "list" | "mask";
+
+/** One of them; `umts` is the 3G mask the router reads back, sent as it is with `network` so it stays. */
+export function zteLteBandFormNamed(form: ZteLteForm, bands: ReadonlyArray<number> | "all", umts: string | null = null): { goformId: string; fields: Form } {
   const hex = bands === "all" ? ZTE_LTE_ALL_MASK : bandsToHex(bands);
-  if (branch === 4) return { goformId: "LTE_BAND_LOCK", fields: [["lte_band_lock", hex]] };
-  return {
-    goformId: "BAND_SELECT",
-    fields: [
-      ["is_gw_band", "0"],
-      ["gw_band_mask", "0"],
-      ["is_lte_band", "1"],
-      ["lte_band_mask", `0x${hex}`],
-    ],
-  };
+  switch (form) {
+    case "list":
+      // Empty takes the lock off
+      return { goformId: "LTE_BAND_LOCK", fields: [["lte_band_lock", bands === "all" ? "" : bandsToList(bands, ",")]] };
+    case "mask":
+      return { goformId: "LTE_BAND_LOCK", fields: [["lte_band_lock", hex]] };
+    case "network":
+      return { goformId: "SET_NETWORK_BAND_LOCK", fields: [["lte_band_lock", `0x${hex}`], ...(umts === null ? [] : [["wcdma_band_lock", umts] as [string, string]])] };
+    case "lte":
+      return { goformId: "SET_LTE_BAND_LOCK", fields: [["lte_band_lock", `0x${bands === "all" ? MF289F_ALL_MASK : hex.toUpperCase()}`]] };
+    case "select":
+      return {
+        goformId: "BAND_SELECT",
+        fields: [
+          ["is_gw_band", "0"],
+          ["gw_band_mask", "0"],
+          ["is_lte_band", "1"],
+          ["lte_band_mask", `0x${hex}`],
+        ],
+      };
+  }
+}
+
+/** The LTE band lock of `branch` in the form it is sent where nothing says which one the router takes (`"all"`: every band). */
+export function zteLteBandForm(branch: ZteBranch, bands: ReadonlyArray<number> | "all"): { goformId: string; fields: Form } {
+  return zteLteBandFormNamed(branch === 5 ? "list" : branch === 4 ? "mask" : "select", bands);
 }
 
 /** The NR band lock of `branch` (a decimal list; `"all"`: every NR band ZTE's pages list). */
@@ -1091,6 +1208,73 @@ export function zteNrBandForm(branch: ZteBranch, bands: ReadonlyArray<number> | 
   if (branch === 2) return { goformId: "WAN_PERFORM_NR5G_BAND_LOCK_MERGE", fields: [["Z5g_lockband_no_format_mask", list]] };
   if (branch === 4) return { goformId: "NR_BAND_LOCK", fields: [["nr_band_lock", list]] };
   return { goformId: "WAN_PERFORM_NR5G_BAND_LOCK", fields: [["nr5g_band_mask", list]] };
+}
+
+/** `split` (standalone 5G and 5G beside 4G, a request each), `list` (one list for both), `merge` (the MC888's older form). */
+export type ZteNrForm = "split" | "list" | "merge";
+
+/** The bands each 5G kind of a `splitNr` router has, as it lists them (`null`: it does not). */
+const NR_OFFERED_KEYS = ["default_nr5g_sa_band_lock", "default_nr5g_nsa_band_lock"] as const;
+
+/** A release worked: no lock, every band the router has, or more bands than it was locked to. A router without a lock lists its own bands. */
+function released(now: number[] | "all" | null, before: number[] | "all" | null, offered: number[] | null = null): boolean {
+  if (now === "all") return true;
+  if (now === null) return false;
+  if (offered !== null && offered.length > 0) return offered.every((band) => now.includes(band));
+  return Array.isArray(before) && now.length > before.length && before.every((band) => now.includes(band));
+}
+
+/** One kind of 5G reads as asked: every band of the lock, or those of them the router has for this kind. */
+const nrKindTook = (asked: number[], own: number[], now: number[] | "all" | null): boolean => sameBands(asked, now) === true || sameBands(own, now) === true;
+
+/** A form the router accepted is given a few seconds to show: the public tools read a lock again after a pause as well. */
+const FORM_READS = 3;
+const FORM_READ_PAUSE_MS = 1000;
+
+/** The access point as read while a change is under way: the profiles without their credentials. */
+interface ApnRead {
+  mode: string | null;
+  index: string | null;
+  profiles: ZteApnProfile[];
+  /** The access point in FengSui's own profile (`null`: no such profile, or none named in it). */
+  saved: string | null;
+  /** FengSui's own profile is the one in use: what is saved in it is the access point itself. */
+  ownInUse: boolean;
+}
+
+/** `bare` (the mode alone), or the page's whole form with the usual field names or the MC888 Pro's. */
+type ApnForm = "bare" | "plain" | "prefixed";
+
+const apnForm = (name: "plain" | "prefixed", fields: Form): Form => (name === "plain" ? fields : fields.map(([key, value]) => [APN_PREFIXED_FIELDS.has(key) ? `apn_${key}` : key, value]));
+
+/** The form that makes a profile the default, or goes back to automatic with the profile it keeps. */
+const apnDefault = (mode: "auto" | "manual", pdp: string, index: string): Form => [["apn_mode", mode], ["apn_action", "set_default"], ["set_default_flag", "1"], ["pdp_type", pdp], ["index", index]];
+
+/** The data limit as the router reads it back: each field with the name it goes by there. */
+interface LimitRead {
+  fields: Record<LimitField, { name: string; value: string | null }>;
+  disconnect: string | null;
+  plan: { enabled: boolean | null; bytes: number | null };
+}
+
+/** One written form of a setting: its name in the write's record, the command it goes to, and how it is judged. */
+interface ZteWrittenForm<S, N extends string> {
+  name: N;
+  goformId: string;
+  send: () => Promise<unknown>;
+  took: (state: S) => boolean;
+}
+
+interface ZteFormsRun<S, N extends string> {
+  forms: ReadonlyArray<ZteWrittenForm<S, N>>;
+  read: () => Promise<S | null>;
+  unchanged: (state: S) => boolean;
+  /** Whether a read-back, after a form the router answered, does not say if it took. */
+  silent: (state: S) => boolean;
+  /** Write the earlier setting back, given the form that changed it and the last reading; `null` where there is nothing to go back to. */
+  restore: ((form: N, now: S) => Promise<unknown>) | null;
+  /** Waits between two readings, where the router may take a moment to show what it accepted. A refusal is not waited on. */
+  pause?: () => Promise<void>;
 }
 
 /** The cell lock of `branch` (a target already checked by `checkCellLock`). */
@@ -1133,6 +1317,29 @@ export function zteCellForm(branch: ZteBranch, target: DriverCellLockTarget): { 
   return { goformId: "NR5G_LOCK_CELL_SET", fields: [["nr5g_cell_lock", `${pci},${arfcn},${band},${scs}`]] };
 }
 
+/**
+ * Ask the write's gate before one more part of a write that has already sent something: the owner may
+ * have switched it off meanwhile. A run asks before its own further forms; a request that undoes
+ * something is never held back.
+ */
+function askBeforeMore(check: WriteCheck): void {
+  if (check.endpoints.length > 0) askWriteGate(check);
+}
+
+/** Ends a write's run of forms at once: what happened is no refusal, so no other form may follow it. */
+class WriteEnded extends Error {
+  readonly reason: unknown;
+  constructor(reason: unknown) {
+    super("the write ended");
+    this.reason = reason;
+  }
+}
+
+/** The owner took the permission for a write back while its signature was fetched: it does not go out. */
+class WriteWithdrawn extends Error {}
+
+const recorded = (goformId: string): string => `${FAMILY}:${goformId}`;
+
 class ZteGoformSession implements DriverSessionHandle {
   // The LTE/NR band forms do not submit any of the cell-lock fields.
   readonly independentBands = true;
@@ -1140,9 +1347,16 @@ class ZteGoformSession implements DriverSessionHandle {
   readonly #http: LanHttp;
   readonly #version: ZteVersion;
   /** How a write is signed: `AD` in the goform pages' hash, or the `reqproc` firmware's `CSRFToken`. */
-  readonly #hash: "sha256" | "md5" | "csrf";
+  #hash: ZteDigest | "csrf";
+  /** The digest is known: the router's page showed it, or a signed write was taken. */
+  #digestSettled: boolean;
+  #digestRecalled = false;
   readonly #at: ZteEndpoints;
   readonly #branch: ZteBranch;
+  /** The model's marks; none on the `reqproc` firmware, for which no form is on record. */
+  readonly #marks: ZteMarks;
+  /** Branch 4: its LTE lock was seen as a decimal list, so a single band is one too, not a mask. */
+  #lteList = false;
   readonly #password: string;
   readonly #configJs: string | null;
   readonly loginScheme: LoginScheme;
@@ -1150,16 +1364,21 @@ class ZteGoformSession implements DriverSessionHandle {
   /** The router's mode read back as `NETWORK_auto`: it writes the 4G firmware's names. */
   #fourGModes = false;
   #open = true;
+  readonly #since = Date.now();
+  /** A write the router refused, with its setting reading otherwise afterwards all the same (`#writeSigned`). */
+  #refusedButMoved = false;
 
-  constructor(http: LanHttp, version: ZteVersion, hash: "sha256" | "md5" | "csrf", password = "", configJs: string | null = null, at: ZteEndpoints = GOFORM, loginScheme: LoginScheme = "sha256") {
+  constructor(http: LanHttp, version: ZteVersion, hash: ZteDigest | "csrf", password = "", configJs: string | null = null, at: ZteEndpoints = GOFORM, loginScheme: LoginScheme = "sha256", digestSettled = false) {
     this.#http = http;
     this.loginScheme = loginScheme;
     this.#version = version;
     this.#hash = hash;
+    this.#digestSettled = digestSettled || hash === "csrf";
     this.#at = at;
     // The F50 family's forms are on record for the goform pages alone
     const branch = zteBranch(version);
     this.#branch = branch === 5 && at.variant === "reqproc" ? 1 : branch;
+    this.#marks = at.variant === "reqproc" ? { pocket4g: false, mf289f: false, splitNr: branch === 2 } : zteMarks(version);
     this.#password = password;
     this.#configJs = configJs;
   }
@@ -1222,7 +1441,7 @@ class ZteGoformSession implements DriverSessionHandle {
       const signals = await getCmd(this.#http, [SCELL_SIGNALS], true, this.#at).catch(() => ({}) as Record<string, unknown>);
       raw = { ...raw, [SCELL_SIGNALS]: signals[SCELL_SIGNALS] };
     }
-    return parseZteGoformTelemetry(raw);
+    return parseZteGoformTelemetry(raw, this.#branch);
   }
 
   /** The F50 family leaves `network_information` incomplete beside other keys, so it is asked for alone; its fields may come unwrapped. */
@@ -1236,7 +1455,7 @@ class ZteGoformSession implements DriverSessionHandle {
     this.#guard();
     const raw = await getCmd(this.#http, NEIGHBOUR_KEYS, true, this.#at);
     const serving = textOf(raw["ngbr_cell_info"]) === null ? {} : await getCmd(this.#http, SERVING_KEYS, true, this.#at).catch(() => ({}));
-    const list = parseZteNeighbours({ ...serving, ...raw });
+    const list = parseZteNeighbours({ ...serving, ...raw }, this.#branch);
     if (list === null) throw new SectionUnavailableError("The nearby-cell list", null);
     return list;
   }
@@ -1245,7 +1464,11 @@ class ZteGoformSession implements DriverSessionHandle {
    * `nsa: false` leaves the NSA keys out: a router lists the bands it has there once its lock is off,
    * so after a release a list cannot be told from a lock that stayed, and must not be called one.
    */
-  async lockState({ nsa = true }: { nsa?: boolean } = {}): Promise<DriverLockState> {
+  async lockState(options: { nsa?: boolean } = {}): Promise<DriverLockState> {
+    return this.#locksOf(await this.#lockValues(options));
+  }
+
+  async #lockValues({ nsa = true }: { nsa?: boolean } = {}): Promise<Record<string, unknown>> {
     this.#guard();
     let raw = await getCmd(this.#http, LOCK_KEYS, true, this.#at);
     if (nsa && this.#at.variant === "goform" && this.#branch <= 3) raw = { ...raw, ...(await getCmd(this.#http, NSA_LOCK_KEYS, true, this.#at).catch(() => ({}))) };
@@ -1254,17 +1477,121 @@ class ZteGoformSession implements DriverSessionHandle {
     // The name the mode reads back by tells which names this firmware writes (a band lock and an unlock read it first)
     const current = (textOf(raw["net_select"]) ?? textOf(raw["BearerPreference"]))?.toUpperCase();
     if (current !== undefined) this.#fourGModes = current === "NETWORK_AUTO";
-    return parseZteLockState(raw, this.#branch);
+    return raw;
+  }
+
+  #locksOf(raw: Record<string, unknown>): DriverLockState {
+    if (this.#branch === 4 && zteLteNotation(textOf(raw["lte_band_lock"]) ?? "") === "list") this.#lteList = true;
+    return parseZteLockState(raw, this.#branch, { ...this.#marks, lteList: this.#lteList });
   }
 
   /**
-   * One write: a fresh `RD`, then the form with its `AD` (on the `reqproc` firmware a fresh token,
-   * then the form with it as `CSRFToken`); the router must answer `success`.
+   * One write, sent once: a fresh `RD`, then the form with its `AD` (on the `reqproc` firmware a fresh
+   * token, then the form with it as `CSRFToken`); the router must answer `success`. For a setting that
+   * can be read back, `#write` is the one to call.
    */
-  async #post(check: WriteCheck | null, goformId: string, fields: Form, prepared?: [string, string]): Promise<void> {
-    const answer = await this.#send(check, goformId, fields, prepared);
+  async #post(check: WriteCheck | null, goformId: string, fields: Form, allowed?: () => boolean): Promise<void> {
+    const answer = await this.#send(check, goformId, fields, allowed);
     if (!accepted(answer)) throw new CpeApiError(answerCode(answer), `${goformId} refused`);
   }
+
+  /**
+   * A write of a setting `probe` reads back. A router whose page does not show how it signs answers a
+   * wrong signature with the same `failure` as a refused value. So while the digest is not settled, a
+   * write refused that way, with the setting still as it was, goes out once more signed with the other
+   * digest. The digest of a write the router accepted is kept for the session (its logout too), for the
+   * sessions after it and for this model; nothing else proves one. Where the setting reads otherwise
+   * after a refusal no second request goes out and the caller judges what it reads, except for the
+   * connection, which comes and goes by itself: there the refusal stands. Where the setting cannot be
+   * read the write is sent once. `allowed` is asked
+   * right before a request goes out: `false` (returned) means the write was withdrawn.
+   */
+  async #write(check: WriteCheck, goformId: string, fields: Form, probe: () => Promise<string | null>, allowed?: () => boolean): Promise<boolean> {
+    try {
+      this.#recallDigest(check);
+      const before = this.#digestSettled ? null : await probe().catch(() => null);
+      if (before === null) await this.#post(check, goformId, fields, allowed);
+      else await this.#writeSigned(check, goformId, fields, () => probe().catch(() => null), before, allowed);
+      return true;
+    } catch (err) {
+      const reason = err instanceof WriteEnded ? err.reason : err;
+      if (reason instanceof WriteWithdrawn) return false;
+      throw reason;
+    }
+  }
+
+  async #writeSigned(check: WriteCheck, goformId: string, fields: Form, read: () => Promise<string | null>, before: string, allowed?: () => boolean): Promise<void> {
+    const first: ZteDigest = this.#hash === "md5" ? "md5" : "sha256";
+    const answered = new Set<ZteDigest>();
+    let moved = false;
+    const forms = ([first, first === "md5" ? "sha256" : "md5"] as const).map((digest) => ({
+      name: digest,
+      send: async (): Promise<void> => {
+        this.#hash = digest;
+        try {
+          await this.#post(check, goformId, fields, allowed);
+        } catch (err) {
+          // Only this answer can mean a wrong signature; after anything else a second request would be a retry
+          throw err instanceof CpeApiError && err.code === "failure" ? err : new WriteEnded(err);
+        }
+        answered.add(digest);
+      },
+      // The router took this request. Whether the setting reads as asked is the caller's to judge
+      took: (): boolean => answered.has(digest),
+    }));
+    const noted = check.forms?.length ?? 0;
+    try {
+      const result = await sendInForms<string, ZteDigest>({ endpoint: recorded(goformId), check, forms, read, unchanged: (state) => state === before, unclear: (state) => (moved = !answered.has(this.#hash as ZteDigest) && state !== before), restore: null });
+      // What proves a digest is the router's answer, not the setting: a request it accepted that left the
+      // setting as it was (the write asked for what was there already) took all the same
+      const last = check.forms?.at(-1);
+      if (result.took && answered.has(result.form) && last && check.forms && check.forms.length > noted && last.form === result.form && last.result === "unknown") last.result = "applied";
+      // Taken at the first try, as on every router whose digest was known: nothing was tried that a record need name
+      if (check.forms?.length === noted + 1 && check.forms[noted]?.result === "applied") check.forms.pop();
+      if (check.forms?.length === 0) delete check.forms;
+    } catch (err) {
+      if (!moved || !(err instanceof CpeApiError) || goformId === "CONNECT_NETWORK" || goformId === "DISCONNECT_NETWORK") throw err;
+      this.#refusedButMoved = true;
+    } finally {
+      if (!this.#digestSettled) this.#hash = first;
+    }
+  }
+
+  /** While the digest is not settled, a session starts with the one this model took the last time. */
+  #recallDigest(check: WriteCheck | null): void {
+    if (check === null || this.#digestSettled || this.#digestRecalled || this.#hash === "csrf") return;
+    this.#digestRecalled = true;
+    this.#hash = formsInOrder(check, "signature", ([this.#hash, this.#hash === "md5" ? "sha256" : "md5"] as const).map((name) => ({ name })))[0]?.name ?? this.#hash;
+  }
+
+  /** The router took a write signed with this digest: no other is tried on it any more. */
+  #settleDigest(check: WriteCheck | null): void {
+    if (this.#digestSettled || this.#hash === "csrf") return;
+    this.#digestSettled = true;
+    pageDigest = { key: digestKey(this.#http, this.#version), digest: this.#hash, retryAt: null };
+    if (check) tookForm(check, "signature")(this.#hash);
+  }
+
+  /** The named values as one text, to see whether a write changed them; `null` where none has a value. */
+  #valuesOf(...keys: string[]): () => Promise<string | null> {
+    return async () => {
+      const raw = await getCmd(this.#http, keys, true, this.#at);
+      const values = keys.map((key) => textOf(raw[key]));
+      return values.every((value) => value === null) ? null : JSON.stringify(values);
+    };
+  }
+
+  /** The locks as one text (`#valuesOf`). */
+  readonly #locksRead = async (): Promise<string | null> => {
+    const locks = await this.lockState();
+    return Object.values(locks).every((value) => value === null) ? null : JSON.stringify(locks);
+  };
+
+  /** Whether the connection is up, as text: `ppp_status` moves through states of its own on the way. */
+  readonly #connectionRead = async (): Promise<string | null> => {
+    const connected = connectedOf((await getCmd(this.#http, ["ppp_status"], true, this.#at))["ppp_status"]);
+    return connected === null ? null : String(connected);
+  };
 
   async #signature(goformId: string): Promise<[string, string]> {
     this.#guard();
@@ -1275,10 +1602,284 @@ class ZteGoformSession implements DriverSessionHandle {
   }
 
   /** The same write, handing back what the router answered (a PIN the card refuses is an answer, not an error). */
-  async #send(check: WriteCheck | null, goformId: string, fields: Form, prepared?: [string, string]): Promise<unknown> {
-    const signature = prepared ?? await this.#signature(goformId);
-    if (check) noteSent(check, FAMILY, goformId, goformId === "DEVELOPER_OPTION_LOGIN");
-    return (await setCmd(this.#http, [["isTest", "false"], ["goformId", goformId], ...fields, signature], this.#at))["result"];
+  async #send(check: WriteCheck | null, goformId: string, fields: Form, allowed?: () => boolean): Promise<unknown> {
+    this.#recallDigest(check);
+    const signature = await this.#signature(goformId);
+    if (allowed?.() === false) throw new WriteWithdrawn();
+    const developer = goformId === "DEVELOPER_OPTION_LOGIN";
+    if (check) noteSent(check, FAMILY, goformId, developer);
+    const result = (await setCmd(this.#http, [["isTest", "false"], ["goformId", goformId], ...fields, signature], this.#at))["result"];
+    // One source has the developer login unsigned: that a router takes it says nothing of the digest
+    if (!developer && accepted(result)) this.#settleDigest(check);
+    return result;
+  }
+
+  /**
+   * A write with more than one written form on record: `sendInForms`, starting with the form this model
+   * took the last time. One form alone is sent as every write is, without a read-back of its own. Where
+   * the router accepted a form that never showed and refused the others, the write counts as accepted
+   * and not seen, a mismatch rather than a refusal: the setting may still follow.
+   */
+  async #inForms<S, N extends string>(check: WriteCheck, kind: string, run: ZteFormsRun<S, N>): Promise<FormsResult<S, N>> {
+    const [only, second] = run.forms;
+    if (!only) throw new Error("A write needs at least one written form");
+    if (!second) {
+      await only.send();
+      return { took: null, form: null, state: null };
+    }
+    let sent = only.name;
+    let shows: (state: S) => boolean = only.took;
+    let answered = false;
+    let refused = false;
+    // The last reading as a whole, and the one the form under way found: what an earlier form left is not its doing
+    let seen: string | null = null;
+    let found: string | null = null;
+    let changedBy: N | null = null;
+    let accepted: S | null = null;
+    let last: S | null = null;
+    const { restore } = run;
+    const remember = tookForm(check, kind);
+    const forms = run.forms.map((form) => ({
+      name: form.name,
+      endpoint: recorded(form.goformId),
+      send: async (): Promise<void> => {
+        sent = form.name;
+        shows = form.took;
+        answered = refused = this.#refusedButMoved = false;
+        found = seen;
+        try {
+          await form.send();
+          if (this.#refusedButMoved) throw new CpeApiError("failure", `${form.goformId} refused`);
+        } catch (err) {
+          refused = err instanceof CpeApiError;
+          // A refusal as the router gave it: this run says itself what was tried
+          throw err instanceof CpeApiError ? new CpeApiError(err.code, `${form.goformId} refused`) : err;
+        }
+        answered = true;
+      },
+      took: (state: S): boolean => form.took(state) && (answered || JSON.stringify(state) !== found),
+    }));
+    const result = sendInForms<S, N>({
+      endpoint: recorded(only.goformId),
+      check,
+      forms: formsInOrder(check, kind, forms),
+      // What shows after a refusal is another form's doing, or nobody's here
+      onForm: (name) => {
+        if (answered) remember(name);
+      },
+      // Counted from the login: another run of the same session has had its share
+      withinMs: FORMS_WITHIN_MS - (Date.now() - this.#since),
+      read: async () => {
+        let state = await run.read().catch(() => null);
+        for (let n = 1; run.pause && !refused && n < FORM_READS && (state === null || !shows(state)); n += 1) {
+          await run.pause();
+          state = await run.read().catch(() => null);
+        }
+        if (state !== null) seen = JSON.stringify((last = state));
+        if (answered) accepted = state;
+        if (state !== null && !run.unchanged(state)) changedBy ??= sent;
+        return state;
+      },
+      unchanged: run.unchanged,
+      unclear: (state) => answered && run.silent(state),
+      restore:
+        restore === null
+          ? null
+          : async () => {
+              shows = run.unchanged;
+              refused = false;
+              if (last !== null) await restore(changedBy ?? sent, last);
+            },
+    });
+    return await result.catch((err: unknown): FormsResult<S, N> => {
+      if (accepted === null || !(err instanceof CpeApiError)) throw err;
+      return { took: false, form: null, state: accepted };
+    });
+  }
+
+  readonly #lockPause = (): Promise<void> => this.#http.sleep(FORM_READ_PAUSE_MS);
+
+  /** The LTE band forms to try on this router, given its lock as it reads now. */
+  #lteForms(text: string, bands: ReadonlyArray<number> | "all"): ZteLteForm[] {
+    if (this.#at.variant === "reqproc") return [];
+    if (this.#marks.mf289f) return ["lte", "select"];
+    if (this.#marks.pocket4g) return ["network", "select"];
+    if (this.#branch === 3) return ["select", "network"];
+    if (this.#branch !== 4) return [];
+    // The bare mask and the decimal list go to one command. What the router reads back tells which it means;
+    // digits alone do not. Several bands then go as a list first, which no mask reads like; one band could be
+    // taken for others either way, so it keeps the mask
+    const notation = this.#lteList ? "list" : zteLteNotation(text);
+    if (notation !== null) return [notation];
+    return bands === "all" ? ["mask", "list"] : bands.length > 1 ? ["list", "mask"] : ["mask"];
+  }
+
+  async #sendLteBands(check: WriteCheck, bands: number[] | "all"): Promise<void> {
+    type LteRead = { text: string; bands: number[] | "all" | null };
+    const several = this.#marks.mf289f || this.#marks.pocket4g || this.#branch === 3 || this.#branch === 4;
+    const read = async (): Promise<LteRead> => {
+      const raw = await getCmd(this.#http, ["lte_band_lock"], true, this.#at);
+      return { text: textOf(raw["lte_band_lock"]) ?? "", bands: this.#locksOf(raw).lteBands };
+    };
+    const before = several ? await read().catch(() => null) : null;
+    // A lock that cannot be read could not be read back either: the one form sent so far
+    const names = before === null || before.bands === null ? [] : this.#lteForms(before.text, bands);
+    const umts = names.includes("network") ? textOf((await getCmd(this.#http, ["wcdma_band_lock"], true, this.#at).catch(() => ({}) as Record<string, unknown>))["wcdma_band_lock"]) : null;
+    const send = async (name: ZteLteForm, wanted: number[] | "all"): Promise<void> => {
+      const form = zteLteBandFormNamed(name, wanted, umts !== null && /^0x[0-9a-f]{1,16}$/i.test(umts) ? umts : null);
+      await this.#write(check, form.goformId, form.fields, this.#locksRead);
+    };
+    if (before === null || names.length === 0) {
+      const form = zteLteBandForm(this.#branch, bands);
+      await this.#write(check, form.goformId, form.fields, this.#locksRead);
+    } else {
+      const { bands: earlier } = before;
+      // The same bands in another spelling are the same lock
+      const same = (state: LteRead): boolean => state.text === before.text || (state.bands !== null && String(state.bands) === String(earlier));
+      await this.#inForms<LteRead, ZteLteForm>(check, "lte-bands", {
+        forms: names.map((name) => ({
+          name,
+          goformId: zteLteBandFormNamed(name, bands).goformId,
+          send: () => send(name, bands),
+          took: (state) => (bands === "all" ? released(state.bands, earlier) || (name === "list" && state.text === "") : sameBands(bands, state.bands) === true),
+        })),
+        read,
+        unchanged: same,
+        // After a release, a list that stayed may be the router's own bands with no lock at all
+        silent: (state) => state.bands === null || (bands === "all" && same(state)),
+        // A release is never answered by locking again. Digits that could be a list or a mask go back as they were read
+        restore:
+          bands === "all" || earlier === null
+            ? null
+            : (name) => (this.#branch === 4 && zteLteNotation(before.text) === null ? this.#write(check, "LTE_BAND_LOCK", [["lte_band_lock", before.text]], this.#locksRead) : send(name, earlier)),
+        pause: this.#lockPause,
+      });
+    }
+    acceptedLockStep(check, "lteBands");
+  }
+
+  /**
+   * The 5G band lock; on the MC888 and MC889 in the forms on record, judged by the lists the router reads
+   * back: each kind of 5G has to hold the bands asked for, or those of them the router has for it. Hands
+   * back what of the target each kind can hold, where the two are judged apart.
+   */
+  async #sendNrBands(check: WriteCheck, bands: number[] | "all"): Promise<{ sa: number[]; nsa: number[] } | null> {
+    type NrRead = { nr: DriverLockState["nrBands"]; nsa: DriverLockState["nrBands"] };
+    const read = async (): Promise<NrRead> => {
+      const raw = await this.#lockValues();
+      return { nr: this.#locksOf(raw).nrBands, nsa: nsaLockOf(raw) };
+    };
+    const before = this.#marks.splitNr && this.#at.variant === "goform" ? await read().catch(() => null) : null;
+    if (before === null || before.nr === null) {
+      const form = zteNrBandForm(this.#branch, bands);
+      await this.#write(check, form.goformId, form.fields, this.#locksRead);
+      acceptedLockStep(check, "nrBands");
+      return null;
+    }
+    const listed = await getCmd(this.#http, NR_OFFERED_KEYS, true, this.#at).catch(() => ({}) as Record<string, unknown>);
+    const [sa, nsa] = NR_OFFERED_KEYS.map((key) => {
+      const text = textOf(listed[key]);
+      const own = text === null ? null : maskOrListToBands(text);
+      return own !== null && own.length > 0 ? own : null;
+    });
+    const wantedOf = (own: number[] | null | undefined, wanted: number[] | "all"): number[] => (wanted === "all" ? [...(own ?? ZTE_NR_ALL_BANDS)] : own ? wanted.filter((band) => own.includes(band)) : wanted);
+    const send = async (name: ZteNrForm, standalone: number[] | "all", anchored: number[] | "all"): Promise<void> => {
+      if (name !== "split") {
+        const form = zteNrBandForm(name === "merge" ? 2 : 1, standalone);
+        await this.#write(check, form.goformId, form.fields, this.#locksRead);
+        return;
+      }
+      // Both halves go out whatever the first is answered: a router may have only one of the two kinds
+      let refused: CpeApiError | null = null;
+      for (const [type, list] of [["0", wantedOf(sa, standalone)], ["1", wantedOf(nsa, anchored)]] as const) {
+        try {
+          await this.#write(check, "WAN_PERFORM_NR5G_SANSA_BAND_LOCK", [["nr5g_band_mask", bandsToList(list, ",")], ["type", type]], this.#locksRead);
+        } catch (err) {
+          if (!(err instanceof CpeApiError)) throw err;
+          refused = err;
+        }
+      }
+      if (refused) throw refused;
+    };
+    const lists = (state: NrRead): string => JSON.stringify([state.nr, state.nsa]);
+    const kinds = bands === "all" ? null : { sa: wantedOf(sa, bands), nsa: wantedOf(nsa, bands) };
+    const took = (state: NrRead): boolean => {
+      if (bands === "all" || kinds === null) return released(state.nr, before.nr, sa ?? null);
+      return nrKindTook(bands, kinds.sa, state.nr) && (state.nsa === null || nrKindTook(bands, kinds.nsa, state.nsa));
+    };
+    // An empty list takes a lock off: where the router has none of the bands for one kind, it cannot be written apart
+    const splits = wantedOf(sa, bands).length > 0 && wantedOf(nsa, bands).length > 0;
+    const names: ZteNrForm[] = [...(splits ? (["split"] as const) : []), "list", ...(this.#branch === 2 ? (["merge"] as const) : [])];
+    const { nr: earlier, nsa: anchored } = before;
+    await this.#inForms(check, "nr-bands", {
+      forms: names.map((name) => ({ name, goformId: name === "split" ? "WAN_PERFORM_NR5G_SANSA_BAND_LOCK" : zteNrBandForm(name === "merge" ? 2 : 1, bands).goformId, send: () => send(name, bands, bands), took })),
+      read,
+      unchanged: (state) => lists(state) === lists(before),
+      silent: (state) => state.nr === null || (bands === "all" && lists(state) === lists(before)),
+      restore: bands === "all" ? null : (name) => send(name, earlier, anchored ?? earlier),
+      pause: this.#lockPause,
+    });
+    acceptedLockStep(check, "nrBands");
+    return kinds;
+  }
+
+  /**
+   * The MC888's 5G cell lock: the packed form ZTE's community tools write it in (and its release here
+   * always was), then the four `Z5g_lockcell_*` fields. Judged by the saved value alone: the router
+   * moves to the cell after a restart, so "saved, not on it yet" is no failure.
+   */
+  async #sendMergedNrCell(check: WriteCheck, target: DriverCellLockTarget): Promise<void> {
+    const read = async (): Promise<NrCellPlaces> => nrCellPlacesOf(await getCmd(this.#http, LOCK_KEYS, true, this.#at));
+    const send = async (branch: ZteBranch, cell: DriverCellLockTarget): Promise<void> => {
+      const form = zteCellForm(branch, cell);
+      await this.#write(check, form.goformId, form.fields, this.#locksRead);
+    };
+    const before = await read().catch(() => null);
+    if (before === null || (before.packed === null && before.fields === null)) return await send(2, target);
+    const took = (state: NrCellPlaces): boolean => (holdsNrCell(state.packed, target) || holdsNrCell(state.fields, target)) && !otherNrCell(state, target);
+    const goformId = "NR5G_LOCK_CELL_SET";
+    const lockOf = (cell: CellLockState | null): DriverCellLockTarget | null =>
+      cell?.locked === true && cell.arfcn !== null && cell.pci !== null && cell.band !== null ? { rat: "NR", band: cell.band, arfcn: cell.arfcn, pci: cell.pci, scsKhz: spacingOf(cell.scsKhz) ?? defaultSpacing(cell.band) } : null;
+    await this.#inForms<NrCellPlaces, "packed" | "fields">(check, "nr-cell", {
+      forms: [
+        { name: "packed", goformId, send: () => send(1, target), took },
+        { name: "fields", goformId, send: () => send(2, target), took },
+      ],
+      read,
+      unchanged: (state) => JSON.stringify(state) === JSON.stringify(before),
+      silent: (state) => state.packed === null && state.fields === null,
+      // Each place that reads otherwise gets its earlier lock again. One that had none is released, and the one
+      // release on record takes both locks off: what the other place held then goes out again as well
+      restore: async (_form, now) => {
+        const places = [[1, before.packed, now.packed], [2, before.fields, now.fields]] as const;
+        const changed = places.filter(([, earlier, state]) => JSON.stringify(earlier) !== JSON.stringify(state));
+        const release = changed.some(([, earlier]) => lockOf(earlier) === null);
+        const steps: Array<() => Promise<unknown>> = release ? [() => this.#write(check, goformId, [["nr5g_cell_lock", "0,0,0,0"]], this.#locksRead)] : [];
+        for (const [branch, earlier] of release ? places : changed) {
+          const lock = lockOf(earlier);
+          if (lock) steps.push(() => send(branch, lock));
+        }
+        let refused: CpeApiError | null = null;
+        for (const step of steps) {
+          try {
+            await step();
+          } catch (err) {
+            if (!(err instanceof CpeApiError)) throw err;
+            refused = err;
+          }
+        }
+        if (refused) throw refused;
+      },
+    });
+  }
+
+  /** Values under their usual names; one that is empty is asked for under its second name as well, in a request of its own. */
+  async #eitherName(names: ReadonlyArray<readonly [string, string]>): Promise<Record<string, unknown>> {
+    const raw = await getCmd(this.#http, names.map(([key]) => key), true, this.#at);
+    const missing = this.#at.variant === "goform" ? names.filter(([key]) => textOf(raw[key]) === null) : [];
+    if (missing.length === 0) return raw;
+    const second = await getCmd(this.#http, missing.map(([, name]) => name), true, this.#at).catch(() => ({}) as Record<string, unknown>);
+    return { ...raw, ...Object.fromEntries(missing.flatMap(([key, name]) => (textOf(second[name]) === null ? [] : [[key, second[name]]]))) };
   }
 
   /** `BearerPreference` for a network mode, as this firmware names it (checked before a lock writes anything). */
@@ -1295,18 +1896,19 @@ class ZteGoformSession implements DriverSessionHandle {
     target.restore?.recheck(await this.lockState());
     const lte = target.lte === "all" ? "all" : checkLockBands("LTE", target.lte, null);
     const nr = target.nr === null || target.nr === "all" ? target.nr : checkLockBands("NR", target.nr, null);
-    if (!target.keepLte) {
-      const lteForm = zteLteBandForm(this.#branch, lte);
-      await this.#post(check, lteForm.goformId, lteForm.fields);
-      acceptedLockStep(check, "lteBands");
-    }
-    if (nr !== null) {
-      const nrForm = zteNrBandForm(this.#branch, nr);
-      await this.#post(check, nrForm.goformId, nrForm.fields);
-      acceptedLockStep(check, "nrBands");
-    }
-    if (bearer !== null) await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", bearer]]);
-    settleBandLock(check, { lte, nr, networkMode: target.networkMode }, await this.lockState({ nsa: nr !== "all" }).catch(() => null));
+    if (!target.keepLte) await this.#sendLteBands(check, lte);
+    if (nr !== null) askBeforeMore(check);
+    const kinds = nr === null ? null : await this.#sendNrBands(check, nr);
+    if (bearer !== null) askBeforeMore(check);
+    if (bearer !== null) await this.#write(check, "SET_BEARER_PREFERENCE", [["BearerPreference", bearer]], this.#valuesOf("net_select"));
+    const values = await this.#lockValues({ nsa: nr !== "all" }).catch(() => null);
+    const after = values && this.#locksOf(values);
+    const wanted: DriverBandLockTarget = { lte, nr, networkMode: target.networkMode };
+    if (!kinds || nr === null || nr === "all" || !after) return settleBandLock(check, wanted, after);
+    // Each kind of 5G against the bands it can have; the reading beside the 4G anchor is named only where it is wrong
+    const nsa = values && nsaLockOf(values);
+    const apart = nsa !== null && !nrKindTook(nr, kinds.nsa, nsa);
+    settleBandLock(check, { ...wanted, nr: nrKindTook(nr, kinds.sa, after.nrBands) && sameBands(nr, after.nrBands) !== true ? kinds.sa : nr, ...(apart ? { nrNsa: kinds.nsa } : {}) }, apart ? { ...after, nrNsaBands: nsa } : after);
   }
 
   async setCellLock(target: DriverCellLockTarget, check: WriteCheck): Promise<void> {
@@ -1314,10 +1916,16 @@ class ZteGoformSession implements DriverSessionHandle {
     const checked = checkCellLock(target);
     const form = zteCellForm(this.#branch, checked);
     await this.#ensureDeveloperMode(check);
-    await this.#post(check, form.goformId, form.fields);
+    if (checked.rat === "NR" && this.#branch === 2 && this.#at.variant === "goform") await this.#sendMergedNrCell(check, checked);
+    else await this.#write(check, form.goformId, form.fields, this.#locksRead);
+    const values = await this.#lockValues().catch(() => null);
+    const after = values && this.#locksOf(values);
     // LOCK_KEYS supplies band but not spacing for the merged form, and the F50 family's list neither.
-    const expected = checked.rat === "LTE" || this.#branch === 5 ? "pair" : this.#branch === 2 ? "band" : "tuned";
-    settleCellLock(check, checked, await this.lockState().catch(() => null), expected);
+    const merged = this.#branch === 2 && !(after?.nrCell?.locked === true && after.nrCell.scsKhz !== undefined);
+    const expected = checked.rat === "LTE" || this.#branch === 5 ? "pair" : merged ? "band" : "tuned";
+    settleCellLock(check, checked, after, expected);
+    // Its other form's place still holds another cell
+    if (values && checked.rat === "NR" && this.#branch === 2 && otherNrCell(nrCellPlacesOf(values), checked)) settleCheck(check, false);
   }
 
   async unlockAll(check: WriteCheck, restore?: DriverRestore, canResetMode = () => true): Promise<void> {
@@ -1330,33 +1938,29 @@ class ZteGoformSession implements DriverSessionHandle {
     const together = this.#branch === 4 || this.#branch === 5;
     restore?.recheck(before, together || (this.#branch === 3 && nrLocked) ? undefined : "single-radio");
     if (!cells && before.lteBands !== "all") {
-      const form = zteLteBandForm(this.#branch, "all");
-      await this.#post(check, form.goformId, form.fields);
-      acceptedLockStep(check, "lteBands");
+      await this.#sendLteBands(check, "all");
     }
     if (!cells && (before.nrBands !== "all" || Array.isArray(before.nrNsaBands))) {
-      const form = zteNrBandForm(this.#branch, "all");
-      await this.#post(check, form.goformId, form.fields);
-      acceptedLockStep(check, "nrBands");
+      askBeforeMore(check);
+      await this.#sendNrBands(check, "all");
     }
+    if (lteLocked || nrLocked) askBeforeMore(check);
     if (together) {
       if (lteLocked || nrLocked) {
-        await this.#post(check, "UNLOCK_ALL_CELL", []);
+        await this.#write(check, "UNLOCK_ALL_CELL", [], this.#locksRead);
         acceptedLockStep(check, "lteCell", "nrCell");
       }
     } else {
       // Zeros clear a cell lock, as the community's ZTE script and notes library B write it (library A
       // wrote ones; the read-back takes either as no lock)
       if (lteLocked) {
-        await this.#post(check, "LTE_LOCK_CELL_SET", [
-          ["lte_pci_lock", "0"],
-          ["lte_earfcn_lock", "0"],
-        ]);
+        await this.#write(check, "LTE_LOCK_CELL_SET", [["lte_pci_lock", "0"], ["lte_earfcn_lock", "0"]], this.#locksRead);
         acceptedLockStep(check, "lteCell");
+        if (nrLocked) askBeforeMore(check);
       }
       if (nrLocked && this.#branch === 3) {
         try {
-          await this.#post(check, "UNLOCK_ALL_CELL", []);
+          await this.#write(check, "UNLOCK_ALL_CELL", [], this.#locksRead);
           acceptedLockStep(check, "lteCell", "nrCell");
         } catch (err) {
           // Its page has no such command. A refusal fails the unlock only where a 5G cell lock is known
@@ -1364,18 +1968,16 @@ class ZteGoformSession implements DriverSessionHandle {
           if (!(err instanceof CpeApiError) || before.nrCell !== null || cells) throw err;
         }
       } else if (nrLocked) {
-        await this.#post(check, "NR5G_LOCK_CELL_SET", [["nr5g_cell_lock", "0,0,0,0"]]);
+        await this.#write(check, "NR5G_LOCK_CELL_SET", [["nr5g_cell_lock", "0,0,0,0"]], this.#locksRead);
         acceptedLockStep(check, "nrCell");
       }
     }
     // The mode goes back to automatic only when it is known to be something else
     let resetMode = false;
     if (!cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode()) {
-      // The owner may disable the independent mode change while we wait for this form.
-      const id = "SET_BEARER_PREFERENCE";
-      const signature = await this.#signature(id);
-      resetMode = canResetMode();
-      if (resetMode) await this.#post(check, id, [["BearerPreference", this.#bearer("auto")]], signature);
+      askBeforeMore(check);
+      // The owner may disable the independent mode change while we wait for this form: asked again right before it goes out
+      resetMode = await this.#write(check, "SET_BEARER_PREFERENCE", [["BearerPreference", this.#bearer("auto")]], this.#valuesOf("net_select"), canResetMode);
     }
     settleUnlock(check, await this.lockState({ nsa: false }).catch(() => null), { nr: true, mode: resetMode, cells });
   }
@@ -1389,7 +1991,7 @@ class ZteGoformSession implements DriverSessionHandle {
   readonly data: DriverDataLink = {
     enabled: () => Promise.resolve(null),
     set: async (enabled, check, wait) => {
-      await this.#post(check, enabled ? "CONNECT_NETWORK" : "DISCONNECT_NETWORK", [["notCallback", "true"]]);
+      await this.#write(check, enabled ? "CONNECT_NETWORK" : "DISCONNECT_NETWORK", [["notCallback", "true"]], this.#connectionRead);
       const after = await awaitConnection(async () => connectedOf((await getCmd(this.#http, ["ppp_status"], true, this.#at))["ppp_status"]), enabled, wait);
       settleDataSwitch(check, true, after);
     },
@@ -1435,7 +2037,13 @@ class ZteGoformSession implements DriverSessionHandle {
 
   async #cellularRead(): Promise<DriverCellularState> {
     this.#guard();
-    const raw = await getCmd(this.#http, CELLULAR_KEYS, true, this.#at);
+    let raw = await getCmd(this.#http, CELLULAR_KEYS, true, this.#at);
+    // The MC888 Pro names its data limit and its access point otherwise and answers these empty
+    if (this.#at.variant === "goform" && textOf(raw["data_volume_limit_switch"]) === null && textOf(raw["wan_apn"]) === null && textOf(raw["ipv6_wan_apn"]) === null) {
+      const names = [...LIMIT_PLAN, ...APN_PREFIXED];
+      const second = await getCmd(this.#http, names.map(([, name]) => name), true, this.#at).catch(() => ({}) as Record<string, unknown>);
+      raw = { ...raw, ...Object.fromEntries(names.flatMap(([key, name]) => (textOf(raw[key]) === null && textOf(second[name]) !== null ? [[key, second[name]]] : []))) };
+    }
     const current = textOf(raw["net_select"])?.toUpperCase();
     if (current !== undefined) this.#fourGModes = current === "NETWORK_AUTO";
     const fourG = this.#at.variant === "reqproc" || this.#fourGModes;
@@ -1479,7 +2087,7 @@ class ZteGoformSession implements DriverSessionHandle {
     const fourG = this.#at.variant === "reqproc" || this.#fourGModes;
     const name = fourG ? BEARER_REQPROC[mode as DriverNetworkMode] : ZTE_MODE_NAMES[mode];
     if (name === undefined) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
-    await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", name]]);
+    await this.#write(check, "SET_BEARER_PREFERENCE", [["BearerPreference", name]], this.#valuesOf("net_select"));
     const after = await getCmd(this.#http, ["net_select"], true, this.#at).catch(() => null);
     const read = after === null || textOf(after["net_select"]) === null ? null : zteModeOf(after["net_select"]);
     settleCheck(check, after === null || textOf(after["net_select"]) === null ? null : read === mode);
@@ -1488,27 +2096,48 @@ class ZteGoformSession implements DriverSessionHandle {
   async #setSimSlot(slot: SimSlotRef, check: WriteCheck): Promise<void> {
     const number = zteSlotNumber(slot);
     if (number === null) throw new CpeControlValidationError("This router has a card slot and two built-in cards: no such SIM slot");
-    await this.#post(check, "SET_SIM_SLOT", [
-      ["sim_slot", number],
-      ["notCallback", "true"],
-    ]);
+    await this.#write(check, "SET_SIM_SLOT", [["sim_slot", number], ["notCallback", "true"]], this.#valuesOf("sim_slot"));
     const after = await getCmd(this.#http, ["sim_slot"], true, this.#at).catch(() => null);
     const read = after === null ? null : textOf(after["sim_slot"]);
     settleCheck(check, read === null ? null : read === number);
   }
 
-  /** The dial mode travels with the roaming switch in one form, so it is read first and sent back as it is. */
+  /**
+   * The dial mode travels with the roaming switch in one form, so it is read first and sent back as it
+   * is. The switch is `roam_setting_option`, on the MC888 Pro's page `dial_roam_setting_option`: the
+   * name the router has a value for goes first.
+   */
   async #setRoaming(enabled: boolean, check: WriteCheck): Promise<void> {
     this.#guard();
-    const dial = textOf((await getCmd(this.#http, ["ConnectionMode"], false, this.#at))["connectionMode"]);
+    type RoamRead = { dial: string | null; roaming: boolean | null };
+    const read = async (): Promise<RoamRead> => {
+      const raw = await getCmd(this.#http, ["ConnectionMode"], false, this.#at);
+      return { dial: textOf(raw["connectionMode"]), roaming: onOffOf(raw["autoConnectWhenRoaming"]) };
+    };
+    const before = await read();
+    const { dial, roaming } = before;
     if (dial === null || !/^[a-z_]{1,24}$/.test(dial)) throw new CpeControlValidationError("The router's dial mode could not be read, and the roaming switch is written together with it: nothing was sent");
-    await this.#post(check, "SET_CONNECTION_MODE", [
-      ["ConnectionMode", dial],
-      ["roam_setting_option", enabled ? "on" : "off"],
-    ]);
-    const after = await getCmd(this.#http, ["ConnectionMode"], false, this.#at).catch(() => null);
-    const read = after === null ? null : onOffOf(after["autoConnectWhenRoaming"]);
-    settleCheck(check, read === null ? null : read === enabled);
+    const names = { plain: "roam_setting_option", dial: "dial_roam_setting_option" } as const;
+    type RoamForm = keyof typeof names;
+    const send = (name: RoamForm, on: boolean): Promise<boolean> =>
+      this.#write(check, "SET_CONNECTION_MODE", [["ConnectionMode", dial], [names[name], on ? "on" : "off"]], async () => {
+        const now = await read();
+        return now.roaming === null ? null : JSON.stringify(now);
+      });
+    let order: RoamForm[] = ["plain"];
+    if (this.#at.variant === "goform" && roaming !== null) {
+      const own = await getCmd(this.#http, Object.values(names), true, this.#at).catch(() => ({}) as Record<string, unknown>);
+      order = textOf(own[names.plain]) === null && textOf(own[names.dial]) !== null ? ["dial", "plain"] : ["plain", "dial"];
+    }
+    await this.#inForms<RoamRead, RoamForm>(check, "roaming", {
+      forms: order.map((name) => ({ name, goformId: "SET_CONNECTION_MODE", send: () => send(name, enabled), took: (state) => state.roaming === enabled })),
+      read,
+      unchanged: (state) => state.dial === dial && state.roaming === roaming,
+      silent: (state) => state.roaming === null,
+      restore: roaming === null ? null : (name) => send(name, roaming),
+    });
+    const after = await read().catch(() => null);
+    settleCheck(check, after === null || after.roaming === null ? null : after.roaming === enabled);
   }
 
   /**
@@ -1525,12 +2154,13 @@ class ZteGoformSession implements DriverSessionHandle {
     if (status !== "ppp_connected" && status !== "ppp_connecting") return await run();
     const pppStatus = async (): Promise<boolean | null> => connectedOf((await getCmd(this.#http, ["ppp_status"], true, this.#at))["ppp_status"]);
     const connect = this.#http.owe(async () => {
-      await this.#post(check, "CONNECT_NETWORK", [["notCallback", "true"]]);
+      await this.#write(check, "CONNECT_NETWORK", [["notCallback", "true"]], this.#connectionRead);
     });
     let result: T;
     try {
-      await this.#post(check, "DISCONNECT_NETWORK", [["notCallback", "true"]]);
+      await this.#write(check, "DISCONNECT_NETWORK", [["notCallback", "true"]], this.#connectionRead);
       await awaitConnection(pppStatus, false, wait);
+      askBeforeMore(check);
       result = await run();
     } catch (err: unknown) {
       await connect().catch(() => undefined);
@@ -1567,7 +2197,7 @@ class ZteGoformSession implements DriverSessionHandle {
       const mode = textOf(state["net_select"]);
       if (mode === null || !/^[A-Za-z0-9_]{1,32}$/.test(mode)) throw new CpeControlValidationError("The router's network mode could not be read, and automatic selection is written together with it: nothing was sent");
       await this.#whileDisconnected(check, wait, async () => {
-        await this.#post(check, "SET_BEARER_PREFERENCE", [["BearerPreference", mode]]);
+        await this.#write(check, "SET_BEARER_PREFERENCE", [["BearerPreference", mode]], this.#valuesOf("net_select_mode", "m_netselect_save"));
       });
       const after = await getCmd(this.#http, ["net_select_mode", "m_netselect_save"], true, this.#at).catch(() => null);
       const kept = after === null ? null : (textOf(after["net_select_mode"]) ?? textOf(after["m_netselect_save"]));
@@ -1580,11 +2210,8 @@ class ZteGoformSession implements DriverSessionHandle {
     // The page's form takes these three technologies and no other
     if (row.act !== "0" && row.act !== "2" && row.act !== "7") throw new CpeControlValidationError("This router's page registers by hand on 2G, 3G and 4G networks only");
     const took = await this.#whileDisconnected(check, wait, async () => {
-      await this.#post(check, "SET_NETWORK", [
-        ["NetworkNumber", row.choice.plmn],
-        ["Rat", row.act],
-        ["nSubrat", row.subrat],
-      ]);
+      const fields: Form = [["NetworkNumber", row.choice.plmn], ["Rat", row.act], ["nSubrat", row.subrat]];
+      await this.#write(check, "SET_NETWORK", fields, this.#valuesOf("m_netselect_result", "net_select_mode", "m_netselect_save"));
       return await awaitOperatorStep(
         async () => (await getCmd(this.#http, ["m_netselect_result"], false, this.#at))["m_netselect_result"],
         (result) => (result === "manual_success" ? true : result === "manual_fail" ? false : null),
@@ -1595,50 +2222,96 @@ class ZteGoformSession implements DriverSessionHandle {
     settleCheck(check, took);
   }
 
+  /** The access point as the router keeps it, by what stays readable while the connection is down. */
+  async #apnRead(): Promise<ApnRead> {
+    const raw = { ...(await getCmd(this.#http, ZTE_APN_PROFILE_KEYS, true, this.#at)), ...(await this.#eitherName([["Current_index", "apn_Current_index"]])), ...(await getCmd(this.#http, ["apn_mode"], true, this.#at)) };
+    const own = ZTE_APN_PROFILE_KEYS.map((key) => (longTextOf(raw[key], 1024) ?? "").split("($)")).find(([name]) => name?.trim() === FENGSUI_APN_PROFILE);
+    const saved = own?.[1]?.trim() || null;
+    const profiles = zteApnProfiles(raw);
+    const mode = textOf(raw["apn_mode"])?.toLowerCase() ?? null;
+    const index = textOf(raw["Current_index"]);
+    const ownInUse = mode === "manual" && index !== null && profiles.some((profile) => profile.name === FENGSUI_APN_PROFILE && String(profile.index) === index);
+    return { mode, index, profiles, saved, ownInUse };
+  }
+
   /**
-   * `APN_PROC_EX`. Automatic is one form. An access point set by hand is the page's two: `save` (into
-   * FengSui's own profile, added after the router's profiles the first time and overwritten from then
-   * on), then `set_default`. No other profile is changed.
+   * One change of the access point, with the connection down: the forms in turn, each read back, and
+   * the earlier access point made the default again when none took. The one reconnect follows from
+   * `#whileDisconnected` whatever happened here.
+   */
+  async #apnForms(check: WriteCheck, kind: "apn-auto" | "apn-manual", wait: DriverWait, before: ApnRead, forms: ReadonlyArray<{ name: ApnForm; posts: ReadonlyArray<Form> }>, took: (state: ApnRead) => boolean): Promise<void> {
+    const probe = async (): Promise<string | null> => {
+      const now = await this.#apnRead();
+      return now.mode === null ? null : JSON.stringify(now);
+    };
+    const send = async (posts: ReadonlyArray<Form>): Promise<void> => {
+      for (const fields of posts) await this.#write(check, "APN_PROC_EX", fields, probe);
+    };
+    const earlier = before.profiles.find((profile) => String(profile.index) === before.index);
+    const back = (name: ApnForm): Form | null => {
+      if (before.mode === "auto") return [["apn_mode", "auto"]];
+      return before.mode === "manual" && earlier?.pdpType != null ? apnForm(name === "prefixed" ? "prefixed" : "plain", apnDefault("manual", earlier.pdpType, String(earlier.index))) : null;
+    };
+    await this.#whileDisconnected(check, wait, async () => {
+      await this.#inForms<ApnRead, ApnForm>(check, kind, {
+        forms: forms.map(({ name, posts }) => ({ name, goformId: "APN_PROC_EX", send: () => send(posts), took })),
+        read: () => this.#apnRead(),
+        // FengSui's own profile being written is no change of the access point in use, unless it is the one in use
+        unchanged: (state) => state.mode === before.mode && state.index === before.index && (!before.ownInUse || state.saved === before.saved),
+        silent: (state) => state.mode === null || (state.profiles.length === 0 && before.profiles.length > 0),
+        // The profile in use written over is not brought back by making it the default: its credentials were never read
+        restore: back("plain") === null || (before.ownInUse && kind === "apn-manual") ? null : (name) => send([back(name) ?? []]),
+        pause: () => wait.sleep(FORM_READ_PAUSE_MS),
+      });
+    });
+  }
+
+  /**
+   * `APN_PROC_EX`. Automatic is the bare mode, then the whole form where the router did not follow it.
+   * An access point set by hand is the page's two requests: `save` (into FengSui's own profile, added
+   * after the router's profiles the first time and overwritten from then on), then `set_default`. No
+   * other profile is changed. Each goes out with the usual field names, then with the MC888 Pro's.
    */
   async #setApn(choice: ApnChoice, check: WriteCheck, wait: DriverWait): Promise<void> {
     this.#guard();
+    const prefixes: ReadonlyArray<"plain" | "prefixed"> = this.#at.variant === "goform" ? ["plain", "prefixed"] : ["plain"];
     if (choice.mode === "auto") {
-      await this.#whileDisconnected(check, wait, async () => {
-        await this.#post(check, "APN_PROC_EX", [["apn_mode", "auto"]]);
-      });
+      const before = await this.#apnRead();
+      const current = before.profiles.find((profile) => String(profile.index) === before.index);
+      const whole = current?.pdpType == null || this.#at.variant !== "goform" ? [] : prefixes.map((name) => ({ name, posts: [apnForm(name, apnDefault("auto", current.pdpType ?? "", String(current.index)))] }));
+      await this.#apnForms(check, "apn-auto", wait, before, [{ name: "bare", posts: [[["apn_mode", "auto"]]] }, ...whole], (state) => state.mode === "auto");
       const after = await getCmd(this.#http, ["apn_mode"], true, this.#at).catch(() => null);
       const mode = after === null ? null : textOf(after["apn_mode"]);
       settleCheck(check, mode === null ? null : mode.toLowerCase() === "auto");
       return;
     }
-    const listed = await getCmd(this.#http, [...ZTE_APN_PROFILE_KEYS, "apn_num_preset"], true, this.#at);
-    const profiles = zteApnProfiles(listed);
+    const room = countValue((await getCmd(this.#http, ["apn_num_preset"], true, this.#at))["apn_num_preset"], 20) || 10;
+    const before = await this.#apnRead();
+    const { profiles } = before;
     // A list that reads empty is not known to be empty: its first place is the profile the router came with
     if (profiles.length === 0) throw new CpeControlValidationError("The router's list of access points could not be read: nothing was sent");
     const own = profiles.find((profile) => profile.name === FENGSUI_APN_PROFILE);
-    const room = countValue(listed["apn_num_preset"], 20) || 10;
     if (!own && profiles.length >= room) throw new CpeControlValidationError("The router's list of access points is full: delete one on the router's own page first");
     const index = String(own ? own.index : profiles.length);
     const pdp = ztePdpName(choice.ipType);
-    await this.#whileDisconnected(check, wait, async () => {
-      await this.#post(check, "APN_PROC_EX", [["apn_action", "save"], ["apn_mode", "manual"], ["profile_name", FENGSUI_APN_PROFILE], ["wan_dial", "*99#"], ["pdp_type", pdp], ["pdp_select", "auto"], ["index", index], ...zteApnFields(choice)]);
-      await this.#defaultApn(check, pdp, index);
-    });
-    const after = await getCmd(this.#http, ["apn_mode", "wan_apn", "ipv6_wan_apn", "Current_index"], true, this.#at).catch(() => null);
+    const save: Form = [["apn_action", "save"], ["apn_mode", "manual"], ["profile_name", FENGSUI_APN_PROFILE], ["wan_dial", "*99#"], ["pdp_type", pdp], ["pdp_select", "auto"], ["index", index], ...zteApnFields(choice)];
+    await this.#apnForms(
+      check,
+      "apn-manual",
+      wait,
+      before,
+      prefixes.map((name) => ({ name, posts: [apnForm(name, save), apnForm(name, apnDefault("manual", pdp, index))] })),
+      (state) => {
+        // The name in use may stay empty until the connection is back: the saved profile is what tells now
+        const kept = state.profiles.some((profile) => profile.name === FENGSUI_APN_PROFILE);
+        return state.mode === "manual" && (state.index === null || state.index === index) && kept && (choice.ipType === "ipv6" || state.saved === choice.apn);
+      }
+    );
+    const after = await this.#eitherName([["apn_mode", "apn_mode"], ...APN_PREFIXED.filter(([key]) => ["wan_apn", "ipv6_wan_apn", "Current_index"].includes(key))]).catch(() => null);
     const mode = after === null ? null : textOf(after["apn_mode"]);
     const name = after === null ? null : textOf(after[choice.ipType === "ipv6" ? "ipv6_wan_apn" : "wan_apn"]);
     const current = after === null ? null : textOf(after["Current_index"]);
     settleCheck(check, mode === null || name === null ? null : mode.toLowerCase() === "manual" && name === choice.apn && (current === null || current === index));
-  }
-
-  async #defaultApn(check: WriteCheck, pdp: string, index: string): Promise<void> {
-    await this.#post(check, "APN_PROC_EX", [
-      ["apn_mode", "manual"],
-      ["apn_action", "set_default"],
-      ["set_default_flag", "1"],
-      ["pdp_type", pdp],
-      ["index", index],
-    ]);
   }
 
   /** Back to automatic, or to the profile that was the default before (made the default again; its contents were never touched). */
@@ -1646,13 +2319,13 @@ class ZteGoformSession implements DriverSessionHandle {
     if (restore.mode === "auto") return await this.#setApn({ mode: "auto" }, check, wait);
     if (restore.mode !== "profile") throw new CpeControlValidationError("This router keeps its access points as profiles: there is no such one to go back to");
     this.#guard();
-    const profile = zteApnProfiles(await getCmd(this.#http, ZTE_APN_PROFILE_KEYS, true, this.#at)).find((found) => String(found.index) === restore.id);
+    const before = await this.#apnRead();
+    const profile = before.profiles.find((found) => String(found.index) === restore.id);
     if (!profile || profile.pdpType === null || profile.name === FENGSUI_APN_PROFILE) throw new CpeControlValidationError("The access point profile that was in use is no longer on the router: nothing was sent");
-    const pdp = profile.pdpType;
-    await this.#whileDisconnected(check, wait, async () => {
-      await this.#defaultApn(check, pdp, restore.id);
-    });
-    const after = await getCmd(this.#http, ["apn_mode", "Current_index"], true, this.#at).catch(() => null);
+    const fields = apnDefault("manual", profile.pdpType, restore.id);
+    const names: ReadonlyArray<"plain" | "prefixed"> = this.#at.variant === "goform" ? ["plain", "prefixed"] : ["plain"];
+    await this.#apnForms(check, "apn-manual", wait, before, names.map((name) => ({ name, posts: [apnForm(name, fields)] })), (state) => state.mode === "manual" && state.index === restore.id);
+    const after = await this.#eitherName([["apn_mode", "apn_mode"], ["Current_index", "apn_Current_index"]]).catch(() => null);
     const current = after === null ? null : textOf(after["Current_index"]);
     settleCheck(check, current === null ? null : current === restore.id && textOf(after?.["apn_mode"])?.toLowerCase() === "manual");
   }
@@ -1677,23 +2350,87 @@ class ZteGoformSession implements DriverSessionHandle {
     });
   }
 
-  /** The limit by traffic (`data_volume_limit_unit=data`): the size in megabytes, and the share at which the router warns. */
+  async #limitRead(): Promise<LimitRead> {
+    const names = Object.entries(LIMIT_FIELDS) as Array<[LimitField, readonly [string, string]]>;
+    const usual = await getCmd(this.#http, names.map(([, [name]]) => name), true, this.#at);
+    const goform = this.#at.variant === "goform";
+    const flux: Record<string, unknown> = goform ? await getCmd(this.#http, [...names.map(([, [, name]]) => name), LIMIT_DISCONNECT], true, this.#at).catch(() => ({})) : {};
+    // A field goes by the name that has a value; one without any by the switch's spelling
+    const prefixed = textOf(usual[LIMIT_FIELDS.switch[0]]) === null && textOf(flux[LIMIT_FIELDS.switch[1]]) !== null;
+    const fields = Object.fromEntries(
+      names.map(([field, [name, other]]) => {
+        const value = textOf(usual[name]);
+        const second = textOf(flux[other]);
+        return [field, value === null && (second !== null || prefixed) ? { name: other, value: second } : { name, value }];
+      })
+    ) as LimitRead["fields"];
+    const on = fields.switch.value;
+    const plan = zteDataPlan((key) => {
+      const field = names.find(([, [name]]) => name === key)?.[0];
+      return field === undefined ? null : fields[field].value;
+    });
+    return { fields, disconnect: textOf(flux[LIMIT_DISCONNECT]), plan: { enabled: on === null ? null : on === "1", bytes: plan ? Number(plan.limitBytes) : null } };
+  }
+
+  /**
+   * The limit by traffic (`data_volume_limit_unit=data`): the size in megabytes, and the share at which
+   * the router warns. `whole` is the page's six fields, which the MC7010 takes all together or not at
+   * all: the monthly reset goes back as it reads. `short` is the fields that change alone, the only form
+   * where the router does not report the six.
+   */
   async #setDataLimit(limit: DataLimitSetting, check: WriteCheck): Promise<void> {
-    const fields: Form = [["data_volume_limit_switch", limit.enabled ? "1" : "0"]];
+    type LimitForm = "whole" | "short";
+    const before = await this.#limitRead().catch(() => null);
+    const nameOf = (field: LimitField): string => before?.fields[field].name ?? LIMIT_FIELDS[field][0];
+    const valueOf = (field: LimitField): string | null => before?.fields[field].value ?? null;
+    const wanted: Partial<Record<LimitField, string>> = { switch: limit.enabled ? "1" : "0" };
     if (limit.enabled) {
       if (limit.bytes === null) throw new CpeControlValidationError("Turning the data limit on needs its size");
-      let percent = limit.alertPercent;
-      if (percent === null) {
-        // The form takes the warning share with the size: the one the router has is kept
-        const before = await getCmd(this.#http, ["data_volume_alert_percent"], true, this.#at).catch(() => null);
-        percent = before === null ? null : percentValue(before["data_volume_alert_percent"]);
-      }
+      // The form takes the warning share with the size: the one the router has is kept
+      const percent = limit.alertPercent ?? percentValue(valueOf("percent"));
       if (percent === null || percent < 1) throw new CpeControlValidationError("The router has no warning share set for its data limit: give alertPercent as well");
-      fields.push(["data_volume_limit_unit", "data"], ["data_volume_limit_size", zteLimitSize(limit.bytes)], ["data_volume_alert_percent", String(percent)]);
+      Object.assign(wanted, { unit: "data", size: zteLimitSize(limit.bytes), percent: String(percent) });
     }
-    await this.#post(check, "DATA_LIMIT_SETTING", fields);
-    const after = (await this.#cellularRead().catch(() => null))?.dataLimit ?? null;
-    settleCheck(check, sameDataLimit(limit, after));
+    const formOf = (name: LimitForm, values: Partial<Record<LimitField, string>>): Form | null => {
+      if (name === "short") return (Object.entries(values) as Array<[LimitField, string]>).map(([field, value]) => [nameOf(field), value]);
+      const form: Form = [];
+      for (const field of Object.keys(LIMIT_FIELDS) as LimitField[]) {
+        const value = values[field] ?? valueOf(field);
+        if (value === null || !/^[A-Za-z0-9_]{1,24}$/.test(value)) return null;
+        form.push([nameOf(field), value]);
+      }
+      return before?.disconnect == null || !/^[A-Za-z0-9_]{1,24}$/.test(before.disconnect) ? form : [...form, [LIMIT_DISCONNECT, before.disconnect]];
+    };
+    // Only a share that was asked for and reads otherwise is one that did not take
+    const sameShare = (state: LimitRead): boolean => {
+      const share = percentValue(state.fields.percent.value);
+      return !limit.enabled || limit.alertPercent === null || share === null || share === limit.alertPercent;
+    };
+    const keyOf = (state: LimitRead): string => JSON.stringify([state.fields, state.disconnect]);
+    const send = async (fields: Form): Promise<void> => {
+      await this.#write(check, "DATA_LIMIT_SETTING", fields, async () => {
+        const now = await this.#limitRead();
+        return now.plan.enabled === null ? null : keyOf(now);
+      });
+    };
+    const forms = (["whole", "short"] as const).flatMap((name) => {
+      const fields = this.#at.variant === "reqproc" && name === "whole" ? null : formOf(name, wanted);
+      return fields === null ? [] : [{ name, goformId: "DATA_LIMIT_SETTING", send: () => send(fields), took: (state: LimitRead) => sameDataLimit(limit, state.plan) === true && sameShare(state) }];
+    });
+    const earlier: Partial<Record<LimitField, string>> = {};
+    for (const field of ["switch", "unit", "size", "percent"] as const) {
+      const value = valueOf(field);
+      if (value !== null && /^[A-Za-z0-9_]{1,24}$/.test(value)) earlier[field] = value;
+    }
+    await this.#inForms<LimitRead, LimitForm>(check, "data-limit", {
+      forms,
+      read: () => this.#limitRead(),
+      unchanged: (state) => before !== null && keyOf(state) === keyOf(before),
+      silent: (state) => sameDataLimit(limit, state.plan) === null,
+      restore: earlier.switch === undefined ? null : (name) => send(formOf(name, earlier) ?? formOf("short", earlier) ?? []),
+    });
+    const after = await this.#limitRead().catch(() => null);
+    settleCheck(check, after && !sameShare(after) ? false : sameDataLimit(limit, after?.plan ?? null));
   }
 
   /**
@@ -1799,6 +2536,7 @@ class ZteGoformSession implements DriverSessionHandle {
   async #smsMarkRead(indices: ReadonlyArray<number>, check: WriteCheck): Promise<void> {
     const ids = storedIndices(indices);
     for (let i = 0; i < ids.length; i += SMS_ID_BATCH) {
+      askBeforeMore(check);
       await this.#post(check, "SET_MSG_READ", [
         ["msg_id", zteIdList(ids.slice(i, i + SMS_ID_BATCH))],
         ["tag", "0"],
@@ -1810,6 +2548,7 @@ class ZteGoformSession implements DriverSessionHandle {
   async #smsDelete(indices: ReadonlyArray<number>, check: WriteCheck): Promise<void> {
     const ids = storedIndices(indices);
     for (let i = 0; i < ids.length; i += SMS_ID_BATCH) {
+      askBeforeMore(check);
       await this.#post(check, "DELETE_SMS", [
         ["msg_id", zteIdList(ids.slice(i, i + SMS_ID_BATCH))],
         ["notCallback", "true"],
@@ -1970,7 +2709,7 @@ export const zteGoformProtocol: DriverProtocol = {
     const result = textOf(answer["result"]);
     // A page that does not show its digest: SHA-256 after a nonce login, MD5 after the older ones
     const digest = pageDigestRead ?? (method.kind === "sha256-ld" ? "sha256" : "md5");
-    if (result === "0") return new ZteGoformSession(http, version, digest, credentials.password, configJs, GOFORM, zteLoginScheme(method));
+    if (result === "0") return new ZteGoformSession(http, version, digest, credentials.password, configJs, GOFORM, zteLoginScheme(method), pageDigestRead !== null);
     if (result === "4") throw alreadySignedIn();
     return await zteLoginRefusal(http, at, result, answer["result"]);
   },

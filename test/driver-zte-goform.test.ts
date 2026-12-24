@@ -40,7 +40,7 @@ describe("zte-goform: login and digests", () => {
   it("computes the login password and AD the way the router's page does", () => {
     const inner = sha256Hex(PASSWORD).toUpperCase();
     assert.equal(zteLoginPassword({ kind: "sha256-ld", ld: LD }, PASSWORD), sha256Hex(`${inner}${LD}`).toUpperCase());
-    assert.equal(zteLoginPassword({ kind: "sha256" }, PASSWORD), inner);
+    assert.equal(zteLoginPassword({ kind: "sha256" }, PASSWORD), sha256Hex(Buffer.from(PASSWORD).toString("base64")).toUpperCase());
     assert.equal(zteLoginPassword({ kind: "base64" }, PASSWORD), Buffer.from(PASSWORD).toString("base64"));
     const seed = `${VERSION.waInnerVersion}${VERSION.crVersion}`;
     assert.equal(zteActionDigest("sha256", VERSION, "RD1"), sha256Hex(`${sha256Hex(seed).toUpperCase()}RD1`).toUpperCase());
@@ -480,7 +480,9 @@ describe("zte-goform: locks", () => {
     await client.withSession((s) => s.setBandLock({ lte: [1, 3], nr: [78], networkMode: "nr_nsa" }, check));
     assert.deepEqual(state.posts.map((p) => p.goformId), ["DEVELOPER_OPTION_LOGIN", "BAND_SELECT", "WAN_PERFORM_NR5G_BAND_LOCK_MERGE", "SET_BEARER_PREFERENCE", "LOGOUT"]);
     // The developer-option login is part of the write's record, ahead of the forms it opens the way for
-    assert.deepEqual(check, { endpoints: ["zte-goform:DEVELOPER_OPTION_LOGIN", "zte-goform:BAND_SELECT", "zte-goform:WAN_PERFORM_NR5G_BAND_LOCK_MERGE", "zte-goform:SET_BEARER_PREFERENCE"], readback: "match", reason: null });
+    const { forms, ...written } = check;
+    assert.deepEqual(written, { endpoints: ["zte-goform:DEVELOPER_OPTION_LOGIN", "zte-goform:BAND_SELECT", "zte-goform:WAN_PERFORM_NR5G_SANSA_BAND_LOCK", "zte-goform:WAN_PERFORM_NR5G_BAND_LOCK", "zte-goform:WAN_PERFORM_NR5G_BAND_LOCK_MERGE", "zte-goform:SET_BEARER_PREFERENCE"], readback: "match", reason: null });
+    assert.deepEqual(forms?.map((attempt) => [attempt.form, attempt.result]), [["split", "refused"], ["list", "refused"], ["merge", "applied"]]);
   });
 
   it("locks a cell and unlocks everything, writing only what is locked", async () => {

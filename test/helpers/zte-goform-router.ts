@@ -65,6 +65,24 @@ export interface ZteRouterOptions {
   unreadCount?: string;
   /** Writes the router answers with `failure` (after checking the session and the signature). */
   refuse?: ReadonlyArray<string>;
+  /** Writes the router answers `success` and does nothing about. */
+  ignore?: ReadonlyArray<string>;
+  /** Writes that leave the router with these values instead of what they asked for. */
+  alters?: Readonly<Record<string, Record<string, string>>>;
+  /** Values the router reports from the start, beside or in place of the usual ones. */
+  values?: Readonly<Record<string, string>>;
+  /**
+   * An MC888-type firmware that also takes the 5G lock forms ZTE's community tools send (the bands apart or
+   * as one list, the cell packed). Left out: it takes its older forms alone, and a form it does not know
+   * is answered `failure` and not listed in `state.posts`.
+   */
+  publicNrForms?: boolean;
+  /** The MC888 Pro's field names: `flux_` for the data limit, `dial_` for roaming, `apn_` for the access point; the plain ones are refused. */
+  prefixedForms?: boolean;
+  /** The data limit is one form: refused unless all six of its fields are there, which the router reports from the start. */
+  wholeLimit?: boolean;
+  /** The bare `apn_mode=auto` is answered `success` and changes nothing: the whole form is needed. */
+  autoNeedsWhole?: boolean;
   /** A connection that does not follow `CONNECT_NETWORK` / `DISCONNECT_NETWORK` (it stays as it is). */
   pppSticks?: boolean;
   /** The device lists `lan_station_list` and `station_list` answer (left out: an empty value, as a firmware without them). */
@@ -106,6 +124,16 @@ export interface ZteRouterOptions {
   /** `CPE_ALLOW_PLAINTEXT_LOGIN`: the client may send the password Base64-encoded (default `false`). */
   allowPlainLogin?: boolean;
 }
+
+/** The data limit's fields as the MC888 Pro spells them (ha-zte-router-5g-monitor, its page's own form). */
+const LIMIT_PREFIXED: Readonly<Record<string, string>> = {
+  data_volume_limit_switch: "flux_data_volume_limit_switch",
+  data_volume_limit_unit: "flux_data_volume_limit_unit",
+  data_volume_limit_size: "flux_data_volume_limit_size",
+  data_volume_alert_percent: "flux_data_volume_alert_percent",
+  wan_auto_clear_flow_data_switch: "flux_auto_clear_flow_data_switch",
+  traffic_clear_date: "flux_clear_date",
+};
 
 /** An access point profile the way the goform pages store one. */
 export function zteApnProfile(name: string, apn: string, pdp = "IP", auth = "none", user = "", pass = ""): string {
@@ -164,20 +192,41 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
         ? {
             ...Object.fromEntries(opts.apn.profiles.map((profile, slot) => [`APN_configtmp${slot}`, profile])),
             apn_mode: opts.apn.mode ?? "auto",
-            Current_index: "0",
             ...(opts.apn.room === undefined ? {} : { apn_num_preset: opts.apn.room }),
           }
         : {}),
     },
   };
   /** The profile in use shows through the keys the page reads the access point from. */
+  let apnIndex = "0";
+  const currentIndex = (): string => apnIndex;
   const showApn = (): void => {
-    const fields = (state.values[`APN_configtmp${state.values["Current_index"] ?? "0"}`] ?? "").split("($)");
+    if (!opts.prefixedForms) state.values["Current_index"] = apnIndex;
+    const fields = (state.values[`APN_configtmp${apnIndex}`] ?? "").split("($)");
     const pdp = fields[7] ?? "IP";
-    Object.assign(state.values, { m_profile_name: fields[0] ?? "", pdp_type: pdp === "IP" ? "IP" : "", ipv6_pdp_type: pdp === "IP" ? "" : pdp, ppp_auth_mode: fields[4] ?? "", ppp_username: fields[5] ?? "" });
-    state.values[pdp === "IPv6" ? "ipv6_wan_apn" : "wan_apn"] = fields[1] ?? "";
+    const shown = { m_profile_name: fields[0] ?? "", pdp_type: pdp === "IP" ? "IP" : "", ipv6_pdp_type: pdp === "IP" ? "" : pdp, ppp_auth_mode: fields[4] ?? "", ppp_username: fields[5] ?? "", [pdp === "IPv6" ? "ipv6_wan_apn" : "wan_apn"]: fields[1] ?? "" };
+    if (!opts.prefixedForms) return void Object.assign(state.values, shown);
+    Object.assign(state.values, Object.fromEntries(Object.entries({ ...shown, Current_index: currentIndex() }).map(([key, value]) => [`apn_${key}`, value])));
   };
   if (opts.apn) showApn();
+  const flux = (key: string): string => (opts.prefixedForms ? (LIMIT_PREFIXED[key] ?? key) : key);
+  if (opts.wholeLimit) {
+    delete state.values["data_volume_limit_switch"];
+    Object.assign(state.values, Object.fromEntries(Object.entries({ data_volume_limit_switch: "0", data_volume_limit_unit: "data", data_volume_limit_size: "20_1024", data_volume_alert_percent: "80", wan_auto_clear_flow_data_switch: "on", traffic_clear_date: "5" }).map(([key, value]) => [flux(key), value])));
+  }
+  const ROAM_NAME = opts.prefixedForms ? "dial_roam_setting_option" : "roam_setting_option";
+  if (opts.prefixedForms && state.values["roam_setting_option"] !== undefined) {
+    state.values[ROAM_NAME] = state.values["roam_setting_option"];
+    delete state.values["roam_setting_option"];
+  }
+  Object.assign(state.values, opts.values ?? {});
+  /** One 5G list for both kinds: it shows in the two keys of their own where the router reports those. */
+  const oneNrList = (list: string): void => {
+    state.values["nr5g_band_mask"] = list;
+    for (const key of ["nr5g_sa_band_lock", "nr5g_nsa_band_lock"]) if (state.values[key] !== undefined) state.values[key] = list;
+  };
+  // `goformId`, or `goformId/field` for the form of it that carries this field
+  const named = (list: ReadonlyArray<string> | undefined, goformId: string, fields: URLSearchParams): string | undefined => list?.find((entry) => entry === goformId || (entry.startsWith(`${goformId}/`) && fields.has(entry.slice(goformId.length + 1))));
   let scanBusy = 0;
   const simPin = opts.simPin ?? "1234";
   /** A PIN write: the right PIN applies `then`, a wrong one costs an attempt (and at none left the card wants its PUK). */
@@ -249,7 +298,7 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
       if (opts.f50 && cmd === "locked_cell_info") {
         return { json: { locked_cell_info: opts.f50.cells === "none" ? "" : opts.f50.cells === "text" ? JSON.stringify(state.lockedCells) : state.lockedCells } };
       }
-      if (cmd === "ConnectionMode") return { json: signedIn(req) ? { connectionMode: ussdDial, autoConnectWhenRoaming: state.values["roam_setting_option"] ?? "" } : {} };
+      if (cmd === "ConnectionMode") return { json: signedIn(req) ? { connectionMode: ussdDial, autoConnectWhenRoaming: state.values[ROAM_NAME] ?? "" } : {} };
       if (cmd === "ussd_write_flag") return { json: { ussd_write_flag: ussdFlag } };
       if (cmd === "ussd_data_info") {
         const answer = opts.ussd && "text" in opts.ussd ? opts.ussd : null;
@@ -289,22 +338,33 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
       }
       if (!signedIn(req)) return { json: { result: "failure" } };
       if (reqproc ? fields.get("CSRFToken") !== `tok${token}` || fields.has("AD") : fields.get("AD") !== zteActionDigest(hash, version, `RD${state.rd}`)) return { json: { result: "failure" } };
+      if (zteBranch(version) === 2 && !reqproc && !opts.publicNrForms) {
+        const packedLock = goformId === "NR5G_LOCK_CELL_SET" && !/^[01](,[01]){3}$/.test(fields.get("nr5g_cell_lock") ?? "0,0,0,0");
+        if (packedLock || goformId === "WAN_PERFORM_NR5G_SANSA_BAND_LOCK" || goformId === "WAN_PERFORM_NR5G_BAND_LOCK") return { json: { result: "failure" } };
+      }
       state.posts.push({ goformId, fields });
-      if (opts.refuse?.includes(goformId)) return { json: { result: "failure" } };
+      if (named(opts.refuse, goformId, fields)) return { json: { result: "failure" } };
+      if (named(opts.ignore, goformId, fields)) return { json: { result: "success" } };
+      const altered = named(Object.keys(opts.alters ?? {}), goformId, fields);
+      if (altered !== undefined) {
+        Object.assign(state.values, opts.alters?.[altered]);
+        return { json: { result: "success" } };
+      }
       if (goformId === "LOGOUT") state.loggedIn = false;
       if (goformId === "DISCONNECT_NETWORK" && !opts.pppSticks) state.values["ppp_status"] = "ppp_disconnected";
       if (goformId === "CONNECT_NETWORK" && !opts.pppSticks) state.values["ppp_status"] = "ppp_connected";
       // Each branch's band lock lands in the key its form names (notes library A, the control table)
       if (goformId === "BAND_SELECT") state.values["lte_band_lock"] = fields.get("lte_band_mask") ?? "";
-      if (goformId === "SET_NETWORK_BAND_LOCK" || goformId === "LTE_BAND_LOCK") state.values["lte_band_lock"] = fields.get("lte_band_lock") ?? "";
-      if (goformId === "WAN_PERFORM_NR5G_BAND_LOCK_MERGE") state.values["nr5g_band_mask"] = fields.get("Z5g_lockband_no_format_mask") ?? "";
+      if (goformId === "SET_NETWORK_BAND_LOCK" || goformId === "LTE_BAND_LOCK" || goformId === "SET_LTE_BAND_LOCK") state.values["lte_band_lock"] = fields.get("lte_band_lock") ?? "";
+      if (goformId === "WAN_PERFORM_NR5G_BAND_LOCK_MERGE") oneNrList(fields.get("Z5g_lockband_no_format_mask") ?? "");
+      if (goformId === "WAN_PERFORM_NR5G_SANSA_BAND_LOCK") state.values[fields.get("type") === "1" ? "nr5g_nsa_band_lock" : "nr5g_sa_band_lock"] = fields.get("nr5g_band_mask") ?? "";
       if (goformId === "WAN_PERFORM_NR5G_BAND_LOCK") {
         const merged = fields.get("Z5g_lockband_mask");
         if (merged !== null) state.values["Z5g_lockband_mask"] = merged;
         else if (opts.writeOnlyNrMask) {
           const wanted = (fields.get("nr5g_band_mask") ?? "").split(",");
           state.values["nr5g_nsa_band_lock"] = ["1", "3", "7", "8", "28", "78"].filter((band) => wanted.includes(band)).join(",");
-        } else state.values["nr5g_band_mask"] = fields.get("nr5g_band_mask") ?? "";
+        } else oneNrList(fields.get("nr5g_band_mask") ?? "");
       }
       if (opts.f50 && goformId === "CELL_LOCK") state.lockedCells.push({ rat: fields.get("rat") ?? "", pci: fields.get("pci") ?? "", earfcn: fields.get("earfcn") ?? "" });
       if (opts.f50 && goformId === "UNLOCK_ALL_CELL") state.lockedCells = [];
@@ -329,14 +389,19 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
         if (!opts.apn) return { json: { result: "failure" } };
         const action = fields.get("apn_action");
         const index = fields.get("index") ?? "";
-        if (fields.get("apn_mode") === "auto") state.values["apn_mode"] = "auto";
+        const p = opts.prefixedForms ? "apn_" : "";
+        if (action !== null && !fields.has(`${p}pdp_type`)) return { json: { result: "failure" } };
+        if (fields.get("apn_mode") === "auto") {
+          if (action !== null || !opts.autoNeedsWhole) state.values["apn_mode"] = "auto";
+        }
         else if (action === "save") {
-          const pdp = fields.get("pdp_type") ?? "IP";
+          const pdp = fields.get(`${p}pdp_type`) ?? "IP";
           const v6 = pdp === "IPv6" ? "ipv6_" : "";
-          state.values[`APN_configtmp${index}`] = zteApnProfile(fields.get("profile_name") ?? "", fields.get(`${v6}wan_apn`) ?? "", pdp, fields.get(`${v6}ppp_auth_mode`) ?? "", fields.get(`${v6}ppp_username`) ?? "", fields.get(`${v6}ppp_passtmp`) ?? "");
+          state.values[`APN_configtmp${index}`] = zteApnProfile(fields.get("profile_name") ?? "", fields.get(`${p}${v6}wan_apn`) ?? "", pdp, fields.get(`${p}${v6}ppp_auth_mode`) ?? "", fields.get(`${v6}ppp_username`) ?? "", fields.get(`${v6}ppp_passtmp`) ?? "");
         } else if (action === "set_default") {
           if (state.values[`APN_configtmp${index}`] === undefined) return { json: { result: "failure" } };
-          Object.assign(state.values, { apn_mode: "manual", Current_index: index });
+          state.values["apn_mode"] = "manual";
+          apnIndex = index;
           showApn();
         }
       }
@@ -357,14 +422,18 @@ export function zteRouter(opts: ZteRouterOptions = {}) {
       }
       if (goformId === "SET_SIM_SLOT") state.values["sim_slot"] = fields.get("sim_slot") ?? "";
       if (goformId === "SET_CONNECTION_MODE") {
+        const roaming = fields.get(ROAM_NAME);
+        if (roaming === null) return { json: { result: "failure" } };
         ussdDial = fields.get("ConnectionMode") ?? ussdDial;
-        state.values["roam_setting_option"] = fields.get("roam_setting_option") ?? "";
+        state.values[ROAM_NAME] = roaming;
       }
       if (goformId === "ENTER_PIN") return pinWrite(fields.get("PinNumber"), () => (state.values["modem_main_state"] = "modem_init_complete"));
       if (goformId === "ENABLE_PIN") return pinWrite(fields.get("OldPinNumber"), () => (state.values["pin_status"] = "1"));
       if (goformId === "DISABLE_PIN") return pinWrite(fields.get("OldPinNumber"), () => (state.values["pin_status"] = "0"));
       if (goformId === "DATA_LIMIT_SETTING") {
-        for (const key of ["data_volume_limit_switch", "data_volume_limit_unit", "data_volume_limit_size", "data_volume_alert_percent"]) {
+        const names = Object.keys(LIMIT_PREFIXED).map(flux);
+        if (!fields.has(flux("data_volume_limit_switch")) || (opts.wholeLimit && !names.every((key) => fields.has(key)))) return { json: { result: "failure" } };
+        for (const key of names) {
           const value = fields.get(key);
           if (value !== null) state.values[key] = value;
         }

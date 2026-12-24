@@ -97,6 +97,18 @@ Thanks to [nieaowei/F50App](https://github.com/nieaowei/F50App): FengSui consult
 
 Thanks to [ossianericson/netsentinel](https://github.com/ossianericson/netsentinel): FengSui consulted the interface notes it collects when adding secondary carriers for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
 
+Thanks to [Cerix/zte-advanced-router-panel](https://github.com/Cerix/zte-advanced-router-panel): FengSui consulted the interface notes it collects when adding the 5G band lock for standalone 5G and 5G beside 4G, and the 5G cell lock written as one value for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [nazriel/zetapp](https://github.com/nazriel/zetapp): FengSui consulted the interface notes it collects when adding the MC889's 5G band lock for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [Paflis/zte-5g-ultimate-dashboard](https://github.com/Paflis/zte-5g-ultimate-dashboard): FengSui consulted the interface notes it collects when adding the 5G cell lock written as one value for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [riuzenn/zte-4g-portable-wifi-advanced-webui](https://github.com/riuzenn/zte-4g-portable-wifi-advanced-webui): FengSui consulted the interface notes it collects when adding the F30A's 4G band lock for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [ghani-cloud/WingleManager](https://github.com/ghani-cloud/WingleManager): FengSui consulted the interface notes it collects when adding the 4G band lock of ZTE's 4G sticks for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
+Thanks to [nowhere1975/f50-dashboard](https://github.com/nowhere1975/f50-dashboard): FengSui consulted the interface notes it collects when adding the login password's form where the login switch is 1 for ZTE's goform interface. FengSui contains none of its code and does not depend on it.
+
 FengSui used the zWRT band and neighbor interface records from [zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng).
 
 [CPEPanel](https://github.com/academic-cat95/CPEPanel) documents the order of the PCI and channel in the ZTE G5 series’ list of nearby 5G cells.

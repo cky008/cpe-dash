@@ -1768,3 +1768,91 @@ RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），�
 - 不带 `all_bands` 的锁、7 列辅载波、8 列邻区、`N77/` 频段、5G SA 下的 `N` 加数字和 `0x` 的 `<pci>`：没有公开记录。
 - 附近基站和辅载波的其他接口（`get_nbr_cell_info` 等）：没有公开记录。
 - 用 `net/cell-info` 补小区 ID 和 TAC：没有找到 `device/signal` 缺这两项的型号，#71 上两个接口的区域码还对不上。
+
+## 47. 中兴 goform：一项写入有几种写法时依次试（2026-12-24）
+
+本节都依据公开资料，未在真机上验证。只取接口名、字段名、取值和应答格式，没有复制代码或测试数据。
+
+**怎么试**：先读一次当前设置，再按顺序发。每种写法只发一次，发完读回，读到要的值就停，这种写法按型号记住，下次先发它。路由器拒绝、或接受了却没变化，才发下一种。改成了别的值，最后把原来的设置写回一次。发之前读不到设置的，只发原来那一种。
+
+设备报告里每次尝试的含义：
+
+- `applied`：读回来就是要的值，这台路由器认这种写法。
+- `refused`：路由器回了 `failure`。签名错、写法不认识、值不对，回的都是它，单看这一条分不出是哪种。
+- `no_effect`：路由器回了成功，设置没动。锁定类和接入点会多读两次，每次隔 1 秒。
+- `differs`：设置变了，但不是要的值。`restore` 是把原来的设置写回去的那一次。
+
+### 写入签名（第 1 行）
+
+只在网页脚本没说明用哪种哈希时才有第二次。每次都重新取 `RD`。只有回 `failure`、而且读回没变，才换另一种。第一种就成功时不记写法。
+
+| 写法 | 发什么 | 出处 | 报告里看到时 |
+| --- | --- | --- | --- |
+| `sha256` | `AD` 用 SHA-256（大写） | 上一节「写入签名用哪种哈希」列的 MC888 Pro、MC8020、F50、U30 Pro | `applied`：这台要 SHA-256。`refused` 之后 `md5` 是 `applied`：这台要 MD5 |
+| `md5` | `AD` 用 MD5（小写） | 同一条列的 MC801A、MC7010、MU5001 | `applied`：这台要 MD5。两种都 `refused`：问题多半在写法或值，不在签名 |
+
+登录、开发者选项登录、PIN、短信（发送、标为已读、删除）、USSD、搜网、重启、注销都只发一次。注销用已经确认的那种签名。
+
+### MC888、MC889 锁 5G 频段（第 11 行）
+
+读回 `nr5g_sa_band_lock`、`nr5g_nsa_band_lock` 等键。
+
+| 写法 | 发什么 | 出处 | 报告里看到时 |
+| --- | --- | --- | --- |
+| `split` | `WAN_PERFORM_NR5G_SANSA_BAND_LOCK`，`nr5g_band_mask` 是十进制列表，`type=0`（SA）、`type=1`（NSA）各发一次，只写路由器自己列出的频段 | [Cerix/zte-advanced-router-panel](https://github.com/Cerix/zte-advanced-router-panel/tree/c7358aabf628) `c7358aabf628`（MIT）、[nazriel/zetapp](https://github.com/nazriel/zetapp/tree/de32d61d208f) `de32d61d208f`（MIT，MC889，只见 `type=1`）、[papatsonis/zte-advanced-router-panel-ng](https://github.com/papatsonis/zte-advanced-router-panel-ng/tree/a4b80258cb13) `a4b80258cb13`（AGPL-3.0），都是代码 | `applied`：SA、NSA 分开锁。`refused`：两次里至少一次被拒。`no_effect`：接受了没生效 |
+| `list` | `WAN_PERFORM_NR5G_BAND_LOCK`，`nr5g_band_mask` 一个列表 | [tpoechtrager/ZTE-Web-Script](https://github.com/tpoechtrager/ZTE-Web-Script/tree/3206010bb289) `3206010bb289`（未声明许可证）；zte-advanced-router-panel-ng 也退到这一种 | `applied`：一个列表管两种 |
+| `merge`（只有 MC888、MC8830） | `WAN_PERFORM_NR5G_BAND_LOCK_MERGE`，烽燧原来的写法 | 没有可引用的公开出处，所以排最后 | `applied`：原来的写法是对的 |
+
+### MC888 锁 5G 小区（第 12 行）
+
+读回 `nr5g_cell_lock` 和 `Z5g_lockcell_*`。存进去了就算，路由器可能要重启才换过去。
+
+| 写法 | 发什么 | 出处 | 报告里看到时 |
+| --- | --- | --- | --- |
+| `packed` | `NR5G_LOCK_CELL_SET`，`nr5g_cell_lock=PCI,频点,频段,间隔`；解除是 `0,0,0,0` | ZTE-Web-Script（同上）、Cerix/zte-advanced-router-panel（同上）、[Paflis/zte-5g-ultimate-dashboard](https://github.com/Paflis/zte-5g-ultimate-dashboard/tree/b25e08101837) `b25e08101837`（MIT），都是代码 | `applied`：公开工具的写法对 |
+| `fields` | 同一条指令，`Z5g_lockcell_pci`、`_arfcn`、`_band`、`_scs`，烽燧原来的写法 | 没有可引用的公开出处 | `applied`：原来的写法是对的 |
+
+### 锁 4G 频段（第 14、15、17 行）
+
+读回 `lte_band_lock`。
+
+| 写法 | 发什么 | 出处 | 报告里看到时 |
+| --- | --- | --- | --- |
+| `network` | `SET_NETWORK_BAND_LOCK`，`lte_band_lock=0x…`；3G 字段只在读到 `0x…` 时原样带回。MF79U 一类和 F30A 先发，MC8020 后发 | [fildunsky/luci-app-5gmodem](https://github.com/fildunsky/luci-app-5gmodem/tree/1acf49604f3d) `1acf49604f3d`（仓库内有 GPL-3.0 许可证文件）、[riuzenn/zte-4g-portable-wifi-advanced-webui](https://github.com/riuzenn/zte-4g-portable-wifi-advanced-webui/tree/2d4003d8eef9) `2d4003d8eef9`（MIT，F30A Pro）、[ghani-cloud/WingleManager](https://github.com/ghani-cloud/WingleManager/tree/11cd1b6f7cf7) `11cd1b6f7cf7`（未声明许可证），都是代码 | `applied`：棒子的写法对 |
+| `select` | `BAND_SELECT`。MC8020 先发，棒子和 MF289F 后发 | [altmeme/Zte-Mc8020-js](https://github.com/altmeme/Zte-Mc8020-js/tree/3a3897fa0636) `3a3897fa0636`（MC8020 网页脚本，未声明许可证）；用在棒子和 MF289F 上没有公开出处，是烽燧原来的写法 | 在棒子上 `applied`：原来的写法也行 |
+| `lte`（MF289F） | `SET_LTE_BAND_LOCK`，`lte_band_lock=0x…`；解除写 `0x20880800C5` | [1zun4/zte-cpe-rs](https://github.com/1zun4/zte-cpe-rs/tree/120336c80efb) `120336c80efb`（GPL-3.0），指令和值的格式都只来自代码 | `applied`：指令和格式都对 |
+| `list`（走 goform 的 MC8512、U60 Pro 一组） | `LTE_BAND_LOCK`，十进制列表 | 上一节 F50 一组的出处；用在这一组上是类推 | `applied`：这组也用列表 |
+| `mask`（同一组） | `LTE_BAND_LOCK`，不带 `0x` 的十六进制，烽燧原来的写法 | 没有可引用的公开出处 | `applied`：原来的写法是对的 |
+
+最后这一组先看读到的值：有逗号是列表，带字母或 `0x`、或者长得不像频段号的是掩码，这时只发对应的一种。只有几位数字、分不清时，锁几个频段先发列表再发掩码；只锁一个频段时两种读回来一样，照旧只发掩码。
+
+### 数据漫游、接入点、流量上限（第 16 行）
+
+出处都是 [PlayFaster/ha-zte-router-5g-monitor](https://github.com/PlayFaster/ha-zte-router-5g-monitor/tree/35535d06c1ea) `35535d06c1ea`（Apache-2.0）的 `docs/zte_how_to_access.md` 和 `docs/changelog_local.md`，来自 MC7010 和 MC888 Pro 两台的网页，以及在真机上的部分尝试。它的结论是：两台的差别只在名字前面多一段 `flux_`、`apn_` 或 `dial_`。
+
+| 写入 | 写法 | 发什么 | 报告里看到时 |
+| --- | --- | --- | --- |
+| 漫游 `SET_CONNECTION_MODE` | `plain` | `roam_setting_option`，连同读到的拨号方式 | `applied`：用通常的名字 |
+| | `dial` | `dial_roam_setting_option`；路由器只在这个名字下有值时先发 | `applied`：用 MC888 Pro 的名字 |
+| 接入点 `APN_PROC_EX` | `bare`（只用于自动） | 只有 `apn_mode=auto` | `no_effect` 之后 `plain` 是 `applied`：自动也要带全字段 |
+| | `plain` | `pdp_type`、`pdp_select`、`wan_dial`、`wan_apn` 等；手动是先 `save` 再 `set_default` | `applied`：用通常的名字 |
+| | `prefixed` | 同样的字段加 `apn_` | `applied`：用 MC888 Pro 的名字 |
+| 流量上限 `DATA_LIMIT_SETTING` | `whole` | 开关、单位、大小、提醒比例、自动清零、清零日六个一起，清零的两个原样写回；路由器有 `flux_limited_disconnect` 时也带上 | `applied`：要六个一起 |
+| | `short` | 只带要改的字段，烽燧原来的写法 | `applied`：不用带全 |
+
+流量上限的字段名跟着路由器读回的名字走。接入点改动期间连接是断开的，不管结果如何，最后都会再连上一次。`apn_` 开头的鉴权和 IPv6 字段只见过读取；用户名和密码没有见过别的名字，照原名发。
+
+### 登录开关为 `1`（第 10 行，只有一种写法）
+
+密码改为 SHA-256（密码的 Base64 文本），大写。出处是两份网页脚本：Zte-Mc8020-js（同上），以及 [nowhere1975/f50-dashboard](https://github.com/nowhere1975/f50-dashboard/tree/7dfb96560094) `7dfb96560094`（MIT，`docs/PROTOCOL.md` 第 4 节）。没有见过开关真是 `1` 的路由器。它代替原来的写法，发密码前就定好，只发一次，被拒就按原来的办法停下。
+
+### 读取
+
+MC8020 的 PCI 和小区号仍按十六进制读。按十六进制超出范围、按十进制在范围内时，才按十进制读。这只是从数值范围判断的，没有公开出处。两种都在范围内的分不清，照旧。
+
+### 没有做的
+
+- MC8020 的 5G 小区锁定：公开资料里没有别的写法，仍发 `CELL_LOCK`。
+- MF289F 的锁小区、MF286 系列：没有可引用的记录，照旧。
+- ZXIC 固件（`/reqproc/`，第 22 行）：没有任何记录，没有加写法。
+- 开发者选项登录用到更多型号（第 13 行）：不在这次范围内。
