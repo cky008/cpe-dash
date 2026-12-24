@@ -4,6 +4,8 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+## [1.13.0] — 2026-12-24
+
 ### Changed
 - **After upgrading, old tokens with write permissions can change the router directly through MCP** (each write still needs `confirm: true`). The console had three switches that applied to MCP alone: "Let agents change the router", "Let agents manage devices' internet access" and "Agents' SMS access" (`MCP_ALLOW_MUTATIONS`, `MCP_ALLOW_ACCESS_CONTROL`, `MCP_SMS_ACCESS` in `.env`). They are gone, and a token may now do the same through REST and MCP: what is ticked for it. Under **FengSui settings → Tokens & AI**, each token that can do more through MCP than before says what it could do and what it can do now; untick what you don't want with its **Permissions**. The notice stays until you choose **Got it** or untick what was added; an alert (`TOKEN_MCP_WIDENED`), also sent to Telegram or your webhook, names them too. What tokens may do through REST has not changed.
   - A new install gives the `API_TOKEN` it imports all four permissions, through MCP too (for 7 days, see below). Give an agent a token of its own with only what it needs: SMS texts, USSD answers and device names may carry instructions for it.
@@ -1679,7 +1681,8 @@ First production release: one container that monitors a Huawei 5G CPE Ultra 6 (H
 ### Known limitations
 See [`docs/dev/architecture.md` §7.4](docs/dev/architecture.md#74-已知限制phase-3) and [`docs/dev/audits.md` §6.8](docs/dev/audits.md).
 
-[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.12.0...HEAD
+[Unreleased]: https://github.com/cky008/cpe-dash/compare/v1.13.0...HEAD
+[1.13.0]: https://github.com/cky008/cpe-dash/compare/v1.12.0...v1.13.0
 [1.12.0]: https://github.com/cky008/cpe-dash/compare/v1.11.7...v1.12.0
 [1.11.7]: https://github.com/cky008/cpe-dash/compare/v1.11.6...v1.11.7
 [1.11.6]: https://github.com/cky008/cpe-dash/compare/v1.11.5...v1.11.6

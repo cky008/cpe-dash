@@ -1,7 +1,7 @@
 import fs from "node:fs";
 
 /** Release version reported by `GET /api/health` and the web dashboard; kept equal to package.json. */
-export const FENGSUI_VERSION = "1.12.0";
+export const FENGSUI_VERSION = "1.13.0";
 
 /** Which build of that version is running. `null`: the build did not say (a source checkout, an image built without `BUILD_COMMIT`). */
 export interface BuildInfo {
