@@ -1,7 +1,7 @@
 import { arfcnOf, ipv4Of, ipv6Of } from "../values.ts";
 import { normalizeMac } from "../../access-state.ts";
 import { trackHostName } from "../../host-name.ts";
-import { decomposeLteEci } from "../../rf-math.ts";
+import { decomposeLteEci, earfcnToLteBand, nrBandsForArfcn } from "../../rf-math.ts";
 import { maskMacAddress, sanitizeFreeText, sanitizeIpToken } from "../../sanitize.ts";
 import { isResponseDocument } from "../../device-profile.ts";
 import type {
@@ -48,15 +48,28 @@ const MAX_JSON_LEN = 512 * 1024;
 
 /**
  * Extract a finite leading numeric scalar from unit-suffixed strings (`"-88dBm"`, `"100MHz"`, `"--"`).
+ * A reading at the end of the modem's scale carries a comparison sign (`">=-51dBm"`): the number still counts.
  */
 export function parseNumberWithUnit(raw: string | null | undefined): number | null {
   if (!raw) return null;
   const trimmed = raw.slice(0, 64).trim();
   if (!trimmed || trimmed === "--") return null;
-  const match = trimmed.match(/^[+-]?\d+(?:\.\d+)?/);
+  const match = trimmed.replace(/^[<>]=?\s*/, "").match(/^[+-]?\d+(?:\.\d+)?/);
   if (!match?.[0]) return null;
   const parsed = Number.parseFloat(match[0]);
   return Number.isFinite(parsed) ? parsed : null;
+}
+
+/** A bandwidth in MHz: a 1.4 MHz carrier may be written `1400KHz`. */
+function parseBandwidthMhz(raw: string | null | undefined): number | null {
+  const value = parseNumberWithUnit(raw);
+  return value !== null && /\d\s*khz$/i.test(raw?.trim() ?? "") ? value / 1000 : value;
+}
+
+/** A CQI is 0 to 15 (TS 36.213, TS 38.214); routers fill the field with 127 or 32639 when there is none. */
+function parseCqi(raw: string | null): number | null {
+  const value = parseIntOrNull(raw);
+  return value !== null && value >= 0 && value <= 15 ? value : null;
 }
 
 function parseIntOrNull(raw: string | null | undefined): number | null {
@@ -162,7 +175,7 @@ function parseSccCsvRows(csv: string | null | undefined, rat: "LTE" | "NR"): Sec
       rat,
       arfcn: parseIntOrNull(cols[0]),
       band: (cols[1] ?? "").trim() || "--",
-      bandwidthMhz: parseNumberWithUnit(cols[2]),
+      bandwidthMhz: parseBandwidthMhz(cols[2]),
       pci: parseIntOrNull(cols[3]),
       rsrpDbm: parseNumberWithUnit(cols[4]),
       rsrqDb: parseNumberWithUnit(cols[5]),
@@ -187,7 +200,7 @@ export function parseCaScellInfoXml(xml: string): SecondaryCellEntry[] {
         rat: "LTE",
         arfcn: parseIntOrNull(getXmlTag(block, "scell_earfcn")),
         band: band === null ? "--" : `B${band}`,
-        bandwidthMhz: parseNumberWithUnit(getXmlTag(block, "scell_dl_bw")),
+        bandwidthMhz: parseBandwidthMhz(getXmlTag(block, "scell_dl_bw")),
         pci: parseIntOrNull(getXmlTag(block, "scell_pci")),
         rsrpDbm: parseNumberWithUnit(getXmlTag(block, "scell_rsrp")),
         rsrqDb: parseNumberWithUnit(getXmlTag(block, "scell_rsrq")),
@@ -251,11 +264,13 @@ export function parseNeighborCellsXml(xml: string): {
   return { lteNeighbors, nrNeighbors };
 }
 
+/** The downlink channel of `DL:n UL:n`, or a plain number. */
+const downlinkOf = (text: string): number | null => parseIntOrNull(/^(?:DL:\s*)?(\d{1,7})(?:\s+UL:\s*\d{1,7})?$/i.exec(text.trim())?.[1]);
+
 /** Some NSA modems repeat the LTE downlink in nrearfcn. A single distinct NR carrier can supply the missing channel. */
 function nrChannel(raw: string, lte: string, carriers: CaBannerComponent[], secondary: SecondaryCellEntry[], lteAnchor: boolean): string {
-  const downlink = (text: string): number | null => parseIntOrNull(/^(?:DL:\s*)?(\d{1,7})(?:\s+UL:\s*\d{1,7})?$/i.exec(text.trim())?.[1]);
-  const channel = downlink(raw);
-  if (!lteAnchor || channel === null || channel !== downlink(lte)) return raw;
+  const channel = downlinkOf(raw);
+  if (!lteAnchor || channel === null || channel !== downlinkOf(lte)) return raw;
   const candidates = new Set<number>();
   for (const cell of [...carriers, ...secondary]) {
     const nr = cell.rat === "NR" ? arfcnOf(cell.arfcn, "NR") : null;
@@ -263,6 +278,55 @@ function nrChannel(raw: string, lte: string, carriers: CaBannerComponent[], seco
   }
   if (candidates.has(channel)) return raw;
   return candidates.size === 1 ? String([...candidates][0]) : "";
+}
+
+/**
+ * The serving band of a router whose `<band>` is a bare number (`3`, no `bandInfo`): `B3` on LTE, which is
+ * also the anchor of an NSA link. No record shows what a 5G SA link writes there, so unless the router
+ * says it is on LTE, the number counts only when it is the band of the LTE channel beside it.
+ */
+function plainLteBand(raw: string, ratCode: string, earfcnRaw: string): string {
+  const band = /^\d{1,3}$/.test(raw.trim()) ? Number(raw) : 0;
+  if (band === 0) return "";
+  const channel = downlinkOf(earfcnRaw);
+  return ["7", "LTE", "NSA"].includes(ratCode.trim()) || (channel !== null && earfcnToLteBand(channel) === band) ? `B${band}` : "";
+}
+
+/** `scc_pci`: decimal, or hexadecimal with `0x`; empty while no secondary cell is attached. */
+function sccPciOf(signalXml: string): number | null {
+  const raw = (getXmlTag(signalXml, "scc_pci") ?? "").trim();
+  const pci = /^0x[0-9a-f]{1,4}$/i.test(raw) ? Number.parseInt(raw.slice(2), 16) : parseIntOrNull(raw);
+  return pci !== null && pci >= 0 && pci <= 1007 ? pci : null;
+}
+
+/**
+ * The 5G leg of an NSA link on a router that lists no 5G secondary cell, put together from
+ * `device/signal`: the channel in `nrearfcn`, the PCI in `scc_pci`. Such a router names no 5G band, so
+ * the band follows from the channel; where two bands share the channel both are given (`N77 / N78`).
+ */
+function nrLegFromSignal(signalXml: string, earfcnRaw: string, carriers: CaBannerComponent[], lteScc: SecondaryCellEntry[]): SecondaryCellEntry | null {
+  const reading = (tag: string): number | null => parseNumberWithUnit(getXmlTag(signalXml, tag));
+  const [rsrpDbm, rsrqDb, sinrDb] = [reading("nrrsrp"), reading("nrrsrq"), reading("nrsinr")];
+  if (rsrpDbm === null && rsrqDb === null && sinrDb === null) return null;
+  const sccPci = sccPciOf(signalXml);
+  const leg = { rat: "NR" as const, rsrpDbm, rsrqDb, rssiDbm: null, sinrDb };
+  if (carriers.length > 0) {
+    // The carrier text names the 5G carrier; `scc_pci` is its PCI only when it is the one secondary carrier
+    const secondary = carriers.length === 2 && carriers[0]?.rat === "LTE" ? carriers[1] : undefined;
+    if (secondary?.rat !== "NR" || lteScc.length > 0 || sccPci === null) return null;
+    return { ...leg, arfcn: secondary.arfcn, band: secondary.band, bandwidthMhz: secondary.bandwidthMhz, pci: sccPci };
+  }
+  const arfcn = arfcnOf(downlinkOf(getXmlTag(signalXml, "nrearfcn") ?? ""), "NR");
+  const bands = arfcn === null || arfcn === downlinkOf(earfcnRaw) ? [] : nrBandsForArfcn(arfcn);
+  if (bands.length === 0) return null;
+  return {
+    ...leg,
+    arfcn,
+    band: [...bands].sort((a, b) => a - b).map((band) => `N${band}`).join(" / "),
+    bandwidthMhz: parseBandwidthMhz(getXmlTag(signalXml, "nrdlbandwidth")),
+    // The same number on a listed LTE carrier: it may be that carrier's
+    pci: lteScc.some((cell) => cell.pci === sccPci) ? null : sccPci,
+  };
 }
 
 /**
@@ -278,6 +342,8 @@ export function parseRfSignalSnapshot(params: {
   cellInfoXml?: string;
   plmnXml?: string;
   redactIdentifiers?: boolean;
+  /** Fill a missing 5G leg of an NSA link from `device/signal` (a model whose readings nobody verified). */
+  nrLegFromSignal?: boolean;
 }): RfSignalSnapshot {
   const { signalXml, secCellXml = "", riXml = "", cellInfoXml = "", plmnXml = "" } = params;
   const redact = params.redactIdentifiers !== false;
@@ -287,14 +353,17 @@ export function parseRfSignalSnapshot(params: {
   const listed = parseSecondaryCellsXml(secCellXml);
   const fromCaScell = listed.lteScc.length === 0 && listed.nrScc.length === 0 && params.caScellXml ? parseCaScellInfoXml(params.caScellXml) : [];
   const lteScc = fromCaScell.length > 0 ? fromCaScell : listed.lteScc;
-  const { nrScc } = listed;
-  const pccBand = getXmlTag(signalXml, "bandInfo") ?? caCarriers[0]?.band ?? "";
   const ratCode = getXmlTag(plmnXml, "Rat") ?? getXmlTag(signalXml, "mode") ?? "";
+  const earfcnRaw = getXmlTag(signalXml, "earfcn") ?? "";
+  const pccBand = getXmlTag(signalXml, "bandInfo") ?? caCarriers[0]?.band ?? plainLteBand(caBannerRaw, ratCode, earfcnRaw);
+  const derived = params.nrLegFromSignal && listed.nrScc.length === 0 && ratCode !== "SA" && /^B\d+$/i.test(pccBand.trim())
+    ? nrLegFromSignal(signalXml, earfcnRaw, caCarriers, lteScc)
+    : null;
+  const nrScc = derived ? [derived] : listed.nrScc;
   // An NR primary has its own signal. On NSA the first NR cell supplies the NR leg.
   const nrLeg = ratCode === "SA" || /^N\d+$/i.test(pccBand.trim()) ? null : nrScc[0];
-  const earfcnRaw = getXmlTag(signalXml, "earfcn") ?? "";
 
-  const pccDlBw = parseNumberWithUnit(getXmlTag(signalXml, "dlbandwidth"));
+  const pccDlBw = parseBandwidthMhz(getXmlTag(signalXml, "dlbandwidth"));
   const fallbackCount = 1 + lteScc.length + nrScc.length;
   const caComponentCount = caCarriers.length > 0 ? caCarriers.length : fallbackCount;
 
@@ -347,10 +416,10 @@ export function parseRfSignalSnapshot(params: {
     pci: parseIntOrNull(getXmlTag(signalXml, "pci")),
     earfcnRaw,
     nrArfcnRaw: nrChannel(getXmlTag(signalXml, "nrearfcn") ?? "", earfcnRaw, caCarriers, nrScc, /^B\d+$/i.test(pccBand)),
-    lteUlBandwidthMhz: parseNumberWithUnit(getXmlTag(signalXml, "ulbandwidth")),
+    lteUlBandwidthMhz: parseBandwidthMhz(getXmlTag(signalXml, "ulbandwidth")),
     lteDlBandwidthMhz: pccDlBw,
-    nrUlBandwidthMhz: parseNumberWithUnit(getXmlTag(signalXml, "nrulbandwidth")),
-    nrDlBandwidthMhz: parseNumberWithUnit(getXmlTag(signalXml, "nrdlbandwidth")),
+    nrUlBandwidthMhz: parseBandwidthMhz(getXmlTag(signalXml, "nrulbandwidth")),
+    nrDlBandwidthMhz: parseBandwidthMhz(getXmlTag(signalXml, "nrdlbandwidth")),
     lteRsrpDbm: parseNumberWithUnit(getXmlTag(signalXml, "rsrp")),
     lteRsrqDb: parseNumberWithUnit(getXmlTag(signalXml, "rsrq")),
     lteRssiDbm: parseNumberWithUnit(getXmlTag(signalXml, "rssi")),
@@ -361,10 +430,10 @@ export function parseRfSignalSnapshot(params: {
     transmissionMode: getXmlTag(signalXml, "transmode") ?? "",
     lteMimoRank: parseIntOrNull(getXmlTag(riXml, "ri")),
     nrMimoRank: parseIntOrNull(getXmlTag(signalXml, "nrrank")),
-    lteCqi0: parseIntOrNull(getXmlTag(signalXml, "cqi0")),
-    lteCqi1: parseIntOrNull(getXmlTag(signalXml, "cqi1")),
-    nrCqi0: parseIntOrNull(getXmlTag(signalXml, "nrcqi0")),
-    nrCqi1: parseIntOrNull(getXmlTag(signalXml, "nrcqi1")),
+    lteCqi0: parseCqi(getXmlTag(signalXml, "cqi0")),
+    lteCqi1: parseCqi(getXmlTag(signalXml, "cqi1")),
+    nrCqi0: parseCqi(getXmlTag(signalXml, "nrcqi0")),
+    nrCqi1: parseCqi(getXmlTag(signalXml, "nrcqi1")),
     lteUlMcs: parseMcsEntries(getXmlTag(signalXml, "ul_mcs")),
     lteDlMcs: parseMcsEntries(getXmlTag(signalXml, "dl_mcs")),
     nrUlMcs: parseMcsEntries(getXmlTag(signalXml, "nrulmcs")),

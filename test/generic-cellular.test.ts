@@ -336,8 +336,8 @@ describe("generic HiLink: a 5G router whose net-mode reports networkOption (what
     } finally {
       await fx.cleanup();
     }
-    // A page without its list offers no mode: nothing is written
-    const bare = fiveG({ "/config/network/net-mode.xml": "<config></config>" });
+    // Neither the page's list nor net-mode-list names a mode: nothing is written
+    const bare = fiveG({ "/config/network/net-mode.xml": "<config></config>", "/api/net/net-mode-list": "<response></response>" });
     try {
       assert.ok(await bare.core.monitor.identifyDevice());
       await assert.rejects(bare.core.controls.setNetworkMode("lte", { confirm: true }), /offers no "lte" network mode \(it offers none FengSui can read\)/);

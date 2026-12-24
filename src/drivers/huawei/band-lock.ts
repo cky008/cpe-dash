@@ -237,6 +237,8 @@ export interface LockFreqSide {
 export interface LockFreqState {
   lte: LockFreqSide | null;
   nr: LockFreqSide | null;
+  /** The router keeps one 4G lock in plain fields instead of two sides (`flatLockSide`). */
+  flat?: true;
 }
 
 function lockNumber(raw: string | null): number | null {
@@ -259,9 +261,35 @@ function lockSide(xml: string, tag: "lte_info" | "nr_info"): LockFreqSide | null
 }
 
 /**
+ * The plain fields an N5368X keeps its lock in (10.0.5.2(H1SP8C1228), after saadsalam85/huawei-n5368x-tool
+ * `a982966`): `Enable` 0 none, 1 a channel, 2 a cell, with `Freq`, `Band` and the PCI in `CellId`. That
+ * record only ever sends `Mode` 0, for 4G; what another `Mode` locks is not on record, so such a lock
+ * reads as unknown (`mode: null`).
+ */
+function flatLockSide(xml: string): LockFreqSide | null {
+  const [mode, enable, freq, band, pci] = ["Mode", "Enable", "Freq", "Band", "CellId"].map((tag) => getXmlTag(xml, tag));
+  if (enable == null || freq == null || band == null || pci == null) return null;
+  const held = lockNumber(enable);
+  if (held === 0) return { mode: 0, entries: [], allBands: null };
+  if ((held !== 1 && held !== 2) || lockNumber(mode ?? "0") !== 0) return { mode: null, entries: [], allBands: null };
+  return { mode: held, entries: [{ band: lockNumber(band), freq: lockNumber(freq), pci: held === 2 ? lockNumber(pci) : null }], allBands: null };
+}
+
+/** A `lock-freq` payload written for two sides, as the plain fields of such a router; `null` for a lock they cannot hold. */
+export function flatLockXml(xml: string): string | null {
+  const side = lockSide(xml, "lte_info");
+  const entry = side?.entries[0];
+  if (side?.mode === 0) return buildXmlRequest({ Mode: 0, Enable: 0, Freq: 0, Band: 0, CellId: 0 });
+  if ((side?.mode !== 1 && side?.mode !== 2) || side.entries.length !== 1 || entry?.band == null || entry.freq == null) return null;
+  return buildXmlRequest({ Mode: 0, Enable: side.mode, Freq: entry.freq, Band: entry.band, CellId: entry.pci ?? 0 });
+}
+
+/**
  * Read a `GET /api/net/lock-freq` answer: the same two sides the lock payloads write. The H168-383
  * refuses this read (`100003`, section 3.4); other models of the 4.4 web interface answer it (#71).
  */
 export function parseLockFreq(xml: string): LockFreqState {
-  return { lte: lockSide(xml, "lte_info"), nr: lockSide(xml, "nr_info") };
+  const [lte, nr] = [lockSide(xml, "lte_info"), lockSide(xml, "nr_info")];
+  const flat = lte === null && nr === null ? flatLockSide(xml) : null;
+  return flat ? { lte: flat, nr: null, flat: true } : { lte, nr };
 }

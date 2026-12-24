@@ -25,6 +25,37 @@ order: 23
 
 [cpemanager](https://github.com/yuan-666/cpemanager) 列出了华为射频锁的读写路径。
 
+感谢 [d-donne/mifi-control](https://github.com/d-donne/mifi-control)：烽燧为其他华为型号的纯数字的服务频段与电量百分比做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [root-secyrity/routwatch](https://github.com/root-secyrity/routwatch)：烽燧为其他华为型号的纯数字的服务频段、答了错误码之后才生效的网络制式与由频点推出的 5G 频段做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [Esi-Abolfazl/cpe-band-scan](https://github.com/Esi-Abolfazl/cpe-band-scan)：烽燧为其他华为型号的 H155-381 锁定里的频段列表、网络制式的字段与 4G 锁小区做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [ds1s1s1/Mawja](https://github.com/ds1s1s1/Mawja)：烽燧为其他华为型号的 4G + 5G 同时在线时的 5G 小区做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [fanoso/Huawei-router-Hack](https://github.com/fanoso/Huawei-router-Hack)：烽燧为其他华为型号的由频点推出的 5G 频段与带符号的信号值做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [EdouardVanbelle/huawei-e3372](https://github.com/EdouardVanbelle/huawei-e3372)：烽燧为其他华为型号的表示「没有」的 CQI 取值做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [zinen/node-red-contrib-huawei-router](https://github.com/zinen/node-red-contrib-huawei-router)：烽燧为其他华为型号的带符号的信号值做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [boychongzen18/Modem_Webui_Ori-End-Mod](https://github.com/boychongzen18/Modem_Webui_Ori-End-Mod)：烽燧为其他华为型号的以 kHz 报告的带宽与混合天线做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [tombuildsstuff/huawei-e5573-mifi-sdk-go](https://github.com/tombuildsstuff/huawei-e5573-mifi-sdk-go)：烽燧为其他华为型号的电量百分比做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [chanakalin/hilinkapi](https://github.com/chanakalin/hilinkapi)：烽燧为其他华为型号的错误码 108005 的含义做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [jinxo13/HuaweiB525Router](https://github.com/jinxo13/HuaweiB525Router)：烽燧为其他华为型号的错误码 108005 的含义做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [icjvc/Router-Setup](https://github.com/icjvc/Router-Setup)：烽燧为其他华为型号的老型号的天线编号做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [alrescha79-cmd/huawei-manager-mobile](https://github.com/alrescha79-cmd/huawei-manager-mobile)：烽燧为其他华为型号的老型号的天线编号做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [Renset/b311-221-chrome-extension](https://github.com/Renset/b311-221-chrome-extension)：烽燧为其他华为型号的 B311-221 的天线编号做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [tpoechtrager/Huawei_Tool](https://github.com/tpoechtrager/Huawei_Tool)：烽燧为其他华为型号的老型号的天线编号做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [saadsalam85/huawei-n5368x-tool](https://github.com/saadsalam85/huawei-n5368x-tool)：烽燧为其他华为型号的 N5368X 的锁小区与锁频点做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
 ## 中兴
 

@@ -25,6 +25,37 @@ Thanks to [Salamek/huawei-lte-api](https://github.com/Salamek/huawei-lte-api): w
 
 [cpemanager](https://github.com/yuan-666/cpemanager) lists the read and write paths for Huawei radio locks.
 
+Thanks to [d-donne/mifi-control](https://github.com/d-donne/mifi-control): FengSui consulted the interface notes it collects when adding the plain band number and the battery percentage for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [root-secyrity/routwatch](https://github.com/root-secyrity/routwatch): FengSui consulted the interface notes it collects when adding the plain band number, a network mode that takes after an error code and the 5G band worked out from its channel for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [Esi-Abolfazl/cpe-band-scan](https://github.com/Esi-Abolfazl/cpe-band-scan): FengSui consulted the interface notes it collects when adding the H155-381's band list in a lock, its network mode fields and its 4G cell lock for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [ds1s1s1/Mawja](https://github.com/ds1s1s1/Mawja): FengSui consulted the interface notes it collects when adding the 5G cell of a 4G + 5G connection for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [fanoso/Huawei-router-Hack](https://github.com/fanoso/Huawei-router-Hack): FengSui consulted the interface notes it collects when adding the 5G band worked out from its channel and signal values with a sign for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [EdouardVanbelle/huawei-e3372](https://github.com/EdouardVanbelle/huawei-e3372): FengSui consulted the interface notes it collects when adding the CQI values that mean none for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [zinen/node-red-contrib-huawei-router](https://github.com/zinen/node-red-contrib-huawei-router): FengSui consulted the interface notes it collects when adding signal values with a sign for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [boychongzen18/Modem_Webui_Ori-End-Mod](https://github.com/boychongzen18/Modem_Webui_Ori-End-Mod): FengSui consulted the interface notes it collects when adding bandwidths reported in kHz and the mixed antenna mode for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [tombuildsstuff/huawei-e5573-mifi-sdk-go](https://github.com/tombuildsstuff/huawei-e5573-mifi-sdk-go): FengSui consulted the interface notes it collects when adding the battery percentage for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [chanakalin/hilinkapi](https://github.com/chanakalin/hilinkapi): FengSui consulted the interface notes it collects when adding the meaning of error 108005 for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [jinxo13/HuaweiB525Router](https://github.com/jinxo13/HuaweiB525Router): FengSui consulted the interface notes it collects when adding the meaning of error 108005 for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [icjvc/Router-Setup](https://github.com/icjvc/Router-Setup): FengSui consulted the interface notes it collects when adding the antenna codes of older models for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [alrescha79-cmd/huawei-manager-mobile](https://github.com/alrescha79-cmd/huawei-manager-mobile): FengSui consulted the interface notes it collects when adding the antenna codes of older models for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [Renset/b311-221-chrome-extension](https://github.com/Renset/b311-221-chrome-extension): FengSui consulted the interface notes it collects when adding the B311-221's antenna codes for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [tpoechtrager/Huawei_Tool](https://github.com/tpoechtrager/Huawei_Tool): FengSui consulted the interface notes it collects when adding the antenna codes of older models for other Huawei models. FengSui contains none of its code and does not depend on it.
+
+Thanks to [saadsalam85/huawei-n5368x-tool](https://github.com/saadsalam85/huawei-n5368x-tool): FengSui consulted the interface notes it collects when adding the N5368X's cell and channel lock for other Huawei models. FengSui contains none of its code and does not depend on it.
 
 ## ZTE
 

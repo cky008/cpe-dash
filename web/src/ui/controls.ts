@@ -1334,6 +1334,8 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
         })
       ),
       writeStatus("antennaMode"),
+      // Set on the router's own page: none of the three buttons is the mode in use
+      settings?.antenna.mode === "hybrid" ? h("p", { class: "text-xs muted" }, `${ctx.t("ctl.antenna")}: ${ctx.t("ctl.antenna_hybrid")}`) : null,
       settings && insertKnown
         ? h(
             "p",

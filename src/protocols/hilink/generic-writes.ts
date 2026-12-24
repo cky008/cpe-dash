@@ -36,6 +36,45 @@ async function readBack(session: EphemeralCpeSession, apiPath: string, tag: stri
   }
 }
 
+/** How long a `net-mode` write gets to show: read at once, then four more times 5 s apart (an H122-373 took up to about 20 s). */
+const RADIO_SETTLE_MS = 5_000;
+const RADIO_SETTLE_READS = 5;
+/** The codes a `net-mode` write is on record answering with although it took (`-1` H155-381 and H165-383, `100006` H122-373). */
+const MAYBE_TAKEN_CODES: ReadonlySet<string> = new Set(["-1", "100006"]);
+
+/**
+ * Write `net-mode` once and let the read-back decide. A code that can hide a success is not a refusal
+ * until `tag` still reads as `before` once the radio had its time; then the router's own error is thrown.
+ * `matches` says whether a value is the one asked for (`null`: it cannot tell). Resolves the last value read.
+ */
+async function writeNetMode(
+  session: EphemeralCpeSession,
+  fields: Record<string, string>,
+  tag: "NetworkMode" | "LTEBand",
+  before: string | null,
+  matches: (read: string) => boolean | null
+): Promise<{ read: string | null; match: boolean | null }> {
+  let refusal: CpeApiError | null = null;
+  try {
+    await session.postXml(NET_MODE, fields);
+  } catch (err) {
+    if (!(err instanceof CpeApiError) || !MAYBE_TAKEN_CODES.has(err.code)) throw err;
+    refusal = err;
+  }
+  let read: string | null = null;
+  let match: boolean | null = null;
+  for (let n = 0; n < RADIO_SETTLE_READS; n += 1) {
+    if (n > 0) await session.waitForRadio(RADIO_SETTLE_MS);
+    read = await readBack(session, NET_MODE, tag);
+    match = read === null ? null : matches(read);
+    if (match === true || (read !== null && match === null)) break;
+    // An accepted write whose setting cannot be read is unknown, not slow
+    if (read === null && !refusal) break;
+  }
+  if (refusal && (read === null || match === null || read.toLowerCase() === before?.toLowerCase())) throw refusal;
+  return { read, match };
+}
+
 /**
  * What a band lock writes: these LTE bands, every band (`"all"`), or a mask saved before an AI
  * agent's test, written back as it was.
@@ -117,17 +156,19 @@ export async function genericBandLock(
     return { bands: bandsOfMask(mask, advertised), before };
   }
   check.endpoints.push(NET_MODE);
-  await session.postXml(NET_MODE, { NetworkMode: networkMode, NetworkBand: networkBand, LTEBand: mask, ...modeOptionOf(current) });
-
-  const read = await readBack(session, NET_MODE, "LTEBand");
-  if (read === null || !/^[0-9A-Fa-f]{1,32}$/.test(read)) {
-    settleCheck(check, null);
-  } else if (target === "all") {
-    const enabled = new Set(hexToBands(read) ?? []);
-    settleCheck(check, isAllBands64(read) ? true : advertised.length === 0 ? null : advertised.every((band) => enabled.has(band)));
-  } else {
-    settleCheck(check, BigInt(`0x${read}`) === BigInt(`0x${mask}`));
-  }
+  const { read, match } = await writeNetMode(
+    session,
+    { NetworkMode: networkMode, NetworkBand: networkBand, LTEBand: mask, ...modeOptionOf(current) },
+    "LTEBand",
+    getXmlTag(current, "LTEBand")?.trim() ?? null,
+    (value) => {
+      if (!/^[0-9A-Fa-f]{1,32}$/.test(value)) return null;
+      if (target !== "all") return BigInt(`0x${value}`) === BigInt(`0x${mask}`);
+      const enabled = new Set(hexToBands(value) ?? []);
+      return isAllBands64(value) ? true : advertised.length === 0 ? null : advertised.every((band) => enabled.has(band));
+    }
+  );
+  settleCheck(check, match);
   // An accepted command can leave the earlier mask untouched. Keep the
   // mismatch in the write record, and the proven mask in the lock state.
   if (check.readback === "mismatch" && before && read && lteMask(read) === before) {
@@ -205,7 +246,7 @@ const MODULE_SWITCH = "/api/global/module-switch";
 const USSD_SEND = "/api/ussd/send";
 const USSD_STATUS = "/api/ussd/status";
 const USSD_GET = "/api/ussd/get";
-const NET_MODE_CONFIG = "/config/network/net-mode.xml";
+export const NET_MODE_CONFIG = "/config/network/net-mode.xml";
 const FEATURE_SWITCH = "/api/net/net-feature-switch";
 const TRAFFIC = "/api/monitoring/traffic-statistics";
 
@@ -235,7 +276,7 @@ export function hilinkModeOf(code: string | null | undefined): NetworkMode | nul
  * `net_mode_list`, by these numbers (`page`). On the H168-383 every other form was refused with -1,
  * the three fields of `HILINK_MODE_CODES` included (2026-11-13).
  */
-const OPTION_MODES: ReadonlyArray<{ mode: NetworkMode; page: string; networkMode: "00" | "03"; tag: "networkOption" | "LTEBandOption"; value: string }> = [
+export const OPTION_MODES: ReadonlyArray<{ mode: NetworkMode; page: string; networkMode: "00" | "03"; tag: "networkOption" | "LTEBandOption"; value: string }> = [
   { mode: "nr_sa", page: "0", networkMode: "00", tag: "networkOption", value: "1" },
   { mode: "nr_nsa", page: "1", networkMode: "00", tag: "networkOption", value: "0" },
   { mode: "auto", page: "2", networkMode: "00", tag: "networkOption", value: "2" },
@@ -333,16 +374,22 @@ export function hilinkApnOf(xml: string | null): ApnView | null {
   };
 }
 
-async function readModeSettings(session: EphemeralCpeSession): Promise<CellularSettingsSnapshot["networkMode"]> {
+type ModeSettings = NonNullable<CellularSettingsSnapshot["networkMode"]>;
+
+/** The mode in use and the modes to choose from; `readOption` reads them on a router of the two-field kind. */
+export async function readModeSettings(
+  session: EphemeralCpeSession,
+  readOption: (netMode: string) => Promise<ModeSettings> = async (netMode) => ({ options: optionModesOffered(await getOrNull(session, NET_MODE_CONFIG)), current: optionModeOf(netMode) })
+): Promise<ModeSettings | null> {
   const netMode = await getOrNull(session, NET_MODE);
   // A router of the two-field kind names its modes in its page's own list, by its own codes
-  const twoField = usesModeOption(netMode);
-  const options = twoField ? optionModesOffered(await getOrNull(session, NET_MODE_CONFIG)) : hilinkModesOffered(await getOrNull(session, NET_MODE_LIST));
-  return netMode === null && options.length === 0 ? null : { current: netMode === null ? null : twoField ? optionModeOf(netMode) : hilinkModeOf(getXmlTag(netMode, "NetworkMode")), options };
+  if (usesModeOption(netMode)) return await readOption(netMode);
+  const options = hilinkModesOffered(await getOrNull(session, NET_MODE_LIST));
+  return netMode === null && options.length === 0 ? null : { current: netMode === null ? null : hilinkModeOf(getXmlTag(netMode, "NetworkMode")), options };
 }
 
 /** The cellular settings a HiLink model nobody verified reports; a part it answers with an error code is `null`. */
-export async function genericCellularRead(session: EphemeralCpeSession, readMode = readModeSettings): Promise<Omit<CellularSettingsSnapshot, "capturedAtIso" | "capturedAtMs">> {
+export async function genericCellularRead(session: EphemeralCpeSession, readMode: (session: EphemeralCpeSession) => Promise<CellularSettingsSnapshot["networkMode"]> = (s) => readModeSettings(s)): Promise<Omit<CellularSettingsSnapshot, "capturedAtIso" | "capturedAtMs">> {
   const networkMode = await readMode(session);
   const connection = await getOrNull(session, CONNECTION);
   const roaming = connection === null ? null : getXmlTag(connection, "RoamAutoConnectEnable")?.trim();
@@ -360,13 +407,19 @@ export async function genericCellularRead(session: EphemeralCpeSession, readMode
  * Switch the network mode with `POST /api/net/net-mode`: the mode's code, with `NetworkBand` and
  * `LTEBand` sent back exactly as the router reported them in this session, so only the mode changes.
  * A router of the two-field kind (`usesModeOption`) gets the two fields its own page sends instead
- * (`OPTION_MODES`). Only a mode the router's own list names is sent. Resolves the mode it had (`null`:
- * none read).
+ * (`OPTION_MODES`), through `writeOption` where the caller brings its own. Only a mode the router's own
+ * list names is sent. Resolves the mode it had (`null`: none read).
  */
-export async function genericNetworkMode(session: EphemeralCpeSession, check: WriteCheck, mode: NetworkMode): Promise<NetworkMode | null> {
-  const offered = hilinkModesOffered(await getOrNull(session, NET_MODE_LIST));
+export async function genericNetworkMode(
+  session: EphemeralCpeSession,
+  check: WriteCheck,
+  mode: NetworkMode,
+  writeOption: (current: string, modeList: string | null) => Promise<NetworkMode | null> = (current) => optionNetworkMode(session, check, mode, current)
+): Promise<NetworkMode | null> {
+  const modeList = await getOrNull(session, NET_MODE_LIST);
+  const offered = hilinkModesOffered(modeList);
   const current = await session.get(NET_MODE);
-  if (usesModeOption(current)) return await optionNetworkMode(session, check, mode, current);
+  if (usesModeOption(current)) return await writeOption(current, modeList);
   const code = HILINK_MODE_CODES[mode];
   if (code === undefined || !offered.includes(mode)) {
     throw new CpeControlValidationError(`This router offers no "${mode}" network mode (it offers ${offered.join(", ") || "none FengSui can read"})`);
@@ -377,9 +430,9 @@ export async function genericNetworkMode(session: EphemeralCpeSession, check: Wr
     throw new CpeAnswerFormatError(`Unexpected ${NET_MODE} answer without a NetworkBand and LTEBand to send back; refusing to write guessed values`);
   }
   check.endpoints.push(NET_MODE);
-  await session.postXml(NET_MODE, { NetworkMode: code, NetworkBand: networkBand, LTEBand: lteBand });
-  const read = await readBack(session, NET_MODE, "NetworkMode");
-  settleCheck(check, read === null ? null : read === code);
+  const before = getXmlTag(current, "NetworkMode")?.trim() ?? null;
+  const { match } = await writeNetMode(session, { NetworkMode: code, NetworkBand: networkBand, LTEBand: lteBand }, "NetworkMode", before, (read) => read === code);
+  settleCheck(check, match);
   return hilinkModeOf(getXmlTag(current, "NetworkMode"));
 }
 

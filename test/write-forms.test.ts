@@ -916,13 +916,13 @@ describe("written forms: a lock no form of which the router took", () => {
     assert.equal(cpe.settings.lockFreq.nr?.mode, 0);
   });
 
-  it("calls a lock the router answered and ignored in both forms a mismatch", async () => {
+  it("calls a lock the router answered and ignored in every form a mismatch", async () => {
     const { session, posts } = router({ shared: {}, ignore: true });
     const check = newWriteCheck();
     await session((s) => checkedCellLock(s, check, { rat: "LTE", band: 3, arfcn: 1850, pci: 142 }, twoForms("mask").bands));
-    assert.equal(posts().length, 2);
+    assert.equal(posts().length, 3);
     assert.deepEqual([check.readback, check.reason], ["mismatch", "differs"]);
-    assert.deepEqual(check.forms?.map((a) => `${a.form}:${a.result}`), ["mask:no_effect", "decimal:no_effect"]);
+    assert.deepEqual(check.forms?.map((a) => `${a.form}:${a.result}`), ["mask:no_effect", "decimal:no_effect", "decimal-both:no_effect"]);
     assert.equal(ignoredFrequency(check), true, "the lock reads as before: nothing to roll back");
   });
 

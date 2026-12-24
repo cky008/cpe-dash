@@ -56,6 +56,7 @@ import {
   buildNrCellLockXml,
   buildUnlockAllLocksXml,
 } from "./band-lock.ts";
+import { type AntennaCodes, antennaCodes, decodeAntennaCode } from "./antenna-codes.ts";
 
 /**
  * The requests FengSui sends to a Huawei HiLink router for its reads and for the H168-383's verified
@@ -97,18 +98,6 @@ function splitDnsList(raw: string | null | undefined): string[] {
     .split(/[,;\s]+/)
     .map((s) => s.trim())
     .filter(Boolean);
-}
-
-function decodeAntennaCode(code: string | null | undefined): AntennaModeName {
-  if (code === "1") return "internal";
-  if (code === "2") return "external";
-  return "auto";
-}
-
-function encodeAntennaCode(mode: AntennaModeName): number {
-  if (mode === "internal") return 1;
-  if (mode === "external") return 2;
-  return 0;
 }
 
 /** Strictly parse `GET /api/wlan/wlandbho` (`{"MloEnable":bool,"DbhoEnable":bool}`). */
@@ -221,6 +210,7 @@ async function collectTelemetry(
   const sccListed = parseSecondaryCellsXml(secCellXml);
   const caScellXml = options.tolerant && sccListed.lteScc.length === 0 && sccListed.nrScc.length === 0 ? await optionalGet(session, "/api/net/ca-scell-info") : "";
 
+  const deviceName = (getXmlTag(deviceInfoXml, "DeviceName") ?? getXmlTag(basicInfoXml, "devicename") ?? "").trim();
   const rf = parseRfSignalSnapshot({
     signalXml,
     secCellXml,
@@ -229,6 +219,8 @@ async function collectTelemetry(
     cellInfoXml,
     plmnXml,
     redactIdentifiers: false,
+    // Not on a model whose readings were verified: the H165-383's `scc_pci` may be a 4G carrier's
+    nrLegFromSignal: options.tolerant === true && deviceName !== "H165-383",
   });
 
   const rawTraffic = parseTrafficSnapshot({ trafficXml, monthXml, startDateXml });
@@ -309,7 +301,6 @@ async function collectTelemetry(
     getXmlTag(statusXml, "temperature");
   const parsedTemp = parseNumberWithUnit(rawTemp);
 
-  const deviceName = (getXmlTag(deviceInfoXml, "DeviceName") ?? getXmlTag(basicInfoXml, "devicename") ?? "").trim();
   // #71 confirms the read on this modem. It shares the telemetry session; an optional read cannot erase its other readings.
   const pinXml = deviceName === "H165-383" ? await session.get("/api/pin/status").catch((err: unknown) => {
     if (!session.open) throw err;
@@ -399,13 +390,15 @@ const PIN_STATES: ReadonlyMap<string, SimState> = new Map([
 /**
  * The battery of a HiLink mobile router, in the `monitoring/status` answer the poll reads anyway
  * (protocol notes A 3.3: `<BatteryStatus>` `1` charging, `0` not; `<BatteryLevel>` a percentage, or
- * `1`–`4` bars on older firmware, worth 25 % each). A router without a battery leaves them empty; a
+ * `1`–`4` bars on older firmware, worth 25 % each; mobile routers may add `<BatteryPercent>`, used when
+ * it says 1 to 100). A router without a battery leaves them empty; a
  * level of `0` says nothing either way and is left out, so a CPE that answers zeros shows no battery.
  */
 export function hilinkRouterStatus(statusXml: string, pinXml = ""): RouterStatusSnapshot | null {
   const tag = (name: string): string => (getXmlTag(statusXml, name) ?? "").trim();
   const level = percentValue(tag("BatteryLevel"));
-  const charge = level === null || level === 0 ? null : level <= 4 ? level * 25 : level;
+  const percent = percentValue(tag("BatteryPercent"));
+  const charge = percent ? percent : level === null || level === 0 ? null : level <= 4 ? level * 25 : level;
   const snap = emptyRouterStatus();
   const status = tag("BatteryStatus");
   if (charge !== null && status !== "2") {
@@ -535,7 +528,7 @@ async function fetchHostListTolerant(session: EphemeralCpeSession, onHostInfo?: 
  * Antenna mode, and Mobile Data switch. All-or-nothing: the snapshot is made of booleans, so any
  * failed or malformed read fails the refresh instead of reporting a guessed switch state.
  */
-export async function fetchRouterSettings(session: EphemeralCpeSession): Promise<RouterSettingsSnapshot> {
+export async function fetchRouterSettings(session: EphemeralCpeSession, codes: AntennaCodes = antennaCodes(null)): Promise<RouterSettingsSnapshot> {
   const [
     upnpXml,
     dmzXml,
@@ -574,7 +567,7 @@ export async function fetchRouterSettings(session: EphemeralCpeSession): Promise
     bridgeModeEnabled: requireTag(bridgeXml, "bridgemode", "/api/security/bridgemode") === "1",
     wifi7: parseWifi7DbhoJson(wlandbhoJson),
     antenna: {
-      mode: decodeAntennaCode(antCode),
+      mode: decodeAntennaCode(antCode, codes),
       rawCode: antCode,
       antenna1Inserted: getXmlTag(antennaTypeXml, "antenna1insertstatus") === "1",
       antenna2Inserted: getXmlTag(antennaTypeXml, "antenna2insertstatus") === "1",
@@ -953,16 +946,17 @@ export async function updateWifi7Mlo(
 }
 
 /**
- * Switch physical/internal antenna mode (`0=auto`, `1=internal`, `2=external`) via `POST /api/device/antenna_set_type`.
+ * Switch physical/internal antenna mode (`0=auto`, `1=internal`, `2=external`, a few models the other way round) via `POST /api/device/antenna_set_type`.
  */
 export async function updateAntennaMode(
   session: EphemeralCpeSession,
-  mode: AntennaModeName
+  mode: AntennaModeName,
+  codes: AntennaCodes = antennaCodes(null)
 ): Promise<{ mode: AntennaModeName; rawCode: number }> {
   if (mode !== "auto" && mode !== "internal" && mode !== "external") {
     throw new CpeControlValidationError(`Invalid antenna mode "${String(mode)}"`);
   }
-  const rawCode = encodeAntennaCode(mode);
+  const rawCode = Number(codes[mode]);
   await session.postXml("/api/device/antenna_set_type", { antennasettype: rawCode });
   return { mode, rawCode };
 }

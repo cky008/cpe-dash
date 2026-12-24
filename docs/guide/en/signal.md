@@ -21,6 +21,8 @@ Here is an example card (with fictional values):
 | Uplink / downlink modulation `256QAM`, `MCS 20` | How much data is sent at a time | 256QAM is used only when the signal is good enough |
 | PUSCH / PUCCH `21 dBm` | Router transmit power | Close to the 23 dBm limit, indicating the router is relatively far from the cell tower |
 
+Some older Huawei models do not report the 5G band while they are on 4G and 5G at once, so FengSui works it out from the 5G channel. Bands n77 and n78 share some frequencies: where it could be either, you see `N77 / N78`.
+
 ## Check these three numbers first
 
 RSRP, RSRQ, and SINR tell you the most about signal health. RSRP shows whether you can connect and have sufficient coverage; SINR is a better indicator of how fast your connection can run [[Rohde & Schwarz: Smart macro network enhancements](https://www.rohde-schwarz.com/us/solutions/critical-infrastructure/mobile-network-testing/stories-insights/article-smart-macro-network-enhancements-antenna-tilt-optimization_253577.html)].

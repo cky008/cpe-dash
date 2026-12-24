@@ -10,6 +10,7 @@ import { genericDeleteSms, genericMarkSmsRead, genericSendSms } from "../src/dri
 import { prepareSmsSubmission } from "../src/sms/submission.ts";
 import { validateGenericSmsContent } from "../src/sms/text-mode.ts";
 import { type CpeFamilyOptions, type FamilySms, type FamilyWrites, blockNetwork, createCpeFamily } from "./helpers/cpe-family.ts";
+import { passRadioWaits } from "./helpers/radio-waits.ts";
 
 /**
  * Multi-model phase 3: the generic writes FengSui may do on a model nobody verified, once its owner
@@ -47,10 +48,16 @@ const posts = (cpe: ReturnType<typeof router>["cpe"]): Array<{ path: string; bod
   cpe.stats.writes.map((w) => ({ path: w.path, body: w.body.replace(/^<\?xml[^>]*\?>/, "") }));
 
 let restore: () => void;
+// The time a net-mode write gets to show passes at once here
+let radio: ReturnType<typeof passRadioWaits>;
 before(() => {
+  radio = passRadioWaits();
   restore = blockNetwork();
 });
-after(() => restore());
+after(() => {
+  radio.restore();
+  restore();
+});
 
 describe("generic writes: LTE band lock (net/net-mode)", () => {
   it("sends the router's own mode and 2G/3G bands back, changes only LTEBand, and reads it back", async () => {

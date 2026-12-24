@@ -648,8 +648,8 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
                 if (next.endsWith("unlock")) await again.catch(() => undefined);
                 else await assert.rejects(again);
                 fail = false;
-                // A refused lock on lock-freq goes out once in each written form of all_bands; the mask on net-mode has one form
-                assert.equal(faulted, next === "refused lock" && !mask ? 2 : 1);
+                // A refused lock on lock-freq goes out once in each written form (a 4G cell has a third, with an idle nr_info); the mask on net-mode has one form
+                assert.equal(faulted, next !== "refused lock" || mask ? 1 : model === "H165-383" && kind === "LTE cell" ? 3 : 2);
                 const state = controls.getPersistedLockState();
                 if (edit) {
                   if (mask) cpe.settings.netMode.LTEBand = "4";

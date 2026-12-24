@@ -77,9 +77,12 @@ import { validateGenericSmsContent } from "../../sms/text-mode.ts";
 import type { SmsWireMessage } from "../../sms/types.ts";
 import { h165NetworkMode, h165ReadLimit, h165ReadMode, h165Reconnect } from "./h165.ts";
 import { checkedRollback, RollbackExpired, verifyRollbackReadback } from "../readback.ts";
+import { bindFormMemory, bindWriteGate, markRollback } from "../write-forms.ts";
 import { genericLockState } from "../lock-state.ts";
 import { applyReservation, fetchLanSettings } from "./lan-settings.ts";
 import { checkFirewallActivation, applyFirewallChange, applyTimeRuleChange, applyWifiAccessChange, fetchAccessControl } from "./access-control.ts";
+import { antennaCodes } from "./antenna-codes.ts";
+import { unverifiedModeSettings, unverifiedNetworkMode } from "./mode-forms.ts";
 import type { LockBandCheck, NetModeKeep } from "./band-lock.ts";
 import {
   applyBandLock,
@@ -162,7 +165,10 @@ export class HilinkRouterSession implements RouterSession {
     this.#ctx = ctx;
   }
 
-  guardWrite<T>(_write: WriteContext, verify: () => void, work: () => Promise<T>): Promise<T> {
+  guardWrite<T>(write: WriteContext, verify: () => void, work: () => Promise<T>): Promise<T> {
+    // The forms of a write look up what this model took before, and ask its gate again, by its check
+    bindFormMemory(write.check, write.forms);
+    bindWriteGate(write.check, write.recheck);
     return this.#session.withFirstPostCheck(verify, work);
   }
 
@@ -233,7 +239,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   async readSettings(): Promise<RouterSettingsSnapshot> {
-    const settings = await fetchRouterSettings(this.#session);
+    const settings = await fetchRouterSettings(this.#session, antennaCodes(this.#ctx.device.current?.model));
     return { ...settings, routerRevision: this.#accessRevision };
   }
 
@@ -319,7 +325,7 @@ export class HilinkRouterSession implements RouterSession {
 
   /** Read on a model nobody verified only (`huaweiDriver.reads("cellular")`): the H168-383 is asked nothing. */
   async readCellular(): Promise<CellularSettingsSnapshot> {
-    const read = await genericCellularRead(this.#session, this.#usesH165Controls ? h165ReadMode : undefined);
+    const read = await genericCellularRead(this.#session, this.#usesH165Controls ? h165ReadMode : this.#ctx.device.unverifiedModel ? unverifiedModeSettings : undefined);
     if (this.#usesH165Controls) read.dataLimit = await h165ReadLimit(this.#session);
     const nowMs = Date.now();
     return { capturedAtIso: new Date(nowMs).toISOString(), capturedAtMs: nowMs, ...read };
@@ -1048,6 +1054,7 @@ export class HilinkRouterSession implements RouterSession {
   #rollingBack = false;
 
   async rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }> {
+    markRollback(write.check);
     this.#rollingBack = true;
     try {
       return await this.#rollBackLocks(request, write);
@@ -1288,7 +1295,7 @@ export class HilinkRouterSession implements RouterSession {
   }
 
   setAntennaMode(mode: AntennaModeName, write: WriteContext): Promise<{ mode: AntennaModeName; rawCode: number }> {
-    return write.generic ? checkedAntennaMode(this.#session, write.check, mode) : updateAntennaMode(this.#session, mode);
+    return write.generic ? checkedAntennaMode(this.#session, write.check, mode, antennaCodes(this.#ctx.device.current?.model)) : updateAntennaMode(this.#session, mode);
   }
 
   async setFirewallMacFilter(change: FirewallChange, ctx: AccessRequestContext, write: WriteContext): Promise<FirewallResult> {
@@ -1311,8 +1318,15 @@ export class HilinkRouterSession implements RouterSession {
   async setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
     if (fiveGMode !== undefined) checkFiveGMode(this.#usesH165Controls, mode, fiveGMode);
     if (this.#usesH165Controls) return await h165NetworkMode(this.#session, write.check, mode, fiveGMode === undefined ? undefined : FIVE_G_OPTION[fiveGMode]);
-    const previous = await genericNetworkMode(this.#session, write.check, mode);
+    const previous = await this.#writeMode(mode, write);
     return previous === mode ? { previous: null, unchanged: true } : { previous };
+  }
+
+  /** Several written forms are on record for routers nobody verified; the H168-383 and the H165-383 never get them. */
+  #writeMode(mode: NetworkMode, write: WriteContext): Promise<NetworkMode | null> {
+    const model = this.#ctx.device.current?.model;
+    if (!write.generic || model === "H168-383" || model === "H165-383") return genericNetworkMode(this.#session, write.check, mode);
+    return unverifiedNetworkMode(this.#session, write.check, mode, model);
   }
 
   scanOperators(write: WriteContext): Promise<OperatorChoice[]> {
@@ -1325,12 +1339,14 @@ export class HilinkRouterSession implements RouterSession {
 
   /** The way back from a mode or operator change the WAN did not survive (the only two HiLink has of the four). */
   async revertLinkChange(change: LinkChange, write: WriteContext): Promise<WanRepairOutcome> {
+    // What is on the router now is the change that cut the connection: no form's write-back may put it back
+    markRollback(write.check);
     if (change.kind === "sim_slot" || change.kind === "apn") throw unbuilt(change.kind === "sim_slot" ? "auto_restore_sim_slot" : "auto_restore_apn");
     const skipped = write.generic ? await readWanRepairBlockerTolerant(this.#session) : await readWanRepairBlocker(this.#session);
     if (skipped) return { applied: false, skipped };
     if (change.kind === "network_mode") {
       if (this.#usesH165Controls) await h165NetworkMode(this.#session, write.check, change.previous, change.previous5gOption);
-      else await genericNetworkMode(this.#session, write.check, change.previous);
+      else await this.#writeMode(change.previous, write);
     } else await genericSelectOperator(this.#session, write.check, change.previous);
     return { applied: true };
   }

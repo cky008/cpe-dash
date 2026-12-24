@@ -324,7 +324,7 @@ v1.9.0 分成几个里程碑，一个里程碑一节。每个里程碑推送之�
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
 | 电池：电量、充电、电池温度 | 中兴 goform | 读 | 资料 A zte-goform 第 270、346–348 行；`battery_pers` 是 0–4 档（中兴网页的电量图标） | 资料没写 `battery_pers` 是档位，按中兴网页补齐 | 第 5 步 | 已实现（`be6de2e`） |
 | 电池：电量、充电、充满 / 用完的剩余分钟、电池温度 | 中兴 zWRT | 读 | 资料 A zte-zwrt 第 219、272–275 行（`get_device_info` 的 `deviceInfoList`） | `bat_charger_connect` 只有样本，含义取自 Primovist/Scripting 与 ZTE_Desktop_Status | 第 5 步 | 已实现（`10fc7c5`） |
-| 电池：电量、充电 | 华为 | 读 | 资料 A huawei-hilink-scram 第 351–352 行 | `<BatteryPercent>` 两份资料都没有，不读 | 第 5 步 | 已实现（`b52d821`，只从已读的应答取） |
+| 电池：电量、充电 | 华为 | 读 | 资料 A huawei-hilink-scram 第 351–352 行 | `<BatteryPercent>` 两份资料都没有，公开抓包里有（mifi-control `25a262856589`，见第 45 节）；1–100 时优先用，否则用 `BatteryLevel` | 第 5 步 | 已实现（`b52d821`，只从已读的应答取） |
 | SIM 卡状态、PIN 是否开启、PIN / PUK 剩余次数、卡槽（实体卡 / 内置卡 1、2） | 中兴 goform | 读 | 资料 A zte-goform 第 269–270、278、292 行；取值取自中兴网页 | `pin_status`、`modem_main_state` 的取值资料没写，按中兴网页补齐 | 第 5 步 | 已实现（`be6de2e`） |
 | SIM 卡状态、PIN、卡槽（实体卡 / eSIM） | 中兴 zWRT | 读 | 资料 A zte-zwrt 第 220 行（`get_sim_info_before`）；`get_sim_info` 的字段取自 open-u60-pro，网页账号可调用取自 MU5250-OpenUI 的 rpcd 权限表 | `get_sim_info` 资料里没有；读不到时退回 `get_sim_info_before` | 第 5 步 | 已实现（`10fc7c5`） |
 | SIM 卡状态、PIN 剩余次数 | OpenWrt（AT） | 读 | 3GPP TS 27.007 `AT+CPIN?`；移远 AT 手册 `AT+QPINC?` | 资料里没有；剩余次数只在移远模组上读 | 第 5 步 | 已实现（`818ab69`，每台路由器 60 秒读一次） |
@@ -1716,3 +1716,55 @@ RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），�
 - MC7500 改射频前的开发者登录：要再交一次密码，没有加。那台上带方法名的 `Z-Tag` 离开这次登录没有用，也没有加。
 - [Kajkac/ZTE-MC-Home-assistant-repo](https://github.com/Kajkac/ZTE-MC-Home-assistant-repo/tree/d9a8a8a00b57) `d9a8a8a00b57`（GPL-3.0）用小写 `"sa"`，只有代码，型号是 G5 Ultra，没有给应答，没有加。
 - MC8512 搜网为空、解锁后报不符：没有原始应答，等真机。
+
+## 45. 华为其他型号：读数、`net-mode` 的回读、网络制式与锁小区的几种写法（2026-12-24）
+
+以下全部依据公开资料，未在真机上验证。只取事实（接口、字段、取值），没有复制代码或测试数据。H168-383 发出的请求没有变。
+
+| 改了什么 | 接口与字段 | 出处 | 还没确认的 |
+| :--- | :--- | :--- | :--- |
+| 纯数字的服务频段 | `device/signal` 的 `<band>3</band>`，没有 `bandInfo` | [d-donne/mifi-control](https://github.com/d-donne/mifi-control) `25a262856589`（MIT）；lteforum.at 帖子 huawei-band-tool.7970 第 20–22 页（2020-07-01，未注明许可证）；ispreview.co.uk 帖子 38203（2022-04-30，未注明）；[huawei-lte-api #105](https://github.com/Salamek/huawei-lte-api/issues/105)（LGPL-3.0）；[root-secyrity/routwatch](https://github.com/root-secyrity/routwatch) `781a2e9cbd22`（MIT） | 5G SA 下写什么没有公开抓包：不是 4G、频点也对不上时留空 |
+| `net-mode` 答错误码、过一会儿才生效 | `POST net/net-mode` 答 `-1` / `100006`，再读 `net/net-mode` | routwatch（H122-373，`100006`，最多约 20 秒）；[Esi-Abolfazl/cpe-band-scan](https://github.com/Esi-Abolfazl/cpe-band-scan) `def669c23870`（未注明许可证，H155-381，`-1`）；[PlayFaster/ha-huawei-router-5g-monitor](https://github.com/PlayFaster/ha-huawei-router-5g-monitor) `797e6946b8ac`（Apache-2.0，H165-383，`-1`） | 其他型号要等多久 |
+| 4G + 5G 同时在线时的 5G PCI | `device/signal` 的 `scc_pci`：`0x..` 或十进制，可为空 | huawei-lte-api #105；confusedbird.com 帖子 214（2022-12，未注明）；[ds1s1s1/Mawja](https://github.com/ds1s1s1/Mawja) `84c9cea41dec`（MIT，H155-383 的测试数据） | 有 4G 辅载波时它是不是 5G 的：与列出的 4G 辅载波相同就留空。H165-383 上它可能是 4G 辅载波的，不用 |
+| 5G 频段由频点推出 | `nrearfcn`，按 3GPP TS 38.104 的频段表 | routwatch；[fanoso/Huawei-router-Hack](https://github.com/fanoso/Huawei-router-Hack) `1c60253c38ee`（未注明） | n77 与 n78 重叠，两个都写出来 |
+| CQI 只收 0–15 | `cqi0`、`cqi1`、`nrcqi0`、`nrcqi1`；127、32639 表示没有 | lteforum.at；ispreview.co.uk 帖子 38203；huawei-lte-api #105；[EdouardVanbelle/huawei-e3372](https://github.com/EdouardVanbelle/huawei-e3372) `4061a4964a3c`（BSD-3-Clause） | — |
+| 带 `>=`、`<=` 的信号值 | `rssi` 等 | [zinen/node-red-contrib-huawei-router #1](https://github.com/zinen/node-red-contrib-huawei-router/issues/1) `028f2406cb48`（MIT）；ispreview.co.uk 帖子 38203；Huawei-router-Hack | SINR、RSRQ 只在代码里见过 |
+| 带宽 `1400KHz` | `dlbandwidth` 等 | [boychongzen18/Modem_Webui_Ori-End-Mod](https://github.com/boychongzen18/Modem_Webui_Ori-End-Mod) `57d852723e1e`（未注明） | 只有代码，没有抓包 |
+| 电量百分比 | `monitoring/status` 的 `BatteryPercent` | mifi-control（真机应答）；[tombuildsstuff/huawei-e5573-mifi-sdk-go](https://github.com/tombuildsstuff/huawei-e5573-mifi-sdk-go) `ff5f992d560c`（没有许可证文件） | 有的型号只是格数乘 25 |
+| `108005` 的意思 | 登录的会话过多 | [chanakalin/hilinkapi](https://github.com/chanakalin/hilinkapi) `a83632c1c6aa`（MIT）；[jinxo13/HuaweiB525Router](https://github.com/jinxo13/HuaweiB525Router) `579469969a2b`（MIT） | 只改文字，让位的做法不变 |
+| 天线编号 3 是混合 | `device/antenna_set_type` | Modem_Webui_Ori-End-Mod；[icjvc/Router-Setup](https://github.com/icjvc/Router-Setup) `60df2a47890f`（未注明）；[routery.pl](https://routery.pl/?p=3673)（B535 菜单） | 只显示，不发 |
+| B311-221、B312、B525s-65a、B618s-22d 的编号是 1 外置、2 内置 | 同上 | [alrescha79-cmd/huawei-manager-mobile](https://github.com/alrescha79-cmd/huawei-manager-mobile) `b532b2097e95`（MIT）；Router-Setup；[Renset/b311-221-chrome-extension](https://github.com/Renset/b311-221-chrome-extension) `08dd525531a2`（MIT）；[tpoechtrager/Huawei_Tool](https://github.com/tpoechtrager/Huawei_Tool) `d0b43af00aca`（GPL-3.0） | 其他型号照旧，靠 `antenna_type` 回读 |
+
+### 网络制式的几种写法（报告 `networkOption` 的未验证型号）
+
+默认按表中顺序；H122 开头的先发 `bands`。上次在这个型号上生效的排最前。
+
+| 名字 | 发什么 | 出处 |
+| :--- | :--- | :--- |
+| `option` | `NetworkMode` 加 `networkOption`（`00`、`08`）或 `LTEBandOption`（`03`） | cpe-band-scan（H155-381，真机） |
+| `bands` | `NetworkMode`、`NetworkBand`、`LTEBand`，频段照刚读到的发回 | routwatch（H122-373，真机） |
+| `bands-option` | 上一种再加 `networkOption` | ha-huawei-router-5g-monitor（H165-383 的搜网页面） |
+
+- `applied`：回读到的制式就是要的（`00` 看 `networkOption`，`03` 看 `LTEBandOption`，`08` 就是仅 5G）。
+- `refused`：路由器答了错误码，15 秒内四次回读都和原来一样。
+- `no_effect`：答了 OK 或没有应答，四次回读都和原来一样。
+- 三种都没生效、制式却变了的，把原来的制式写回一次（`restore`）。频段读不到，或靠当前选项表达不了要的制式时，不发带频段的写法。
+- 没有 `net_mode_list` 时，可选项取自 `net-mode-list` 的 `AccessList`：`00` 自动、`08` 仅 5G、`03` 仅 4G（出处：ha-huawei-router-5g-monitor）。
+
+### 锁 4G 小区的第三种写法
+
+| 名字 | 发什么 | 出处 |
+| :--- | :--- | :--- |
+| `decimal-both` | `lte_info` 同 `decimal`，后面加 `lock_mode` 0、内容为空的 `nr_info` | cpe-band-scan（H155-381 的管理页） |
+
+排在 `mask`、`decimal` 之后，只在锁前读到 5G 一侧 `lock_mode` 为 0 时发：否则它会解掉 5G 的锁。结果的意思和另两种相同。单独记住（`lte-cell-lock`）。
+
+### N5368X 的 `net/lock-freq`
+
+按读到的应答选，不轮流试。出处：[saadsalam85/huawei-n5368x-tool](https://github.com/saadsalam85/huawei-n5368x-tool) `a982966de5aab085efa65a04fe88b432dbd5d97e`（MIT，固件 10.0.5.2(H1SP8C1228)）。字段 `Mode`、`Enable`（0 无、1 频点、2 小区）、`Freq`、`Band`、`CellId`（写 PCI），全 0 解除。它只用 `Mode` 0 锁 4G；`Mode` 其他取值的意思没有记录，所以不提供 5G，读到别的 `Mode` 锁着时也不覆盖。有锁时再锁会答 `100003`，所以先解除。这个项目在锁定后还会写 `net/lte-band-info` 重置频段，烽燧不做：那会改动用户自己的频段设置。
+
+### 没有做的
+
+- 不带 `all_bands` 的锁、7 列辅载波、8 列邻区、`N77/` 频段、5G SA 下的 `N` 加数字和 `0x` 的 `<pci>`：没有公开记录。
+- 附近基站和辅载波的其他接口（`get_nbr_cell_info` 等）：没有公开记录。
+- 用 `net/cell-info` 补小区 ID 和 TAC：没有找到 `device/signal` 缺这两项的型号，#71 上两个接口的区域码还对不上。

@@ -782,6 +782,8 @@ export function experimentalVerdicts(probe: DeviceProbeResult, family: RouterFam
 export function lockFreqRatsOf(probe: DeviceProbeResult): Array<"LTE" | "NR"> {
   if (!probe.endpoints.some((e) => e.path === "/api/net/lock-freq" && e.state === "supported")) return [];
   const tags = new Set((probe.observations.find((o) => o.path === "/api/net/lock-freq")?.fields ?? []).map((f) => f.tag.toLowerCase()));
+  // An N5368X keeps one 4G lock in plain fields instead
+  if (!tags.has("lte_info.lock_mode") && !tags.has("nr_info.lock_mode") && ["enable", "freq", "band", "cellid"].every((tag) => tags.has(tag))) return ["LTE"];
   return (["LTE", "NR"] as const).filter((rat) => tags.has(`${rat === "LTE" ? "lte" : "nr"}_info.lock_mode`));
 }
 

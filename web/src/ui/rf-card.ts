@@ -105,7 +105,9 @@ export function mountRfCard(ctx: AppContext): void {
     const rf = telemetry.rf;
     const mode = accessMode(rf);
     const chips = carrierChips(rf);
-    const nrBands = chips.filter((c) => c.rat === "NR").map((c) => c.band);
+    const nrChips = chips.filter((c) => c.rat === "NR").map((c) => c.band);
+    // A router without carrier text may still list the 5G cell of an NSA link
+    const nrBands = nrChips.length > 0 ? nrChips : rf.nrScc.filter((c) => c.band !== "--").map((c) => bandLabel("NR", c.band));
     const lteBands = chips.filter((c) => c.rat === "LTE").map((c) => c.band);
     const nrPci = mode === "SA" ? rf.pci : (rf.nrScc[0]?.pci ?? null);
 

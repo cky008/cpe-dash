@@ -1115,7 +1115,7 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 | 锁小区、锁频点（`cellLock`） | 同一接口，`lock_mode` 2（频段、频点、PCI）或 1（只有频段和频点），H168-383 的载荷 | 写的那一边（`lte_info` / `nr_info`）必须在应答里；频段同上（LTE 还要在通告的频段里），频点在频段的下行范围内 | 那一边的 `lock_mode` 和唯一一条 `freq_info` 与写入的相同，`all_bands` 的核对同上（只有这一个频段） |
 | 安全开关（`securitySwitches`） | `POST /api/security/upnp`、`/api/security/dmz`、`/api/security/firewall-switch` | 先读这三个接口，任一读不到或有不是普通设置的内容（标签与取值都按白名单；有嵌套、属性或重名的标签也算）就一个都不写，报错里写出是哪个接口，白名单不收的标签也写出标签名（都不带取值）；每个接口把读到的全部设置按原顺序写回，只改要改的开关（华为网页的做法，不会把烽燧不认识的设置清掉）；DMZ 主机必须是 IPv4 | 再读三个接口，每项设置都与写入的相同为一致 |
 | Wi-Fi 7 MLO 与「5 GHz 优先」（`wifi`） | `POST /api/wlan/wlandbho`，和 H168-383 是同一个函数（`requests.ts` 的 `updateWifi7Mlo`，写法见 3.7 节）：一次一项，两项都改时先 MLO 后 DBHO | `GET` 同一接口，读不到就不写 | 每发一项就 `GET` 一次；还不是写入的值就每秒再读一次，最多 5 次。第一项对上才发第二项。最后两项都和预期相同为一致 |
-| 天线（`antenna`） | `POST /api/device/antenna_set_type`，`antennasettype` 取 H168-383 的编号（`0` 自动、`1` 内置、`2` 外置） | 先读 `antennasettype`：不是 0、1、2 的（例如有的页面的「混合」）不写；「混合」没有记录的编号，烽燧不发 | 设置读回相同；路由器报告 `antenna_type` 的 `antenna1type` / `antenna2type`（0 内置、1 外置）时，选内置或外置还要两路都对上（设置已经读回、两路还报着原来的天线时，每 3 秒再读一次，最多 5 次，仍对不上才记为不一致；每次重读最多等 3 秒，没有应答就沿用上次读到的；写入不重发。H165-383 上写后立刻读到的还是原来的天线，13 秒后再读已经是新的，#71）；不报告时内置、外置记为「未知」（来源对编号的说法相反，单看设置分不出） |
+| 天线（`antenna`） | `POST /api/device/antenna_set_type`，`antennasettype`：`0` 自动、`1` 内置、`2` 外置；B311-221、B312、B525s-65a、B618s-22d 是 `1` 外置、`2` 内置（公开资料，未在真机上验证） | 先读 `antennasettype`：不是 0、1、2 的不写；`3` 是「混合」（一内一外），只显示，不发 | 设置读回相同；路由器报告 `antenna_type` 的 `antenna1type` / `antenna2type`（0 内置、1 外置）时，选内置或外置还要两路都对上（设置已经读回、两路还报着原来的天线时，每 3 秒再读一次，最多 5 次，仍对不上才记为不一致；每次重读最多等 3 秒，没有应答就沿用上次读到的；写入不重发。H165-383 上写后立刻读到的还是原来的天线，13 秒后再读已经是新的，#71）；不报告时内置、外置记为「未知」（来源对编号的说法相反，单看设置分不出） |
 | 访问控制（`accessControl`） | H168-383 的 Wi-Fi MAC 过滤（`/api/wlan/multi-macfilter-settings`）与上网时段请求（[`access-control.ts`](../../src/drivers/huawei/access-control.ts)） | 和 H168-383 一样，不让一次修改切断运行烽燧的机器和发出请求的设备：设备列表（`system/HostInfo`）没标出这两台时，可能断开设备的改动不发 | 回读的名单或时段与写入的相同；读回失败记为无法核对，不算写入失败 |
 
 `all_bands` 有两种写法，各有出处：`mask` 是 H168-383 管理页的十六进制频段掩码（第 b 个频段是第 b − 1 位，B1 + B3 写 `5`）；`decimal` 是 H155-381 的 4.x 管理页的十进制逗号列表（B1 + B3 写 `1,3`，锁小区时就是那一个频段号；cpe-band-scan）。上表各行写的是每个型号**先发**的那一种：H155、H153、H158（型号以 `H155-`、`H153-`、`H158-` 开头）先发 `decimal`，其他型号（H165-383 等）先发 `mask`。
@@ -1132,6 +1132,12 @@ H168-383 通过了协议验证。其他型号按功能登记真机报告：华�
 发另一种写法之前还有两个条件：从发第一种算起不到 20 秒（第一种马上被拒时，等满约 12.5 秒），而且这项写入仍然开着（等待期间用户关掉了就不发；锁已被改动的先写回，再报权限变了）。这些回读每次最多等 3 秒。
 
 会话最长 90 秒。只算等待和读到超时的回读，两种写法加写回都在这之内：第一种超过 20 秒就没有第二种，之后每发一次最多再等 24 秒（4 次回读各 3 秒，加 12 秒等待）。写入请求自己挂到超时（15 秒）的不在这个保证里，仍可能把会话用完；会话一到期就什么都发不出去了，锁也不会写回。
+
+锁 4G 小区或频点还有第三种写法 `decimal-both`：十进制的 `lte_info`，后面加 `lock_mode` 0、内容为空的 `nr_info`（H155-381 的管理页两边都发）。排在最后，只在锁前读到 5G 一侧没有锁时发，因为它会把 5G 的锁解掉。只有两种写法时，第二种最晚在第一种发出后 20 秒内发出；有这第三种时放宽到 30 秒：前两种各等满（约 25 秒）之后第三种还发得出去，再加上写回，也在会话的 90 秒之内。未在真机上验证。
+
+N5368X 的 `net/lock-freq` 没有两侧，只有 `Mode`、`Enable`、`Freq`、`Band`、`CellId`：`Enable` 0 无锁、1 锁频点、2 锁小区，`CellId` 写 PCI，全 0 解除。烽燧按读到的应答认出它，只提供 4G，`Mode` 一律发 0。已经锁着时先解除再锁；答错误码或没有应答时每 4 秒读一次，最多 4 次，由回读决定；没锁上就把原来的写回一次，新锁被拒、之后又什么都读不出来时也写回一次（原来那把已经为它解除了）；断网回退时不写回（原来那把就是造成断网的锁），读不懂的锁也先解除再写。未在真机上验证。
+
+**`net/net-mode` 答错误码时**（上表的 LTE 锁频和 A.12 的网络制式都这样；依据见实现依据第 45 节）：路由器答 `-1` 或 `100006` 时先不算失败：马上读一次，之后每 5 秒再读，最多 5 次。读到要的值就算成功；仍和原来一样就报路由器的错误码。答 OK 但还没变的，也这样再读。请求只发一次，其他错误码立即报错。H168-383 不走这里。未在真机上验证。
 
 两种写法写出来一样的不分：解除（`lock_mode` 0，`all_bands` 留空）、只锁 B1 或 B2（n1、n2）时字面相同，只发一次，记录里没有 `forms`。同时锁 4G 和 5G 频段的写入里，`net/net-mode` 的 LTE 掩码只有一种写法，只发一次；换写法的只是 `lock-freq` 那一步，它两种都被拒之后，LTE 掩码照旧立刻写回。H168-383 不走这里，它的请求一个字节都没变。
 
@@ -1175,7 +1181,7 @@ H155、H153、H158 不同固件的 4G 锁频写法不同。烽燧在加密的锁
 | `mobileData` | `dialup/mobile-dataswitch` 应答带 `dataswitch` |
 | `smsWrite` | `sms/sms-count` 应答带 `LocalUnread` 与 `LocalInbox` |
 | `bandLock` 的 5G 部分 | `net/lock-freq` 应答带 `nr_info/lock_mode`（只影响能不能锁 5G 频段，LTE 锁频照上一行） |
-| `cellLock` | `net/lock-freq` 应答带 `lte_info/lock_mode` 或 `nr_info/lock_mode`；只能锁应答里有的那一边 |
+| `cellLock` | `net/lock-freq` 应答带 `lte_info/lock_mode`、`nr_info/lock_mode`，或 `Enable`、`Freq`、`Band`、`CellId` 四项（只提供 4G）；只能锁应答里有的那一边 |
 | `domainFilter` | `security/feature-switch` 和 `system/HostInfo` 有应答，并且 `security/url-filter` 有应答，或 `security/feature-switch` 带 `url_whitelist_display` 与 `url_devmac_enable`，且安全菜单完整读到并显示 `urlfilter`（H168-383 的 URL 过滤关着时名单接口回 `100002`）。名单接口有应答时，没有安全菜单的老布局也算，认得出菜单的仍要有 `urlfilter` |
 | `securitySwitches` | `security/upnp` 带 `UpnpStatus`，`security/dmz` 带 `DmzStatus` 与 `DmzIPAddress`，`security/firewall-switch` 带五个开关（`FirewallMainSwitch`、`FirewallIPFilterSwitch`、`FirewallWanPortPingSwitch`、`firewallmacfilterswitch`、`firewallurlfilterswitch`） |
 | `wifi` | `wlan/wlandbho` 有应答（JSON） |
@@ -1241,7 +1247,7 @@ H165-383 的「5G 模式」（`networkOption`：`0` 仅 NSA、`1` 仅 SA、`2` S
   | 4 仅 4G TDD | `lte_tdd` | `03` + `LTEBandOption 2` |
   | 5 仅 4G FDD | `lte_fdd` | `03` + `LTEBandOption 1` |
 
-  读的时候 `00` 看 `networkOption`，`03` 看 `LTEBandOption`（另一个字段的值不管）。有哪几种看 `GET /config/network/net-mode.xml` 的 `<net_mode_list>`（H168-383 是 `0;1;2;3;4;5`）；读不到这个清单就一种都不提供，`net-mode-list` 的 `AccessList`（H168-383 是 `00`、`08`、`03`）在这类路由器上不用来定选项。回读两个字段都对才算一致。
+  读的时候 `00` 看 `networkOption`，`03` 看 `LTEBandOption`（另一个字段的值不管）。有哪几种看 `GET /config/network/net-mode.xml` 的 `<net_mode_list>`（H168-383 是 `0;1;2;3;4;5`）；H168-383 上读不到这个清单就一种都不提供，它的 `net-mode-list` 的 `AccessList`（`00`、`08`、`03`）不用来定选项。未验证的型号读不到时，用 `net-mode-list` 的 `AccessList`：`00` 自动、`08` 仅 5G、`03` 仅 4G；写入按 `option`、`bands`、`bands-option` 的顺序试（H122 开头的先发 `bands`），由回读决定（依据见实现依据第 45 节，未在真机上验证）。H165-383 仍用自己的写法。回读两个字段都对才算一致。
 - **被拒的写法**：三个字段（`NetworkMode`、`NetworkBand`、`LTEBand`）不带 `networkOption` 的，任何制式都拒（连写回当前值也拒）；`03` 或 `0803` 配 `networkOption` 的，不论取值都拒。错误码都是 `-1`。大小写、`NetworkBand` 取值都不影响结果（7 种格式逐一试过）。
 - **锁频**：三个字段之后带上当前制式的那一个字段（`modeOptionOf`；`00` 带 `networkOption`，`03` 带 `LTEBandOption`），锁频之后制式不变。H168-383 自己的锁频走 3.4 节（`NetModeKeep`）。
 - **实际制式**：仅 4G 生效后 10 秒内 `device/signal` 的 5G 读数（`nrrsrp` 等）消失，改回 SA + NSA 后 10–30 秒回来；`monitoring/status` 的 `CurrentNetworkTypeEx` 一直是 `1011`，不能用来判断。

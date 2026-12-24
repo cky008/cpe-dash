@@ -214,8 +214,8 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
     probe: {
       // `net/net-mode-list` advertises LTE bands, and `net/net-mode` has what the write sends back
       bandLock: { lteBands: true, all: [NET_MODE_SETTINGS] },
-      // `net/lock-freq` answers with a side to lock (the H168-383 refuses this read; the H165-383 answers it, #71)
-      cellLock: { any: [{ path: LOCK_FREQ, tags: ["lte_info.lock_mode"] }, { path: LOCK_FREQ, tags: ["nr_info.lock_mode"] }] },
+      // `net/lock-freq` answers with a side to lock (the H168-383 refuses this read; the H165-383 answers it, #71), or with the N5368X's plain fields for one 4G lock
+      cellLock: { any: [{ path: LOCK_FREQ, tags: ["lte_info.lock_mode"] }, { path: LOCK_FREQ, tags: ["nr_info.lock_mode"] }, { path: LOCK_FREQ, tags: ["Enable", "Freq", "Band", "CellId"] }] },
       // The three switches the write reads first and writes back whole
       securitySwitches: {
         all: [

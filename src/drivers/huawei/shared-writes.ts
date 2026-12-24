@@ -7,8 +7,9 @@ import { type BandInput, type RatName, bandsToHexMask, parseBandNumber, validate
 import { lteBandInfo, nrBandInfo } from "../../rf-math.ts";
 import { ALL_BANDS_64_HEX, hexToBands, isAllBands64 } from "../../band-mask.ts";
 import { ALL_LTE_BANDS, ALL_NR_BANDS } from "../bands.ts";
-import { sendInForms } from "../write-forms.ts";
-import { type AllBandsForm, type LockBandCheck, type LockFreqSide, type LockFreqState, allBandsText, buildNrBandLockXml, buildUnlockAllLocksXml, inAllBandsForm, lockBandForms, parseLockFreq } from "./band-lock.ts";
+import { formsInOrder, sendInForms, tookForm } from "../write-forms.ts";
+import { type AntennaCodes, antennaCodes } from "./antenna-codes.ts";
+import { type AllBandsForm, type LockBandCheck, type LockFreqSide, type LockFreqState, allBandsText, flatLockXml, buildNrBandLockXml, buildUnlockAllLocksXml, inAllBandsForm, lockBandForms, parseLockFreq } from "./band-lock.ts";
 import { cellLockStateOf, prepareCellLockPayload, readFirewallSwitches, updateAntennaMode } from "./requests.ts";
 
 /**
@@ -38,12 +39,6 @@ const ANTENNA_SET = "/api/device/antenna_set_type";
 const ANTENNA_IN_USE = "/api/device/antenna_type";
 
 /**
- * The H168-383's antenna codes (section 3.7), the only ones tested on a router. Two other sources number
- * internal and external the other way round, untested (implementation sources, #71); the read-back of the
- * antenna in use shows a router that reads them so.
- */
-const ANTENNA_CODES: Readonly<Record<"auto" | "internal" | "external", string>> = { auto: "0", internal: "1", external: "2" };
-/**
  * How long the ports get to follow a setting that read back as asked: an H165-383 still reported the
  * earlier antenna right after the write and the one asked for 13 s later (#71).
  */
@@ -68,6 +63,13 @@ const LOCK_SETTLE_READ_TIMEOUT_MS = 3_000;
  * may not hold another form and the write-back.
  */
 const LOCK_NEXT_FORM_WITHIN_MS = 20_000;
+/**
+ * The same limit where three forms are on record (a 4G cell lock's `decimal-both`): two forms refused at
+ * once take about 25 s, and a third begun by then still leaves the session time for the write-back.
+ */
+const LOCK_THIRD_FORM_WITHIN_MS = 30_000;
+/** How long a router with a flat `lock-freq` may take to answer a lock: it searches the network first. */
+const FLAT_LOCK_TIMEOUT_MS = 20_000;
 
 /**
  * The HiLink models whose own 4.x web page (`js/lockband.js`) locks 4G bands on `net/lock-freq`, not
@@ -363,9 +365,32 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
   };
   const took = (after: LockFreqState): boolean =>
     nrBands === "all" ? unlocked(after, !!before.lte, true) : (after.lte ? after.lte.mode === 0 : !before.lte) && shown(after);
-  await sendLockFreq(session, check, before, bands, ["nr"], requests.map(({ name, built }) => ({ name, xml: built, shown, took })));
+  await sendLockFreq(session, check, before, lockRun(bands), ["nr"], requests.map(({ name, built }) => ({ name, xml: built, shown, took })));
   return before;
 }
+
+/** `decimal-both`: a 4G cell lock that names an idle `nr_info` beside it, as the H155-381's page writes one. */
+type LockFormName = AllBandsForm | "decimal-both";
+
+/** Told the form that took: the two forms of `all_bands` alone. */
+const tellForm = (bands: Pick<LockBandCheck, "onForm">) => (name: LockFormName): void => {
+  if (name !== "decimal-both") bands.onForm?.(name);
+};
+
+/**
+ * What a run of lock forms takes from the write: whom to tell the form that took, the write's gate to ask
+ * again before a further form, and whether the lock is left as the forms left it (a rollback).
+ */
+interface LockRun extends Pick<LockBandCheck, "recheck" | "keepAsLeft"> {
+  onForm: (name: LockFormName) => void;
+}
+
+function lockRun(bands: LockBandCheck, onForm: (name: LockFormName) => void = tellForm(bands)): LockRun {
+  return { onForm, ...(bands.recheck ? { recheck: bands.recheck } : {}), ...(bands.keepAsLeft ? { keepAsLeft: true as const } : {}) };
+}
+
+/** What a 4G cell lock remembers `decimal-both` by; the two forms of `all_bands` are remembered for every lock. */
+const LTE_CELL_LOCK = "lte-cell-lock";
 
 /**
  * One written form of a `lock-freq` request: its body, whether the lock read back shows the router
@@ -373,7 +398,7 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
  * as the write wanted (`took`: also what the request does to the other side).
  */
 interface LockFreqForm {
-  name: AllBandsForm;
+  name: LockFormName;
   xml: string;
   shown: (after: LockFreqState) => boolean;
   took: (after: LockFreqState) => boolean;
@@ -405,9 +430,9 @@ function lockFreqRestore(session: EphemeralCpeSession, before: LockFreqState, om
  * Send a `lock-freq` write and read the lock back into `check`. With one form (the unlock, a router
  * with one form on record, or bands that read the same in every form: B1, B2) the request goes out
  * once, as it always did. With more, the forms go out in turn until the sides the write names (`named`)
- * read back as asked (`sendInForms`): the form that took is told to `bands.onForm`, and when none did,
+ * read back as asked (`sendInForms`): the form that took is told to `lock.onForm`, and when none did,
  * the lock from before is written back where the attempts changed it (not in a rollback,
- * `bands.keepAsLeft`; without the side the request left out, `omit`). A form that does not show at
+ * `lock.keepAsLeft`; without the side the request left out, `omit`). A form that does not show at
  * once is read again for a few seconds before the next goes out (`LOCK_SETTLE_MS`). A read-back that
  * still lacks a side the write names, or one the lock had before, says nothing about the form, so no
  * other form follows it. Returns the lock read back (`null`: unreadable).
@@ -416,11 +441,12 @@ async function sendLockFreq(
   session: EphemeralCpeSession,
   check: WriteCheck,
   before: LockFreqState,
-  bands: Pick<LockBandCheck, "onForm" | "recheck" | "keepAsLeft">,
+  lock: LockRun,
   named: ReadonlyArray<"lte" | "nr">,
   built: ReadonlyArray<LockFreqForm>,
   omit?: "lte" | "nr"
 ): Promise<LockFreqState | null> {
+  if (before.flat && built[0]) return await sendFlatLock(session, check, before, built[0], lock.keepAsLeft === true);
   const forms = built.filter((form, i) => built.findIndex((other) => other.xml === form.xml) === i);
   const [first, ...others] = forms;
   check.endpoints.push(LOCK_FREQ);
@@ -431,7 +457,7 @@ async function sendLockFreq(
     settleCheck(check, after === null ? null : first.took(after));
     return after;
   }
-  const result = await sendInForms<LockFreqState, AllBandsForm>({
+  const result = await sendInForms<LockFreqState, LockFormName>({
     endpoint: LOCK_FREQ,
     check,
     forms: forms.map((form) => ({ name: form.name, send: () => session.postRaw(LOCK_FREQ, form.xml), took: form.shown })),
@@ -439,16 +465,67 @@ async function sendLockFreq(
     unchanged: (after) => (["lte", "nr"] as const).every((key) => before[key] === null || sameSide(before[key], after[key])),
     unclear: (after) => named.some((key) => after[key] === null || after[key].mode === null) || (["lte", "nr"] as const).some((key) => before[key] !== null && after[key] === null),
     // A side the write itself named went out in the forms, whatever the page leaves out: it is written back too
-    restore: bands.keepAsLeft ? null : lockFreqRestore(session, before, omit && !named.includes(omit) ? omit : undefined),
-    onForm: bands.onForm,
-    recheck: bands.recheck,
-    nextFormWithinMs: LOCK_NEXT_FORM_WITHIN_MS,
+    restore: lock.keepAsLeft ? null : lockFreqRestore(session, before, omit && !named.includes(omit) ? omit : undefined),
+    onForm: lock.onForm,
+    recheck: lock.recheck,
+    nextFormWithinMs: forms.length > 2 ? LOCK_THIRD_FORM_WITHIN_MS : LOCK_NEXT_FORM_WITHIN_MS,
     settle: { reads: LOCK_SETTLE_READS, pause: () => session.waitForRadio(LOCK_SETTLE_MS) },
   });
   frequencyResults.set(check, { before, after: result.state });
   // The form took: the write's own check then also covers what the request does to the other side
   settleCheck(check, result.took === null ? null : result.took && (forms.find((form) => form.name === result.form)?.took(result.state) ?? false));
   return result.state;
+}
+
+/**
+ * The same write to a router that keeps one 4G lock in plain fields (`flatLockXml`). It refuses a new lock
+ * while one is held, so that one is taken off first, and put back when the new one did not take. It can
+ * answer with an error while the modem is still at work: the lock read back decides. In a rollback
+ * (`keepAsLeft`) the held lock is the one that cut the connection: it is taken off whatever it reads as,
+ * and never put back.
+ */
+async function sendFlatLock(session: EphemeralCpeSession, check: WriteCheck, before: LockFreqState, form: LockFreqForm, keepAsLeft = false): Promise<LockFreqState | null> {
+  const xml = flatLockXml(form.xml);
+  const old = before.lte;
+  if (xml === null) throw new CpeControlValidationError("This router's lock-freq holds one 4G channel or cell only; nothing was written");
+  const post = (body: string): Promise<unknown> => session.postRaw(LOCK_FREQ, body, { overrideTimeoutMs: FLAT_LOCK_TIMEOUT_MS });
+  const off = flatLockXml(buildUnlockAllLocksXml());
+  const back = old?.mode === 1 || old?.mode === 2 ? flatLockXml(buildXmlRequest({ lte_info: sideXml(sideAsRead(old, "LTE")) })) : null;
+  if (xml !== off && old?.mode !== 0 && !back && !keepAsLeft) throw new CpeControlValidationError("This router holds a lock FengSui could not put back; take it off first. Nothing was written");
+  check.endpoints.push(LOCK_FREQ);
+  let failure: { error: unknown } | null = null;
+  try {
+    if (xml !== off && off && (back || (keepAsLeft && old?.mode !== 0))) await post(off);
+    await post(xml);
+  } catch (err) {
+    // No answer in time says as little as an error code, as long as the session goes on
+    if (!session.open) throw err;
+    failure = { error: err };
+  }
+  const settled = async (shows: (state: LockFreqState) => boolean): Promise<LockFreqState | null> => {
+    let after = await lockFreqOrNull(session);
+    for (let read = 1; read < LOCK_SETTLE_READS && (after === null || !shows(after)); read += 1) {
+      await session.waitForRadio(LOCK_SETTLE_MS);
+      after = await lockFreqOrNull(session);
+    }
+    return after;
+  };
+  let after = await settled(form.took);
+  let took = after === null ? null : form.took(after);
+  // A refused write that left the lock as it was did not take, even where it already read as asked
+  if (failure && after && sameSide(before.lte, after.lte)) took = false;
+  // Put back where it reads otherwise, and where a refused lock left nothing to read: the held one was taken off for it
+  const changed = after ? took === false && !sameSide(before.lte, after.lte) : failure !== null;
+  if (changed && back && !keepAsLeft) {
+    await post(back).catch((err: unknown) => {
+      if (!session.open) throw err;
+    });
+    after = await settled((state) => sameSide(before.lte, state.lte));
+  }
+  if (failure && took !== true) throw failure.error;
+  frequencyResults.set(check, { before, after });
+  settleCheck(check, took);
+  return after;
 }
 
 /**
@@ -464,7 +541,7 @@ export async function checkedLockFreqUnlock(session: EphemeralCpeSession, check:
   const nr = before === null ? reported.length !== 1 || reported.includes("NR") : before.nr !== null || before.lte === null;
   const xml = lte && nr ? buildUnlockAllLocksXml() : buildXmlRequest(lte ? { lte_info: off } : { nr_info: off });
   check.endpoints.push(LOCK_FREQ);
-  await session.postRaw(LOCK_FREQ, xml);
+  await session.postRaw(LOCK_FREQ, (before?.flat && flatLockXml(xml)) || xml);
   const after = await lockFreqOrNull(session);
   frequencyResults.set(check, { before: before ?? { lte: null, nr: null }, after });
   settleCheck(check, after === null ? null : unlocked(after, lte || reported.includes("LTE"), nr || reported.includes("NR")));
@@ -486,7 +563,16 @@ export async function checkedCellLock(session: EphemeralCpeSession, check: Write
     return side?.mode === (pci === null ? 1 : 2) && named && allBandsAgree(side.allBands, [band]);
   };
   const took = (after: LockFreqState): boolean => (command.rat === "LTE" || (after.lte ? after.lte.mode === 0 : !before.lte)) && shown(after);
-  await sendLockFreq(session, check, before, bands, [command.rat === "LTE" ? "lte" : "nr"], requests.map(({ name, built }) => ({ name, xml: built.xml, shown, took })));
+  const forms: LockFreqForm[] = requests.map(({ name, built }) => ({ name, xml: built.xml, shown, took }));
+  const both = command.rat === "LTE" && forms.length > 1 && before.nr?.mode === 0 ? withIdleNr(prepareCellLockPayload(command, inAllBandsForm(bands, "decimal")).xml) : null;
+  // The idle 5G side would take a 5G lock off, so this form goes out only where the router reported none
+  if (both) forms.push({ name: "decimal-both", xml: both, shown, took });
+  const ordered = formsInOrder(check, LTE_CELL_LOCK, forms);
+  const onForm = (name: LockFormName): void => {
+    tellForm(bands)(name);
+    if (name === "decimal-both" || ordered[0]?.name === "decimal-both") tookForm(check, LTE_CELL_LOCK)(name);
+  };
+  await sendLockFreq(session, check, before, lockRun(bands, onForm), [command.rat === "LTE" ? "lte" : "nr"], ordered);
   const locked = cellLockStateOf(command, band);
   // A 4G cell lock names lte_info alone. A partial reply or a concurrent
   // edit on NR must not become the new rollback target.
@@ -497,6 +583,11 @@ export async function checkedCellLock(session: EphemeralCpeSession, check: Write
     return lockFreqStateAfter(before, releasedRadios(check).includes("LTE") ? { lte: "all" } : {});
   }
   return state;
+}
+
+/** A 4G lock's payload with a 5G side that locks nothing after it. */
+function withIdleNr(xml: string): string {
+  return xml.replace("</lte_info>", "</lte_info><nr_info><lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands></all_bands></nr_info>");
 }
 
 /** A side of a `lock-freq` write: its mode, its `freq_info` entries, its `all_bands`. */
@@ -576,7 +667,7 @@ async function writeLockFreqSides(
       took: (after: LockFreqState): boolean => lteWritten(after) && nrWritten(after),
     };
   });
-  await sendLockFreq(session, check, before, bands, requests[0]?.built.named ?? [], requests.map(({ name, built }) => ({ name, xml: built.xml, shown: built.shown, took: built.took })), opts.omit);
+  await sendLockFreq(session, check, before, lockRun(bands), requests[0]?.built.named ?? [], requests.map(({ name, built }) => ({ name, xml: built.xml, shown: built.shown, took: built.took })), opts.omit);
 }
 
 /** The lock read before, with the side each target names (refused before anything is sent when the answer lacks it). */
@@ -873,23 +964,23 @@ export async function checkedSecuritySwitches(
 }
 
 /**
- * The antenna with the H168-383's codes (0 auto, 1 internal, 2 external), on a router whose setting
+ * The antenna with this model's codes (`antenna-codes.ts`: 0 auto, 1 internal, 2 external on all but a few), on a router whose setting
  * reads as one of them, then read back: the setting itself, and where the router reports which
  * antenna each port uses (`antenna1type`, `antenna2type`: 0 internal, 1 external, as PlayFaster
  * measured on an H165-383), that it uses the one asked for. The ports can report the earlier antenna
  * for some seconds after the setting has taken: they are read again, every 3 s and up to 5 times,
  * before that counts as a mismatch, and the write is never sent again. A read of them that fails or
- * hangs leaves what was read last. The mix mode some pages offer has no
- * code on record and is never sent, nor is anything to a router whose setting reads as another code.
+ * hangs leaves what was read last. The mix mode some pages offer is
+ * shown but never sent, nor is anything to a router whose setting reads as another code.
  */
-export async function checkedAntennaMode(session: EphemeralCpeSession, check: WriteCheck, mode: AntennaModeName): Promise<{ mode: AntennaModeName; rawCode: number }> {
+export async function checkedAntennaMode(session: EphemeralCpeSession, check: WriteCheck, mode: AntennaModeName, codes: AntennaCodes = antennaCodes(null)): Promise<{ mode: AntennaModeName; rawCode: number }> {
   if (mode !== "auto" && mode !== "internal" && mode !== "external") throw new CpeControlValidationError(`This router's antenna has no "${String(mode)}" mode: choose auto, internal or external`);
   const current = getXmlTag(await session.get(ANTENNA_SET), "antennasettype")?.trim();
   if (current !== "0" && current !== "1" && current !== "2") {
     throw new CpeControlValidationError("This router's antenna setting is not one of the three FengSui writes (auto, internal, external); nothing was written");
   }
   check.endpoints.push(ANTENNA_SET);
-  const result = await updateAntennaMode(session, mode);
+  const result = await updateAntennaMode(session, mode, codes);
   let setting: string | null;
   let inUse: string | null = null;
   try {
@@ -904,15 +995,15 @@ export async function checkedAntennaMode(session: EphemeralCpeSession, check: Wr
     const want = mode === "internal" ? "0" : "1";
     const portsOf = (xml: string | null): string[] => xml === null ? [] : ["antenna1type", "antenna2type"].map((tag) => getXmlTag(xml, tag)?.trim()).filter((value): value is string => value === "0" || value === "1");
     let ports = portsOf(inUse);
-    for (let read = 0; read < ANTENNA_SETTLE_READS && setting === ANTENNA_CODES[mode] && mode !== "auto" && ports.length > 0 && !ports.every((port) => port === want); read++) {
+    for (let read = 0; read < ANTENNA_SETTLE_READS && setting === codes[mode] && mode !== "auto" && ports.length > 0 && !ports.every((port) => port === want); read++) {
       // Cut short only when the session itself is over (its deadline, a stop): the write then fails as a whole, whatever was read
       try { await session.waitForRadio(ANTENNA_SETTLE_MS); } catch { break; }
       const again = portsOf(await session.get(ANTENNA_IN_USE, {}, ANTENNA_SETTLE_READ_TIMEOUT_MS).catch(() => null));
       if (again.length > 0) ports = again;
     }
     // Without a port report, internal and external cannot be told apart (sources disagree on the codes): unknown
-    if (setting === ANTENNA_CODES[mode] && mode !== "auto" && ports.length === 0) settleCheck(check, null);
-    else settleCheck(check, setting === ANTENNA_CODES[mode] && (mode === "auto" || ports.every((port) => port === want)));
+    if (setting === codes[mode] && mode !== "auto" && ports.length === 0) settleCheck(check, null);
+    else settleCheck(check, setting === codes[mode] && (mode === "auto" || ports.every((port) => port === want)));
   }
   return result;
 }

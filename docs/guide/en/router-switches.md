@@ -88,7 +88,7 @@ Combines 2.4 GHz and 5 GHz into a single Wi-Fi network name (SSID), allowing the
 
 <a id="antenna"></a>
 
-Some models include external antenna ports. You can select "Auto," "Built-in," or "External" here, and see whether each port has an antenna connected. If no external antennas are connected, keep this set to "Auto" or "Built-in"; under normal conditions, the built-in antennas are sufficient [[Huawei: Purpose of external antenna ports](https://consumer.huawei.com/en/support/content/en-us00728109/)].
+Some models include external antenna ports. You can select "Auto," "Built-in," or "External" here, and see whether each port has an antenna connected. If no external antennas are connected, keep this set to "Auto" or "Built-in"; under normal conditions, the built-in antennas are sufficient [[Huawei: Purpose of external antenna ports](https://consumer.huawei.com/en/support/content/en-us00728109/)]. If you chose the mixed mode (one built-in and one external antenna) on a Huawei router's own page, it is shown here as "Both". On Huawei routers FengSui sets only the three modes above, and one in the mixed mode has to be switched on its own page first.
 
 ## Mobile data, reconnecting, and rebooting
 

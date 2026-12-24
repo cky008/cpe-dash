@@ -21,6 +21,8 @@ order: 12
 | 上 / 下行调制 `256QAM`，`MCS 20` | 每次传多少数据 | 信号够好时才能用到 256QAM |
 | PUSCH / PUCCH `21 dBm` | 路由器的发射功率 | 接近上限 23 dBm，说明离基站较远 |
 
+有的华为老型号同时连着 4G 和 5G 时不报告 5G 频段，烽燧按 5G 频点算出来。n77 和 n78 有一段频率重叠，算不出是哪一个时显示 `N77 / N78`。
+
 ## 先看这三个数
 
 RSRP、RSRQ 和 SINR 最能说明信号好坏。RSRP 说明能不能连上、覆盖够不够；SINR 更能说明速度能跑多快 [[Rohde & Schwarz: Smart macro network enhancements](https://www.rohde-schwarz.com/us/solutions/critical-infrastructure/mobile-network-testing/stories-insights/article-smart-macro-network-enhancements-antenna-tilt-optimization_253577.html)]。

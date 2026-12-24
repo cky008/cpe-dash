@@ -22,7 +22,7 @@ export const CPE_ERROR_DESCRIPTIONS: Readonly<Record<string, string>> = {
   "108001": "用户名错误 (Wrong username)",
   "108002": "密码错误 (Wrong password)",
   "108003": "已有其他管理员登录管理后台 (Already logged in)",
-  "108005": "重复登录冲突 (Duplicate login)",
+  "108005": "登录的会话过多 (Too many sessions signed in)",
   "108006": "登录密码错误，防爆破断路器已触发 (Authentication failed)",
   "108007": "密码错误次数过多，账户已暂时锁定 (Login locked)",
   "108009": "已有其他终端占用管理会话 (Session occupied)",

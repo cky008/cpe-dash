@@ -520,6 +520,13 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   },
   {
     family: "huawei",
+    models: ["N5368X"],
+    features: ["cellLock"],
+    zh: "这台的 `net/lock-freq` 是另一种写法，只能锁一个 4G 小区或频点；已经锁着时，烽燧先解锁再换，新的没锁上就把原来的写回去（依据公开资料，未在真机上验证）",
+    en: "its `net/lock-freq` is written differently and holds one 4G cell or channel only; with a lock already on, FengSui takes it off first and writes it back if the new one does not take (from public records, not verified on a real router)",
+  },
+  {
+    family: "huawei",
     features: ["securitySwitches"],
     zh: "用 H168-383 的请求，只在识别时 UPnP、DMZ 和防火墙的接口都有答复的型号上提供；每个开关连同路由器报告的其他设置一起写回，只改你选的那项",
     en: "uses the H168-383's requests, offered only where the UPnP, DMZ and firewall endpoints all answer at identification; each is written back with every setting the router reported, changing only the one you pick",
@@ -533,8 +540,8 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "huawei",
     features: ["antenna"],
-    zh: "用 H168-383 的编号（自动、内置、外置），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧不发",
-    en: "uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is not sent",
+    zh: "用 H168-383 的编号（自动、内置、外置），只在识别时 `device/antenna_set_type` 有答复的型号上提供；有的型号页面上还有「混合」，烽燧会显示，但不发。B311-221、B312、B525s-65a 和 B618s-22d 的内置、外置编号正好相反，烽燧按它们自己的编号显示和发送（依据公开资料，未在真机上验证）",
+    en: "uses the H168-383's codes (auto, internal, external), offered only where `device/antenna_set_type` answers at identification; the mixed mode some pages offer is shown but not sent. The B311-221, B312, B525s-65a and B618s-22d number internal and external the other way round, and FengSui shows and sends their own numbers (from public records, not verified on a real router)",
   },
   {
     family: "huawei",
