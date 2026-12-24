@@ -283,18 +283,116 @@ function harFields(post: Dict): string[] {
   return [...fields].sort();
 }
 
-/** Keep only known settings paths, documented field names and a few non-identifying switch values. */
+const LOCK_PATH = "/api/net/lock-freq";
+const LOCK_SIDES = ["lte_info", "nr_info"];
+const LOCK_ELEMENTS = new Set(["request", "response", ...LOCK_SIDES, "lock_mode", "freq_infos", "freq_info", "all_bands", "band", "freq", "pci"]);
+
+/** How a lock names its bands. Digits alone can be a band or a mask while there are three or fewer. Never the bands. */
+function bandsForm(value: string): string {
+  if (value === "") return "blank";
+  if (value.includes(",")) return "list";
+  if (/^[0-9]+$/.test(value)) return value.length > 3 ? "long digits" : "short digits";
+  return /^(?:0[xX])?[0-9A-Fa-f]+$/.test(value) ? "hex mask" : "other";
+}
+
+/** An element's name as the output may show it: plain names only, with every run of digits (a band, a channel, a cell, an identifier) as "#". A name of another form shows as "?", so the order still tells where it stood. */
+function elementName(name: string): string {
+  return /^[A-Za-z][A-Za-z0-9_]{0,31}$/.test(name) ? name.replace(/[0-9]+/g, "#") : "?";
+}
+
+/**
+ * The structure of a lock-freq body, a request's or an answer's: which sides it has and in which order, each side's
+ * elements in order, its lock mode, how all_bands is written, how many entries and which elements an entry has.
+ * Element names and shapes only, never a band, a channel or a cell. An element FengSui does not know is named, its value is not.
+ */
+function lockFreqShape(text: unknown): Dict | null {
+  if (typeof text !== "string" || text.length > 65536 || text.includes("<!") || !text.trimStart().startsWith("<")) return null;
+  type Side = { elements: string[]; lock_mode: string; all_bands: string; entries: number; entryElements: string[] };
+  const sides: string[] = [], other: string[] = [], stack: string[] = [];
+  const shape: Record<string, Side> = {};
+  const sideOf = (): string => stack.find(item => LOCK_SIDES.includes(item)) ?? "";
+  function leaf(name: string, value: string): void {
+    const side = shape[sideOf()];
+    if (!side || stack.at(-1) !== sideOf()) return;
+    if (name === "lock_mode") side.lock_mode = ["0", "1", "2", "3"].includes(value) ? value : "other";
+    if (name === "all_bands") side.all_bands = bandsForm(value);
+  }
+  function add(list: string[], name: string, limit: number, once = true): void {
+    const shown = elementName(name);
+    if (list.length < limit && !(once && list.includes(shown))) list.push(shown);
+  }
+  function open(name: string): void {
+    const side = shape[sideOf()];
+    if (!side && LOCK_SIDES.includes(name)) {
+      if (!sides.includes(name)) sides.push(name);
+      shape[name] ??= { elements: [], lock_mode: "missing", all_bands: "missing", entries: 0, entryElements: [] };
+    } else if (side) {
+      if (stack.at(-1) === sideOf()) add(side.elements, name, 16, false);
+      if (name === "freq_info") side.entries++;
+      if (stack.at(-1) === "freq_info") add(side.entryElements, name, 16);
+    }
+    if (!LOCK_ELEMENTS.has(name)) add(other, name, 8);
+  }
+  let from = -1;
+  for (const tag of text.matchAll(/<(\/?)([A-Za-z][A-Za-z0-9_-]{0,47})(\/?)>/g)) {
+    const name = tag[2] ?? "";
+    if (tag[1] === "/") {
+      if (stack.pop() !== name) return null;
+      if (from >= 0) leaf(name, text.slice(from, tag.index).trim());
+      from = -1;
+    } else if (tag[3] === "/") {
+      open(name);
+      leaf(name, "");
+      from = -1;
+    } else {
+      open(name);
+      stack.push(name);
+      from = tag.index + tag[0].length;
+    }
+  }
+  return stack.length ? null : { sides, ...shape, otherElements: other };
+}
+
+/** What the router answered: done, an error with its code, or some data. The answer's text is kept for the lock's shape only. */
+function harAnswer(entry: Dict): { text: string; summary: Dict } {
+  const content = record(record(entry.response).content);
+  let text = typeof content.text === "string" && content.text.length <= 131072 ? content.text : "";
+  if (content.encoding === "base64") text = text.length % 4 === 0 && /^[A-Za-z0-9+/]*={0,2}$/.test(text) ? Buffer.from(text, "base64").toString("utf8") : "";
+  const code = /<error>\s*<code>\s*(-1|[0-9]{1,8})\s*<\/code>/.exec(text);
+  if (code) return { text: "", summary: { answer: "error", code: code[1] } };
+  if (/<response>\s*OK\s*<\/response>/i.test(text)) return { text: "", summary: { answer: "ok" } };
+  return text.trimStart().startsWith("<") && text.includes("<response>") ? { text, summary: { answer: "answered" } } : { text: "", summary: { answer: "not recorded" } };
+}
+
+/**
+ * Keep only known settings paths, documented field names and a few non-identifying switch values. A lock on
+ * lock-freq also gets its structure, and so does reading it: a run of reads with the same answer once, and again
+ * after a write, which shows whether anything changed.
+ */
 function summarizeHar(file: string) {
   if (statSync(file).size > 64 * 1024 * 1024) throw new Error("The HAR is too large.");
   const data = record(JSON.parse(readFileSync(file, "utf8").replace(/^\uFEFF/, "")));
   const entries = record(data.log).entries;
   if (!Array.isArray(entries)) throw new Error("Expected a HAR file.");
-  const har: Array<{ path: string; fields: string[] }> = [];
+  const har: Dict[] = [];
+  let lastRead = "";
   for (const entry of rows(entries)) {
     const request = record(entry.request);
-    if (request.method !== "POST" || typeof request.url !== "string") continue;
+    if (typeof request.url !== "string") continue;
     const path = URL.parse(request.url)?.pathname;
-    if (path && HAR_PATHS.has(path)) har.push({ path, fields: harFields(record(request.postData)) });
+    if (!path || !HAR_PATHS.has(path)) continue;
+    const { text, summary } = harAnswer(entry);
+    if (request.method === "POST") {
+      const post = record(request.postData);
+      const lock = path === LOCK_PATH ? lockFreqShape(post.text) : null;
+      har.push({ path, fields: harFields(post), ...summary, ...(lock ? { lockFreq: lock } : {}) });
+      lastRead = "";
+    } else if (request.method === "GET" && path === LOCK_PATH) {
+      const lock = lockFreqShape(text);
+      const read = { path, read: true, ...summary, ...(lock ? { lockFreq: lock } : {}) };
+      if (JSON.stringify(read) !== lastRead) har.push(read);
+      lastRead = JSON.stringify(read);
+    }
   }
   return { har };
 }
@@ -315,6 +413,9 @@ const ZH: Readonly<Record<string, string>> = {
   "send operation failed": "发送操作失败",
   "no confirmed result": "无确定结果",
   har: "HAR 摘要", path: "路径", fields: "字段", "Expected a HAR file.": "需要 HAR 格式的文件。", "The HAR is too large.": "HAR 文件过大。",
+  answer: "路由器的答复", ok: "成功", answered: "有答复", "not recorded": "抓包里没有答复", read: "这是一次读取",
+  lockFreq: "锁定请求的结构", sides: "带了哪几边（按顺序）", elements: "这一边的字段（按顺序）", entries: "锁了几项", entryElements: "每一项里的字段", otherElements: "烽燧不认识的字段名",
+  blank: "空的", list: "逗号分隔的列表", "short digits": "只有数字，不超过三位：只锁一个频段时分不清是频段号还是掩码", "long digits": "只有数字，超过三位：是掩码", other: "别的写法", missing: "没有这个字段",
   version: "烽燧版本",
   writeAccess: "这一轮的写入在本机的状态", verified: "已验证", enabled: "已开启", disabled: "已关闭", not_implemented: "未实现",
   "readTimes": "这些读数是什么时候读的",
@@ -391,13 +492,16 @@ const ZH: Readonly<Record<string, string>> = {
   "Could not read the file or reach FengSui.": "无法读取文件或连接烽燧。",
 };
 
+/** Lists of element names as the router wrote them: "list" or "enabled" there is a name, not one of the labels. */
+const NAME_LISTS = new Set(["elements", "entryElements", "otherElements"]);
+
 /** Only fixed labels and allowlisted values reach the output. Keep the English JSON stable. */
 export function localizedOutput(data: Record<string, unknown>, language: Language): string {
   function translate(value: unknown): unknown {
     if (typeof value === "string") return ZH[value] ?? value;
     if (Array.isArray(value)) return value.map(translate);
     if (value !== null && typeof value === "object") {
-      return Object.fromEntries(Object.entries(value).map(([key, item]) => [ZH[key] ?? key, translate(item)]));
+      return Object.fromEntries(Object.entries(value).map(([key, item]) => [ZH[key] ?? key, NAME_LISTS.has(key) ? item : translate(item)]));
     }
     return value;
   }

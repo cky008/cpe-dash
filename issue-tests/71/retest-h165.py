@@ -1,5 +1,6 @@
 """Owner's H165-383 retest for issue #71. Python 3.8+, standard library only."""
 import argparse
+import base64
 import datetime
 import getpass
 import ipaddress
@@ -320,48 +321,185 @@ SAFE_VALUES = {"NetworkMode": {"00", "01", "02", "03", "08", "0302", "0803"},
 FIELD_NAMES = set(SAFE_VALUES) | {"all_bands"} | set("NetworkBand LTEBand NRBand band_list freq_list freq band bandwidth arfcn pci lock_freq_info lte_info nr_info Rat Mode Plmn Control".split())
 
 
+# JavaScript trims it as a space, Python does not
+BOM = "\ufeff"
+
+
+def post_fields(post):
+    body = post.get("text", "")
+    pairs = []
+    if isinstance(body, str) and len(body) <= 65536 and "<!" not in body:
+        body = body.lstrip(BOM).strip()
+        try:
+            if post.get("params"):
+                pairs = [(p.get("name"), p.get("value")) for p in rows(post["params"])]
+            elif body.startswith("<"):
+                pairs = [(name, text.strip()) for name, text in re.findall(r"<([A-Za-z][A-Za-z0-9_-]{0,47})>([^<>]*)", body)]
+            elif body.startswith("{"):
+                pairs = list(obj(json.loads(body)).items())
+            elif "application/x-www-form-urlencoded" in str(post.get("mimeType", "")):
+                pairs = parse_qsl(body, keep_blank_values=True, max_num_fields=100)
+        except ValueError:
+            pairs = []
+    fields = set()
+    for key, value in pairs:
+        if isinstance(key, str) and key in FIELD_NAMES:
+            value = str(value).strip() if type(value) in (str, int) else ""
+            if key == "all_bands":
+                # How the bands are named (a comma list or a mask), never the bands
+                form = ("empty" if value == "" else "list" if "," in value else "digits" if re.fullmatch(r"[0-9]+", value)
+                        else "mask" if re.fullmatch(r"(?:0[xX])?[0-9A-Fa-f]+", value) else "")
+                fields.add(key + "=" + form if form else key)
+                continue
+            fields.add(key + "=" + value if value in SAFE_VALUES.get(key, ()) else key)
+    return sorted(fields)
+
+
+LOCK_PATH = "/api/net/lock-freq"
+LOCK_SIDES = ("lte_info", "nr_info")
+LOCK_ELEMENTS = {"request", "response", "lock_mode", "freq_infos", "freq_info", "all_bands", "band", "freq", "pci"} | set(LOCK_SIDES)
+
+
+def bands_form(value):
+    """How a lock names its bands. Digits alone can be a band or a mask while there are three or fewer. Never the bands."""
+    if value == "":
+        return "blank"
+    if "," in value:
+        return "list"
+    if re.fullmatch(r"[0-9]+", value):
+        return "long digits" if len(value) > 3 else "short digits"
+    return "hex mask" if re.fullmatch(r"(?:0[xX])?[0-9A-Fa-f]+", value) else "other"
+
+
+def element_name(name):
+    """An element's name as the output may show it: plain names only, with every run of digits (a band, a channel, a
+    cell, an identifier) as "#". A name of another form shows as "?", so the order still tells where it stood."""
+    return re.sub(r"[0-9]+", "#", name) if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,31}", name) else "?"
+
+
+def lock_freq_shape(text):
+    """The structure of a lock-freq body, a request's or an answer's: which sides it has and in which order, each
+    side's elements in order, its lock mode, how all_bands is written, how many entries and which elements an entry
+    has. Element names and shapes only, never a band, a channel or a cell. An element FengSui does not know is named,
+    its value is not."""
+    if not isinstance(text, str) or len(text) > 65536 or "<!" in text or not text.lstrip(BOM).lstrip().startswith("<"):
+        return None
+    sides, other, stack, shape = [], [], [], {}
+
+    def side_of():
+        return next((item for item in stack if item in LOCK_SIDES), "")
+
+    def leaf(name, value):
+        side = shape.get(side_of())
+        if side is None or not stack or stack[-1] != side_of():
+            return
+        if name == "lock_mode":
+            side["lock_mode"] = value if value in ("0", "1", "2", "3") else "other"
+        if name == "all_bands":
+            side["all_bands"] = bands_form(value)
+
+    def add(names, name, limit, once=True):
+        shown = element_name(name)
+        if len(names) < limit and not (once and shown in names):
+            names.append(shown)
+
+    def opened(name):
+        side = shape.get(side_of())
+        if side is None and name in LOCK_SIDES:
+            if name not in sides:
+                sides.append(name)
+            shape.setdefault(name, {"elements": [], "lock_mode": "missing", "all_bands": "missing", "entries": 0, "entryElements": []})
+        elif side is not None:
+            if stack[-1] == side_of():
+                add(side["elements"], name, 16, once=False)
+            if name == "freq_info":
+                side["entries"] += 1
+            if stack[-1] == "freq_info":
+                add(side["entryElements"], name, 16)
+        if name not in LOCK_ELEMENTS:
+            add(other, name, 8)
+
+    start = -1
+    for tag in re.finditer(r"<(/?)([A-Za-z][A-Za-z0-9_-]{0,47})(/?)>", text):
+        name = tag.group(2)
+        if tag.group(1):
+            if not stack or stack.pop() != name:
+                return None
+            if start >= 0:
+                leaf(name, text[start:tag.start()].strip())
+            start = -1
+        elif tag.group(3):
+            opened(name)
+            leaf(name, "")
+            start = -1
+        else:
+            opened(name)
+            stack.append(name)
+            start = tag.end()
+    if stack:
+        return None
+    result = {"sides": sides}
+    result.update(shape)
+    result["otherElements"] = other
+    return result
+
+
+def har_answer(entry):
+    """What the router answered: done, an error with its code, or some data. The text is kept for the lock's shape only."""
+    content = obj(obj(entry.get("response")).get("content"))
+    text = content.get("text")
+    text = text if isinstance(text, str) and len(text) <= 131072 else ""
+    if content.get("encoding") == "base64":
+        ok = len(text) % 4 == 0 and re.fullmatch(r"[A-Za-z0-9+/]*={0,2}", text)
+        text = base64.b64decode(text).decode("utf-8", "replace") if ok else ""
+    code = re.search(r"<error>\s*<code>\s*(-1|[0-9]{1,8})\s*</code>", text)
+    if code:
+        return "", {"answer": "error", "code": code.group(1)}
+    if re.search(r"<response>\s*OK\s*</response>", text, re.I):
+        return "", {"answer": "ok"}
+    if text.lstrip(BOM).lstrip().startswith("<") and "<response>" in text:
+        return text, {"answer": "answered"}
+    return "", {"answer": "not recorded"}
+
+
 def har_fields(path):
     data = obj(json.loads(read_text(path, MAX_HAR)))
     entries = obj(data.get("log")).get("entries")
     if not isinstance(entries, list):
         fail("Expected a HAR file.", "需要 HAR 格式的文件。")
     result = []
+    last_read = None
     for entry in rows(entries):
         req = obj(entry.get("request"))
         url = req.get("url")
-        if req.get("method") != "POST" or not isinstance(url, str):
+        if not isinstance(url, str):
             continue
-        endpoint = urlsplit(url).path
+        try:
+            endpoint = urlsplit(url).path
+        except ValueError:
+            continue
         if endpoint not in PATHS:
             continue
-        post = obj(req.get("postData"))
-        body = post.get("text", "")
-        pairs = []
-        if isinstance(body, str) and len(body) <= 65536 and "<!" not in body:
-            body = body.strip()
-            try:
-                if post.get("params"):
-                    pairs = [(p.get("name"), p.get("value")) for p in rows(post["params"])]
-                elif body.startswith("<"):
-                    pairs = [(name, text.strip()) for name, text in re.findall(r"<([A-Za-z][A-Za-z0-9_-]{0,47})>([^<>]*)", body)]
-                elif body.startswith("{"):
-                    pairs = list(obj(json.loads(body)).items())
-                elif "application/x-www-form-urlencoded" in str(post.get("mimeType", "")):
-                    pairs = parse_qsl(body, keep_blank_values=True, max_num_fields=100)
-            except ValueError:
-                pairs = []
-        fields = set()
-        for key, value in pairs:
-            if isinstance(key, str) and key in FIELD_NAMES:
-                value = str(value).strip() if type(value) in (str, int) else ""
-                if key == "all_bands":
-                    # How the bands are named (a comma list or a mask), never the bands
-                    form = ("empty" if value == "" else "list" if "," in value else "digits" if re.fullmatch(r"[0-9]+", value)
-                            else "mask" if re.fullmatch(r"(?:0[xX])?[0-9A-Fa-f]+", value) else "")
-                    fields.add(key + "=" + form if form else key)
-                    continue
-                fields.add(key + "=" + value if value in SAFE_VALUES.get(key, ()) else key)
-        result.append({"path": endpoint, "fields": sorted(fields)})
+        text, summary = har_answer(entry)
+        if req.get("method") == "POST":
+            post = obj(req.get("postData"))
+            item = {"path": endpoint, "fields": post_fields(post)}
+            item.update(summary)
+            lock = lock_freq_shape(post.get("text")) if endpoint == LOCK_PATH else None
+            if lock is not None:
+                item["lockFreq"] = lock
+            result.append(item)
+            # A read after a write is shown even when nothing changed
+            last_read = None
+        elif req.get("method") == "GET" and endpoint == LOCK_PATH:
+            item = {"path": endpoint, "read": True}
+            item.update(summary)
+            lock = lock_freq_shape(text)
+            if lock is not None:
+                item["lockFreq"] = lock
+            if item != last_read:
+                result.append(item)
+            last_read = item
     return {"har": result}
 
 
@@ -537,14 +675,35 @@ ZH = {
     "previous sync recorded": "有历史同步记录",
     "no sync recorded": "未发现同步记录",
     "har": "HAR 摘要",
+    "answer": "路由器的答复",
+    "ok": "成功",
+    "answered": "有答复",
+    "not recorded": "抓包里没有答复",
+    "read": "这是一次读取",
+    "lockFreq": "锁定请求的结构",
+    "sides": "带了哪几边（按顺序）",
+    "elements": "这一边的字段（按顺序）",
+    "entries": "锁了几项",
+    "entryElements": "每一项里的字段",
+    "otherElements": "烽燧不认识的字段名",
+    "blank": "空的",
+    "list": "逗号分隔的列表",
+    "short digits": "只有数字，不超过三位：只锁一个频段时分不清是频段号还是掩码",
+    "long digits": "只有数字，超过三位：是掩码",
+    "other": "别的写法",
+    "missing": "没有这个字段",
     "path": "路径",
     "fields": "字段"
 }
 
 
+# Lists of element names as the router wrote them: "list" or "enabled" there is a name, not one of the labels
+NAME_LISTS = {"elements", "entryElements", "otherElements"}
+
+
 def translated(value):
     if isinstance(value, dict):
-        return {ZH.get(k, k): translated(v) for k, v in value.items()}
+        return {ZH.get(k, k): v if k in NAME_LISTS else translated(v) for k, v in value.items()}
     if isinstance(value, list):
         return [translated(v) for v in value]
     return ZH.get(value, value) if isinstance(value, str) else value

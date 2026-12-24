@@ -216,4 +216,112 @@ describe("the standalone Python and Node tools for issue 71", () => {
       }
     } finally { await rm(dir,{recursive:true,force:true}); }
   });
+
+  it("show how a lock made on the router's own page is built and answered, by element names and shapes only (#71)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "h165-lock-"));
+    try {
+      const sample = join(dir, "lock.har");
+      const call = (method: string, path: string, body: string | undefined, answer: object | undefined) => ({
+        request: { url: "https://router.example.com" + path, method, headers: [{ name: "Cookie", value: "private-data" }], ...(body === undefined ? {} : { postData: { text: body } }) },
+        ...(answer === undefined ? {} : { response: { content: answer } }),
+      });
+      const unlocked = "<response><lte_info><lock_mode>0</lock_mode><freq_infos/><all_bands></all_bands></lte_info><nr_info><lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands></all_bands></nr_info></response>";
+      const locked = "<response><lte_info><lock_mode>0</lock_mode><freq_infos/><all_bands></all_bands></lte_info><nr_info><lock_mode>3</lock_mode>"
+        + "<freq_infos><freq_info><band>41</band></freq_info><freq_info><band>78</band></freq_info></freq_infos><all_bands>41,78</all_bands></nr_info></response>";
+      await writeFile(sample, JSON.stringify({ log: { entries: [
+        call("GET", "/api/net/lock-freq", undefined, { text: unlocked }),
+        call("GET", "/api/net/lock-freq", undefined, { text: unlocked }),
+        // A page that sends one side only, with an element FengSui does not send
+        call("POST", "/api/net/lock-freq", "<?xml version=\"1.0\" encoding=\"UTF-8\"?><request><nr_info><lock_mode>3</lock_mode><band_scope>private-data</band_scope>"
+          + "<freq_infos><freq_info><band>41</band><scs>private-data</scs></freq_info><freq_info><band>78</band></freq_info></freq_infos><all_bands>41,78</all_bands></nr_info></request>",
+          { text: "<response>OK</response>" }),
+        call("GET", "/api/net/lock-freq", undefined, { text: Buffer.from(locked).toString("base64"), encoding: "base64" }),
+        // A cell lock the router refuses, and digits that are a mask for sure
+        call("POST", "/api/net/lock-freq", "<request><lte_info><lock_mode>2</lock_mode><freq_infos><freq_info><band>3</band><freq>1850</freq><pci>211</pci></freq_info></freq_infos><all_bands>4</all_bands></lte_info>"
+          + "<nr_info><lock_mode>0</lock_mode><freq_infos></freq_infos><all_bands>20000000000000000000</all_bands></nr_info></request>",
+          { text: "<error><code>-1</code><message></message></error>" }),
+        call("GET", "/api/net/lock-freq", undefined, { text: "<error><code>100003</code><message></message></error>" }),
+        // Not a lock at all, a body that does not nest, an answer nobody recorded
+        call("POST", "/api/net/net-mode", "<request><NetworkMode>00</NetworkMode></request>", undefined),
+        call("POST", "/api/net/lock-freq", "<request><nr_info><lock_mode>3</nr_info></request>", { text: "private-data" }),
+        call("GET", "/api/net/net-mode", undefined, { text: "<response><NetworkMode>00</NetworkMode></response>" }),
+      ] } }));
+      const [out] = await outputs(["--har", sample]);
+      const side = (lock_mode: string, all_bands: string, entries: number, entryElements: string[], elements = ["lock_mode", "freq_infos", "all_bands"]) => ({ elements, lock_mode, all_bands, entries, entryElements });
+      assert.deepEqual((JSON.parse(out ?? "") as { har: unknown }).har, [
+        { path: "/api/net/lock-freq", read: true, answer: "answered", lockFreq: { sides: ["lte_info", "nr_info"], lte_info: side("0", "blank", 0, []), nr_info: side("0", "blank", 0, []), otherElements: [] } },
+        { path: "/api/net/lock-freq", fields: ["all_bands=list", "band", "lock_mode=3", "nr_info"], answer: "ok",
+          lockFreq: { sides: ["nr_info"], nr_info: side("3", "list", 2, ["band", "scs"], ["lock_mode", "band_scope", "freq_infos", "all_bands"]), otherElements: ["band_scope", "scs"] } },
+        { path: "/api/net/lock-freq", read: true, answer: "answered", lockFreq: { sides: ["lte_info", "nr_info"], lte_info: side("0", "blank", 0, []), nr_info: side("3", "list", 2, ["band"]), otherElements: [] } },
+        { path: "/api/net/lock-freq", fields: ["all_bands=digits", "band", "freq", "lock_mode=0", "lock_mode=2", "lte_info", "nr_info", "pci"], answer: "error", code: "-1",
+          lockFreq: { sides: ["lte_info", "nr_info"], lte_info: side("2", "short digits", 1, ["band", "freq", "pci"]), nr_info: side("0", "long digits", 0, []), otherElements: [] } },
+        { path: "/api/net/lock-freq", read: true, answer: "error", code: "100003" },
+        { path: "/api/net/net-mode", fields: ["NetworkMode=00"], answer: "not recorded" },
+        { path: "/api/net/lock-freq", fields: ["lock_mode=3", "nr_info"], answer: "not recorded" },
+      ]);
+      assert.doesNotMatch(out ?? "", /private-data|example\.com|41|78|1850|211|2000/);
+      const [zh] = await outputs(["--lang", "zh", "--har", sample]);
+      assert.match(zh ?? "", /锁定请求的结构/); assert.match(zh ?? "", /逗号分隔的列表/); assert.match(zh ?? "", /烽燧不认识的字段名/); assert.match(zh ?? "", /"错误码": "-1"/);
+      assert.doesNotMatch(zh ?? "", /private-data|暂无缓存|无卡/);
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  });
+
+  /** A HAR of these calls to the router's own pages, summarized by both tools (which must agree). */
+  async function harOf(entries: ReadonlyArray<{ method: string; body?: string; answer?: object; url?: string }>, language: "en" | "zh" = "en"): Promise<{ text: string; har: Array<Record<string, unknown>> }> {
+    const dir = await mkdtemp(join(tmpdir(), "h165-har-"));
+    try {
+      const file = join(dir, "sample.har");
+      await writeFile(file, JSON.stringify({ log: { entries: entries.map(({ method, body, answer, url }) => ({
+        request: { url: url ?? "https://router.example.com/api/net/lock-freq", method, ...(body === undefined ? {} : { postData: { text: body } }) },
+        ...(answer === undefined ? {} : { response: { content: answer } }),
+      })) } }));
+      const [out = ""] = await outputs(["--lang", language, "--har", file]);
+      const data = JSON.parse(out) as Record<string, Array<Record<string, unknown>>>;
+      return { text: out, har: data["har"] ?? data["HAR 摘要"] ?? [] };
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }
+  const NR_LOCK = "<nr_info><lock_mode>3</lock_mode><freq_infos><freq_info><band>78</band></freq_info></freq_infos><all_bands>78</all_bands></nr_info>";
+
+  it("show a read made after a lock even when nothing changed (#71)", async () => {
+    const same = { method: "GET", answer: { text: "<response>" + NR_LOCK + "</response>" } };
+    const lock = (text: string) => ({ method: "POST", body: "<request>" + NR_LOCK + "</request>", answer: { text } });
+    const { har } = await harOf([same, same, lock("<error><code>-1</code><message></message></error>"), same, same, lock("<response>OK</response>"), same]);
+    assert.deepEqual(har.map(item => [item["read"] === true ? "read" : "write", item["answer"]]),
+      [["read", "answered"], ["write", "error"], ["read", "answered"], ["write", "ok"], ["read", "answered"]]);
+  });
+
+  it("clean the element names of a lock in all three lists: no digits, no other characters (#71)", async () => {
+    const body = "<request><m02005E100001/><nr_info><lock_mode>3</lock_mode><n78_650000>1</n78_650000><pci_211-x>1</pci_211-x>"
+      + "<freq_infos><freq_info><band>78</band><arfcn650000>1</arfcn650000><pci-211>1</pci-211></freq_info></freq_infos></nr_info></request>";
+    const { har, text } = await harOf([{ method: "POST", body, answer: { text: "<response>OK</response>" } }]);
+    assert.deepEqual(har[0]?.["lockFreq"], {
+      sides: ["nr_info"],
+      nr_info: { elements: ["lock_mode", "n#_#", "?", "freq_infos"], lock_mode: "3", all_bands: "missing", entries: 1, entryElements: ["band", "arfcn#", "?"] },
+      otherElements: ["m#E#", "n#_#", "?", "arfcn#"],
+    });
+    assert.doesNotMatch(text, /650000|211|02005|100001|78/);
+  });
+
+  it("leave the element names as the router wrote them in the Chinese output (#71)", async () => {
+    const body = "<request><nr_info><enabled>1</enabled><list>1</list><freq_infos><freq_info><read>1</read></freq_info></freq_infos></nr_info></request>";
+    const { har } = await harOf([{ method: "POST", body, answer: { text: "<response>OK</response>" } }], "zh");
+    assert.deepEqual(har[0]?.["锁定请求的结构"], {
+      "带了哪几边（按顺序）": ["nr_info"],
+      nr_info: { "这一边的字段（按顺序）": ["enabled", "list", "freq_infos"], lock_mode: "没有这个字段", all_bands: "没有这个字段", "锁了几项": 1, "每一项里的字段": ["read"] },
+      "烽燧不认识的字段名": ["enabled", "list", "read"],
+    });
+  });
+
+  it("read bodies and answers that start with a byte order mark, and skip an address that is none (#71)", async () => {
+    const answer = "\ufeff<response>" + NR_LOCK + "</response>";
+    const { har } = await harOf([
+      { method: "GET", url: "http://[bad/", answer: { text: "" } },
+      { method: "POST", body: "\ufeff<request>" + NR_LOCK + "</request>", answer: { text: "\ufeff<response>OK</response>" } },
+      { method: "GET", answer: { text: Buffer.from(answer).toString("base64"), encoding: "base64" } },
+      { method: "POST", url: "http://[bad/", body: "<request/>" },
+      { method: "GET", answer: { text: answer.replace("<lock_mode>3", "<lock_mode>0") } },
+    ]);
+    assert.deepEqual(har.map(item => [item["answer"], (item["lockFreq"] as { nr_info: { lock_mode: string } }).nr_info.lock_mode]), [["ok", "3"], ["answered", "3"], ["answered", "0"]]);
+    assert.deepEqual(har[0]?.["fields"], ["all_bands=digits", "band", "lock_mode=3", "nr_info"]);
+  });
 });
