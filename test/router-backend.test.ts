@@ -143,17 +143,17 @@ describe("router backend: one interface for every brand", () => {
     });
     const dir = tempDir("fengsui-backend-sms-");
     const core = createFengSuiCore({
-      connection: mockConnection({ password: "placeholder_password", fetchImpl: router.fetchImpl }, { cpeUrl: "http://192.168.66.1", cpeUsername: "root", requestTimeoutMs: 1000 }),
+      connection: mockConnection({ password: "placeholder_password", fetchImpl: router.fetchImpl }, { cpeUrl: "http://192.168.1.1", cpeUsername: "admin", requestTimeoutMs: 1000 }),
       stateStore: new EncryptedStateStore({ filePath: path.join(dir, "state.json"), encryptionKey: "backend_key" }),
       timeseries: new TimeSeriesRingBuffer({ retentionHours: 1 }),
-      family: "nradio",
+      family: "pinsu",
       pollIntervalMs: 600_000,
       neighborScanIntervalMs: 600_000,
     });
     try {
       core.monitor.init();
       // The gate knows the model, so it answers before any session
-      core.scheduler.device.see("C8-668", "NROS 2.1");
+      core.scheduler.device.see("R200C", "1.0");
       const one = new SessionBackend(core.scheduler);
       const backend = (): SessionBackend => one;
       const summary = (): { zh: string; en: string } => ({ zh: "", en: "" });

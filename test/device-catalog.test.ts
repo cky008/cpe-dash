@@ -38,7 +38,7 @@ import { DETECTION_ORDER, DRIVER_FAMILIES, type DriverFamily, ROUTER_FAMILY_FACT
 const LEGACY = 11;
 
 /** The driver families whose SMS interface is on record, and implemented. */
-const SMS_FAMILIES: ReadonlyArray<string> = ["zte-goform", "zte-zwrt", "openwrt", "tozed", "fiberhome", "dlink", "tplink"];
+const SMS_FAMILIES: ReadonlyArray<string> = ["zte-goform", "zte-zwrt", "openwrt", "tozed", "fiberhome", "nradio", "dlink", "tplink"];
 /** What each brand's driver writes today (its own form of the interface). */
 const DRIVER_WRITES: Readonly<Record<DriverFamily, ReadonlyArray<string>>> = {
   "zte-goform": ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "simSlot", "simPin", "roaming", "apn", "dataLimit", "ussd"],
@@ -46,7 +46,7 @@ const DRIVER_WRITES: Readonly<Record<DriverFamily, ReadonlyArray<string>>> = {
   pinsu: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "networkMode", "simSlot", "roaming"],
   tozed: ["bandLock", "cellLock", "reboot", "mobileData", "smsWrite", "networkMode", "ussd"],
   fiberhome: ["bandLock", "cellLock", "reboot", "smsWrite", "networkMode", "airplaneSwitch"],
-  nradio: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "networkMode"],
+  nradio: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "smsWrite", "networkMode", "simSlot", "apn"],
   dlink: ["reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "apn", "ussd"],
   tplink: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "smsWrite", "simPin", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd"],
   openwrt: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "smsWrite", "networkMode", "operatorSelect", "airplaneSwitch", "simPin", "apn"],
@@ -348,6 +348,11 @@ describe("the supported devices guide page", () => {
     assert.deepEqual(deviceSupportRow("fiberhome", "LG9999", { variant: "pro" }).modules.map((m) => m.mark), ["△", "", "", "?/△", "?", "?", "", "", "", "", "", "", "?", "△", "", "", ""]);
     assert.equal(deviceSupportRow("fiberhome", "LG6851F", { variant: null }).modules[4]?.mark, "?", "its driver found the family's own form");
     assert.equal(deviceSupportRow("fiberhome", "LG6121F", { variant: "elsewhere" }).modules[4]?.mark, "?", "a form the family does not have");
+    // NRadio's first generation has none of what NROS 2 brought; a model on record with it goes by what its driver reports
+    assert.equal(supportMark("nradio", "C2000 Max", "smsRead"), "?");
+    assert.equal(supportMark("nradio", "C8-668GL", "smsRead"), "");
+    assert.equal(deviceSupportRow("nradio", "C2000 MAX", { variant: "nros1" }).modules[3]?.mark, "");
+    assert.deepEqual(DEVICE_CATALOG.filter((e) => e.section === "nradio" && routerVariant("nradio", undefined, e.model) === null).map((e) => e.model), ["C2000 Max", "C2000 Pro"]);
   });
 
   it("names both interfaces of a ZTE model that has two, connects through the one detection picks, and marks the other when it is chosen", () => {

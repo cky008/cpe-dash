@@ -430,7 +430,7 @@ describe("nradio: writes", () => {
     assert.equal(posts.at(-1)?.path, "/cgi-bin/luci/admin/system/reboot/call");
     assert.equal(reboot.readback, "pending");
     // The module's hardware version through its bridge; a router without the bridge names none
-    assert.deepEqual(await client.withSession((s) => s.identify()), { model: "C2000 MAX", softwareVersion: "1.9.2.n6", hardwareVersion: "HW1.0" });
+    assert.deepEqual(await client.withSession((s) => s.identify()), { model: "C2000 MAX", softwareVersion: "1.9.2.n6", hardwareVersion: "HW1.0", variant: "nros1" });
     mock.handler = ((inner) => (req) => (req.path === "/api/device/information" ? { status: 404, text: "" } : inner(req)))(mock.handler);
     assert.equal((await client.withSession((s) => s.identify()))?.hardwareVersion, null);
     assert.deepEqual(parseNradioLockState("<response><NetworkMode>03</NetworkMode><LTEBand>5</LTEBand></response>").lteBands, [1, 3]);

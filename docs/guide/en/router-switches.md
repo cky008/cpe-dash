@@ -134,6 +134,8 @@ Normally the router picks the operator itself. With manual selection, the router
 
 On a router with a built-in SIM (eSIM) or more than one slot, you can switch to the other card here. The router then connects again, which takes about a minute. See [Dashboard](dashboard.md#esim) for what the slots mean.
 
+On NRadio with NROS 2 (C2000 Max, C2000 Pro) this follows public records and is not verified on a real router. After a switch the router stays on choosing the card by hand, also when FengSui goes back to the earlier card after the connection was lost. To let the router choose by itself again, set it back to "Auto" on its own page.
+
 ### SIM PIN
 
 You can do two things: enter the PIN when the SIM card is waiting for it, and turn "ask for the PIN at start" on or off. See [Dashboard](dashboard.md#sim-pin) for what the PIN is.
@@ -160,6 +162,7 @@ The APN (access point name) tells the operator which service this SIM card conne
 - A wrong APN takes the internet down; after 3 minutes FengSui switches back to the earlier one.
 - On ZTE routers FengSui writes only its own profile (named `FengSui`) and leaves the router's profiles as they are. Going back makes the earlier profile the default again.
 - On TP-Link routers it is the same: FengSui writes a profile of its own (named `FengSui`) and leaves the router's profiles alone. "Automatic" switches back to the router's own profile for the SIM card; where the router has several of those, choose one on the router's own page.
+- NRadio with NROS 2 (C2000 Max, C2000 Pro) is the same again: FengSui writes only the profile named `FengSui` and has the SIM card use it; "Automatic" means the card uses no profile at all. The name, user name and password take 32 characters at most there. From public records, not verified on a real router.
 - Some of TP-Link's NX series (the NX540v, for example) keep several access points at once, in tables. There FengSui makes a table of its own, named `FengSui` after its one profile, and has the router dial with it; the operator's tables and the ones you made stay as they are. Going back has the router dial with the table it used before. The router's page lets you make 4 tables of your own: where all 4 are taken, delete one on the router's own page first.
 - On OpenWrt you can set the name and the address type only, not a user name or password.
 - On D-Link routers FengSui changes the one access point the router uses and leaves the address type as the router has it; after the change it restarts the data connection once, as the router's own page does. Where the earlier access point had a user name, FengSui cannot put it back for you after the connection is lost (it never keeps an access point's password), and the alert says so.

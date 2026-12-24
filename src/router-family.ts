@@ -307,13 +307,22 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
   nradio: {
     defaultUsername: "root",
     defaultAddress: "192.168.66.1",
-    reads: ["telemetry", "neighbors", "topology"],
-    writes: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "networkMode"],
+    // NROS 2 (C2000 MAX 2.1.7, C2000 Pro 2.2.5)
+    reads: ["telemetry", "neighbors", "topology", "smsRead"],
+    writes: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "smsWrite", "networkMode", "simSlot", "apn"],
     networkModes: ["auto", "lte", "nr_sa", "nr_nsa"],
     nrBandLock: true,
     // 3G only and 2G only as well, on a module whose own list names them (read in the session)
     selectableModes: ["auto", "nr_sa", "nr_nsa", "lte"],
     frequencyLock: true,
+    // The first generation (NROS 1): its web interface has no SMS on record. The driver goes by the version the router shows
+    variants: {
+      nros1: {
+        models: ["C8-668GL", "C8-660", "C8-620", "C8-520", "C8-500", "C5800-500", "C2000 Ultra", "C2000", "C3000", "C5000", "C5200", "C9100"],
+        reads: ["telemetry", "neighbors", "topology"],
+        writes: ["bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "networkMode"],
+      },
+    },
   },
   dlink: {
     defaultUsername: "admin",

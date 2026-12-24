@@ -205,9 +205,9 @@ Thanks to Hdyos123's public LG6121F client on GitHub: FengSui consulted the inte
 
 ## NRadio
 
-Thanks to [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer): FengSui consulted the interface notes it collects when adding connected devices, the signal, the band and cell locks and the network mode for NRadio. FengSui contains none of its code and does not depend on it.
+Thanks to [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer): FengSui consulted the interface notes it collects when adding connected devices, the signal, the band and cell locks, the network mode, SMS, the SIM switch and access points for NRadio. FengSui contains none of its code and does not depend on it.
 
-Thanks to [afiradavizaa-hub/nradio-c2000-pro-manager](https://github.com/afiradavizaa-hub/nradio-c2000-pro-manager): FengSui consulted the interface it records when checking how the C2000 Pro writes its locks and network mode. FengSui contains none of its code and does not depend on it.
+Thanks to [afiradavizaa-hub/nradio-c2000-pro-manager](https://github.com/afiradavizaa-hub/nradio-c2000-pro-manager): FengSui consulted the interface it records when checking how the C2000 Pro reads and writes its locks, network mode, SMS and SIM switch. FengSui contains none of its code and does not depend on it.
 
 Thanks to [lichuanqi/ha-kunpeng-cpe](https://github.com/lichuanqi/ha-kunpeng-cpe): FengSui consulted the answer format it records when checking how the C2000 Pro reports its signal. FengSui contains none of its code and does not depend on it.
 

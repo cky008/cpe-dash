@@ -7,7 +7,8 @@ import { loadConfig } from "../src/config.ts";
 import { FIBERHOME_PASSWORD, FIBERHOME_URL, fiberhomeRouter } from "../test/helpers/fiberhome-router.ts";
 import { createCpeFamily } from "../test/helpers/cpe-family.ts";
 import { getXmlTag } from "../src/protocols/hilink/xml.ts";
-import { NRADIO_URL, nradioRouter } from "../test/helpers/nradio-router.ts";
+import { Nros2 } from "../test/helpers/nradio-nros2.ts";
+import { NRADIO_PASSWORD, NRADIO_URL, NradioPages, nradioRouter } from "../test/helpers/nradio-router.ts";
 import { OPENWRT_PASSWORD, openwrtRouter } from "../test/helpers/openwrt-router.ts";
 import { PINSU_PASSWORD, PINSU_URL, pinsuRouter } from "../test/helpers/pinsu-router.ts";
 import { TOZED_PASSWORD, TOZED_URL, tozedRouter } from "../test/helpers/tozed-router.ts";
@@ -71,6 +72,13 @@ const BARE_WORLDS = {
   pinsu: () => ({ fetchImpl: pinsuRouter().mock.fetchImpl, connection: { url: PINSU_URL, username: "admin", password: PINSU_PASSWORD, family: "pinsu" } }),
   tozed: () => ({ fetchImpl: tozedRouter().mock.fetchImpl, connection: { url: TOZED_URL, username: "admin", password: TOZED_PASSWORD, family: "tozed" } }),
   fiberhome: () => ({ fetchImpl: fiberhomeRouter().mock.fetchImpl, connection: { url: FIBERHOME_URL, username: "admin", password: FIBERHOME_PASSWORD, family: "fiberhome" } }),
+  "nradio-nros2": () => {
+    const web = new Nros2();
+    web.simForm = "mode";
+    web.apns = [];
+    web.sms = [{ index: 0, contact: "DemoBank", at: 1_794_000_000, text: "Your code is 482913", fresh: true }];
+    return { fetchImpl: nradioRouter({ pages: new NradioPages(), nros2: web }).mock.fetchImpl, connection: { url: NRADIO_URL, username: "root", password: NRADIO_PASSWORD, family: "nradio" } };
+  },
   "tplink-mr": () => ({ fetchImpl: tplinkRouter({ ussdAnswer: USSD_ANSWER }).mock.fetchImpl, connection: { url: TPLINK_URL, username: "", password: TPLINK_PASSWORD, family: "tplink" } }),
   "tplink-ex": () => ({ fetchImpl: tplinkRouter({ form: "ex", ussdAnswer: USSD_ANSWER }).mock.fetchImpl, connection: { url: TPLINK_URL, username: "", password: TPLINK_PASSWORD, family: "tplink" } }),
   "tplink-deco": () => ({ fetchImpl: decoRouter().mock.fetchImpl, connection: { url: TPLINK_URL, username: "", password: TPLINK_PASSWORD, family: "tplink" } }),

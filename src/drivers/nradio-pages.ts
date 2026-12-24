@@ -23,6 +23,16 @@ export function textAfter(html: string, label: string, end: string, max = 64): s
   return text === "" ? null : text;
 }
 
+/** The model and the version on the status page of NROS 2: the first two values of its device panel (`null`: no such panel). */
+export function statusPageDevice(html: string): [string | null, string | null] {
+  const at = html.indexOf("device-panel pc_box");
+  if (at < 0) return [null, null];
+  const cell = '<div class="col-sm-7 col-xs-7 text-right">';
+  const panel = html.slice(at, at + 8192);
+  const next = panel.indexOf(cell) + cell.length;
+  return [textAfter(panel, cell, "</div>", 512), textAfter(panel.slice(next), cell, "</div>", 512)];
+}
+
 const ENTITIES: Readonly<Record<string, string>> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#34;": '"', "&#39;": "'" };
 
 function decoded(text: string): string {

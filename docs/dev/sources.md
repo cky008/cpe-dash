@@ -2079,3 +2079,35 @@ MC8020 的 PCI 和小区号仍按十六进制读。按十六进制超出范围�
 **被拒之后**：开发者选项登录这次会话不再发，也不算一次密码错误；锁定照常发一次，结果以路由器对锁定的应答和回读为准。路由器会不会把一次被拒的开发者选项登录算进它自己的登录锁定次数，公开资料里没有写。
 
 **还不清楚的**：型号只写在固件版本号里的 MC889 认不认得出（烽燧按硬件版本和型号名认）；MC889 Pro、MC889A Pro 是不是同样需要这一步。
+
+## 54. 鲲鹏无限 NROS 2：短信、SIM 卡切换、接入点（2026-12-24）
+
+依据公开资料，未在真机上验证。
+
+只取事实（路径、字段、取值），没有复制代码、测试或样本。路径都在 `/cgi-bin/luci/` 下。`<接口>` 是运行状态里 `cpe[].name` 报的模组名（C2000 Max 是 `cpe`，C2000 Pro 是 `wan0`）。
+
+| 编号 | 来源 | 机型与固件 | 许可证 |
+| :--- | :--- | :--- | :--- |
+| A | [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer/tree/a2baa6f78cdf614a1b8b03ab0ede6a397263e1b6)，提交 `a2baa6f78cdf614a1b8b03ab0ede6a397263e1b6`，里面收有路由器自己的页面和处理程序 | C2000 MAX，NROS 2.1.7.n0.c1 | 仓库 MIT；路由器文件的版权属于 NRadio |
+| B | [afiradavizaa-hub/nradio-c2000-pro-manager](https://github.com/afiradavizaa-hub/nradio-c2000-pro-manager/tree/5d4e1ef5bb)，提交 `5d4e1ef5bb` | C2000 Pro，NROS 2.2.5.0.1 | 没有写明 |
+
+| 项目 | 接口与字段 | 资料怎么说，烽燧怎么做 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 型号与版本 | `nradio/system/overview` | 标签和值在两个格子里。取设备面板的前两个值，不看标签的语言 | A、B |
+| 短信列表 | POST `nradio/cellular/sms/list`，`channel=<接口>`；`type=new` 只列新短信 | 只看 `ready`：为 `0` 按读取失败，不当成空的收件箱。`on` 是这张卡的 `force_ims` 设置，没设过就是 `0`，路由器的页面不拿它判断有没有短信，烽燧也不拿（B 的程序把 `on` 为 `0` 当成短信关着）。长短信按 `multi_sms_id`、`multi_sms_index` 拼。未读按新短信列表算 | A、B；`type=new` 只有 A |
+| 未读数 | GET `nradio/cellular/sms/unread` | 取 `iface` 与当前模组相同的一条 | A、B |
+| 发短信 | POST `nradio/cellular/sms/send`，`msg`、`phone_num`、`channel` | 正文原样按 UTF-8 发，路由器自己选 7-bit 或 UCS-2 并分段。应答的总 `code` 只是最后一段的，所以逐段看 `item[].code`；再按编号在列表里看是否已发出 | A、B |
+| 删短信 | POST `nradio/cellular/sms/del`，`channel`、`ids` | 逐条写明编号，从不发空的 `ids`，也不用「全部删除」 | 只有 A |
+| 标为已读 | 同上，加 `type=new` | 页面打开会话时就这样发：短信离开新短信列表，仍留在路由器上 | 只有 A |
+| 切 SIM 卡（SIM 页） | POST `nradio/system/sim/mode`，`token`、`mode=1`、`cpe_section`、`sim_section`、`sim` | 后两个名字和口令取自页面脚本。`stype` 里 `0` 是卡槽，其他是内置卡 | 只有 A |
+| 切 SIM 卡（设置表单） | POST `nradio/cellular/switch/model/<接口>`，`cbid.cpecfg.config.dail_mode=1`、`cur` | 没有 SIM 页时用。只带浏览器会为这张卡送出的字段；这张卡的流量监控开着时一起送回，漏掉会被关掉 | A、B |
+| 切卡回读 | 运行状态的 `cpe[].simno` | 每 3 秒看一次，最多 45 秒 | A、B |
+| 接入点 | GET `nradio/cellular/apn/model/<接口>`；POST `apn/list`（`model`）、`apn/save`、`apn/save_sim` | 只写名为 `FengSui` 的一份，再让当前这张卡用它；自动是这张卡不用任何一份。列表里的密码读到就丢 | 只有 A |
+
+**标为已读的风险**：它和删除是同一个接口，只多一个 `type=new`。依据是 C2000 MAX 2.1.7 自己的页面和处理程序。要是别的固件不认 `type`，短信会被删掉；烽燧写完马上回读，短信不在了就报不一致。请测试的人先拿一条丢了也不要紧的短信试。
+
+**没有验证的**：以上全部没有在真机上试过。接入点、删除短信、标为已读只有 C2000 Max 一份固件作依据，C2000 Pro 上是推断。
+
+**与资料不同的地方**：B 切卡时还写 `default`（首选卡），那是自动模式的设置，烽燧不改；B 等 90 秒，烽燧等 45 秒，因为一次会话最长 90 秒。
+
+**没有做的**：重发短信（`sms/resend`）；删除接入点配置（`apn/del`，用不到）；第二个数据网络（`apn_cfg2`）；虚拟 SIM；改回「自动选卡」；全网扫描（`cpescan/scaninfo`）。

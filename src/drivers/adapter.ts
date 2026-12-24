@@ -55,7 +55,7 @@ import type {
   Wifi7Outcome,
   WriteContext,
 } from "../router-contract.ts";
-import { type DriverFamily, ROUTER_FAMILY_FACTS, familyWritesAnywhere, unnamedModel } from "../router-family.ts";
+import { type DriverFamily, ROUTER_FAMILY_FACTS, familyCapabilities, familyWritesAnywhere, unnamedModel } from "../router-family.ts";
 import type { RouterDriver, RouterSession, RouterSessionContext, SessionlessRead, TestedIdentity } from "../router-session.ts";
 import type { LanHttp } from "../protocols/transport.ts";
 import { raceSignal } from "../session-client.ts";
@@ -1020,11 +1020,12 @@ export function driverFamilyDriver(family: DriverFamily): RouterDriver {
     family,
     hasVerifiedModel: false,
     writes: (feature: WriteFeature) => familyWritesAnywhere(family, feature),
-    reads(section: SessionlessRead, _device: DeviceAccess): boolean {
+    reads(section: SessionlessRead, device: DeviceAccess): boolean {
       if (isLanSection(section) || section === "settings" || section === "accessControl" || section === "endpoints") return false;
       // A family whose notes define no device list, SMS interface or cellular setting gets no request for it
       if (section === "topology") return facts.reads.includes("topology");
-      if (section === "sms") return facts.reads.includes("smsRead");
+      // By the form of the interface this router has, once it is known (NRadio's first generation has no SMS)
+      if (section === "sms") return familyCapabilities(family, device.variant).reads.includes("smsRead");
       return CELLULAR_WRITE_FEATURES.some((feature) => familyWritesAnywhere(family, feature));
     },
     keepsSmsReadState: facts.smsReadState === "fengsui",

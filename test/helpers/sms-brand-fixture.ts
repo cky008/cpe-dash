@@ -21,16 +21,16 @@ export function smsOf(session: DriverSession): DriverSms {
 
 /** The send of a session whose interface has one. */
 export function sendOf(session: DriverSession): NonNullable<DriverSms["send"]> {
-  const send = smsOf(session).send;
-  if (!send) throw new Error("this session cannot send");
-  return send;
+  const sms = smsOf(session);
+  if (!sms.send) throw new Error("this session cannot send");
+  return sms.send.bind(sms);
 }
 
 /** The delete of a session whose interface has one. */
 export function deleteOf(session: DriverSession): NonNullable<DriverSms["delete"]> {
-  const remove = smsOf(session).delete;
-  if (!remove) throw new Error("this session cannot delete");
-  return remove;
+  const sms = smsOf(session);
+  if (!sms.delete) throw new Error("this session cannot delete");
+  return sms.delete.bind(sms);
 }
 
 /** The same, for a family whose interface sends, marks read and deletes. */

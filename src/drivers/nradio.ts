@@ -24,14 +24,18 @@ import {
   parseNradioCells,
   parseNradioLockPage,
   parseNradioModePage,
+  statusPageDevice,
   textAfter,
 } from "./nradio-pages.ts";
+import { NradioApn } from "./nradio-apn.ts";
+import { NradioSim, type NradioSimPort, SIM_PAGE } from "./nradio-sim.ts";
+import { NradioSms } from "./nradio-sms.ts";
 import { awaitConnection, noteSent, sameBands, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { cellHasData } from "./snapshot.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, type DriverRat, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, type LanResponse, jsonAnswer } from "../protocols/transport.ts";
 import { type FormReadBack, type FormSettle, type FormsResult, type WrittenForm, askWriteGate, formsInOrder, sendInForms, tookForm } from "./write-forms.ts";
-import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverFrequencyLockTarget, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverFrequencyLockTarget, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverSms, DriverTelemetry } from "./types.ts";
 import {
   arfcnOf,
   bandOf,
@@ -85,8 +89,6 @@ const CELL_LOCK = "/cgi-bin/luci/nradio/cellular/cpestatus/earfcn_lock";
 const LOCK_PAGE = "/cgi-bin/luci/nradio/cellular/cpelock";
 /** The settings page for the network mode. */
 const MODE_PAGE = "/cgi-bin/luci/nradio/cellular/cpecfg";
-/** A page whose script carries the request token, where the overview does not. */
-const SIM_PAGE = "/cgi-bin/luci/nradio/system/sim";
 const LOGOUT = "/cgi-bin/luci/nradio/logout";
 const REBOOT = "/cgi-bin/luci/admin/system/reboot/call";
 const NET_MODE = "/api/net/net-mode";
@@ -168,7 +170,17 @@ export interface NradioOverview {
 
 export function parseNradioOverview(html: string): NradioOverview {
   // The page's script sets the token as ['token']='…'; newer builds carry it as "token":"…"
-  return { model: labelOf(textAfter(html, "设备型号:", "<")), version: labelOf(textAfter(html, "系统版本:", "<")), token: scriptToken(html) };
+  // NROS 2 lays the status page out in cells, whose labels follow the page's language
+  const [model, version] = statusPageDevice(html);
+  return { model: labelOf(textAfter(html, "设备型号:", "<")) ?? labelOf(model), version: labelOf(textAfter(html, "系统版本:", "<")) ?? labelOf(version), token: scriptToken(html) };
+}
+
+/** The name the first generation (NROS 1) has among NRadio's forms of its interface (`ROUTER_FAMILY_FACTS.nradio.variants`). */
+export const NRADIO_NROS1_VARIANT = "nros1";
+
+/** Whether the version the router shows (`2.1.7.n0.c1`, `NROS-2.2.5.0.1`) is one of NROS 2 or later. */
+export function isNros2(version: string | null): boolean {
+  return /(?:^|[^\d.])[2-9]\.\d/.test(version ?? "");
 }
 
 function scriptToken(html: string): string | null {
@@ -450,6 +462,8 @@ class NradioSession implements DriverSessionHandle {
   #readMs = 0;
   /** The request token of the last settings page read. */
   #pageToken: string | null = null;
+  /** The cellular module's part of the last runtime status read. */
+  #module: Record<string, unknown> | null = null;
   #open = true;
 
   constructor(http: LanHttp, overview: NradioOverview) {
@@ -461,13 +475,17 @@ class NradioSession implements DriverSessionHandle {
     return this.#open;
   }
 
+  get #nros2(): boolean {
+    return isNros2(this.#overview.version);
+  }
+
   #guard(): void {
     if (!this.#open) throw new DriverSessionClosedError();
   }
 
   async identify(): Promise<DriverIdentity> {
     this.#guard();
-    return { model: this.#overview.model, softwareVersion: this.#overview.version, hardwareVersion: await this.#hardwareVersion() };
+    return { model: this.#overview.model, softwareVersion: this.#overview.version, hardwareVersion: await this.#hardwareVersion(), ...(this.#nros2 ? {} : { variant: NRADIO_NROS1_VARIANT }) };
   }
 
   /**
@@ -482,7 +500,9 @@ class NradioSession implements DriverSessionHandle {
 
   async telemetry(): Promise<DriverTelemetry> {
     this.#guard();
-    const t = parseNradioTelemetry(await this.#http.getJson(RUNTIME, reading(RUNTIME)), this.#overview);
+    const runtime = await this.#http.getJson(RUNTIME, reading(RUNTIME));
+    const t = parseNradioTelemetry(runtime, this.#overview);
+    this.#module = runtimeOf(runtime).cpe;
     // The overview rides on the same session; a firmware without it keeps its readings
     const overview = await this.#http.getJson(OVERVIEW_STATUS, reading(OVERVIEW_STATUS)).catch(() => null);
     return overview === null ? t : withNradioOverview(t, overview);
@@ -574,6 +594,7 @@ class NradioSession implements DriverSessionHandle {
     const known = this.#overview.token ?? this.#pageToken;
     if (known !== null) return known;
     await this.#modePage();
+    // The SIM page's script carries it as well
     if (this.#pageToken === null) this.#pageToken = scriptToken((await this.#webPage(SIM_PAGE)) ?? "");
     if (this.#pageToken === null) throw new CpeAnswerFormatError("The router's overview and settings pages named no request token: nothing was written");
     return this.#pageToken;
@@ -613,6 +634,27 @@ class NradioSession implements DriverSessionHandle {
       .filter((client) => intOf(client["exsit"]) === 1)
       .map((client) => ({ mac: textOf(client["mac"]) ?? "", name: labelOf(client["hostname"]), ipv4: null, ipv6: [], link: nradioLinkOf(client), connectedSec: null, leaseSec: null, rssiDbm: numberOf(client["rssi"]) }));
   }
+
+  /** The cellular module in use, by the name NROS 2's pages give it (`null`: the status names none, or the first generation, which is asked nothing). */
+  async #iface(): Promise<string | null> {
+    if (!this.#nros2) return null;
+    this.#module ??= runtimeOf(await this.#http.getJson(RUNTIME, { referer: REFERER })).cpe;
+    const name = textOf(this.#module["name"]);
+    return name !== null && /^[A-Za-z0-9_-]{1,24}$/.test(name) ? name : null;
+  }
+
+  readonly #settings: NradioSimPort = {
+    http: () => this.#http,
+    webPage: (path) => this.#webPage(path),
+    submitPage: (check, path, fields) => this.#submitPage(check, path, fields),
+    iface: () => this.#iface(),
+    module: async () => runtimeOf(await this.#http.getJson(RUNTIME, { referer: REFERER })).cpe,
+  };
+  readonly #sim = new NradioSim(this.#settings);
+  readonly #apn = new NradioApn(this.#settings);
+
+  /** On NROS 2; the first generation has no SMS on record. */
+  readonly sms: DriverSms = new NradioSms({ http: () => this.#http, guard: () => this.#guard(), iface: () => this.#iface() });
 
   /** The module's mobile data switch (`<dataswitch>` `1` on, `0` off; `null`: it named neither, or the router has no bridge: undoing a lock there must not fail on it). */
   async #dataSwitch(): Promise<boolean | null> {
@@ -880,10 +922,12 @@ class NradioSession implements DriverSessionHandle {
   readonly cellular: DriverCellular = {
     read: async () => {
       this.#guard();
+      const own = this.#nros2 ? { ...(await this.#sim.read()), ...(await this.#apn.read()) } : {};
       const page = await this.#modePage();
       if (page) {
         const bridge = await this.#bridge();
         return {
+          ...own,
           networkMode: modeShown({ page, code: modeCode(bridge) }),
           // A mode either place can write; the bridge's own list is not asked for
           networkModes: [...new Set([...page.modes, ...(bridge === null ? [] : nradioModesOffered(null))])],
@@ -891,10 +935,14 @@ class NradioSession implements DriverSessionHandle {
       }
       const list = await this.#http.request({ method: "GET", path: NET_MODE_LIST, ...reading(NET_MODE_LIST) }).catch(() => null);
       return {
+        ...own,
         networkMode: nradioModeOf(getXmlTag(await this.#netMode(), "NetworkMode")),
         networkModes: nradioModesOffered(list && list.status === 200 && !parseXmlError(list.text) ? list.text : null),
       };
     },
+    setSimSlot: (slot, check) => this.#sim.set(slot, check),
+    setApn: (choice, check) => this.#apn.set(choice, check),
+    restoreApn: (restore, check) => this.#apn.restore(restore, check),
     setNetworkMode: async (mode, check) => {
       const code = SELECTABLE_MODES[mode];
       if (code === undefined) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);

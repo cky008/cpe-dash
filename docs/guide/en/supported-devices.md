@@ -432,8 +432,8 @@ Usually at `192.168.66.1`; sign in with the user name `root` and the admin passw
 | C8-500 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-500) |
 | C5800-500 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5800-500) |
 | C2000 Ultra | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Ultra) |
-| C2000 Max | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
-| C2000 Pro | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
+| C2000 Max | Indoor CPE | ? | ? | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
+| C2000 Pro | Indoor CPE | ? | ? | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
 | C2000 | Indoor CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000) |
 | C3000 | Industrial gateway | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C3000) |
 | C5000 | Industrial gateway | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5000) |
@@ -446,6 +446,8 @@ Notes for this table:
 - △ Band lock, Cell lock, Network mode & operator: the band lock, the cell lock and the network mode are experimental and may not work on a given model: how they are written comes from public records of the C2000 MAX and C2000 Pro, not yet verified on a real router. FengSui starts with what the router's own settings pages send, and tries another way when the setting reads back unchanged (every model in this table).
 - △ Router switches: the antenna only; FengSui does not do the security switches and Wi-Fi 7 here yet (every model in this table).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
+- △ SIM card: switching slots only; FengSui does not do its status and the PIN here yet (C2000 Max and C2000 Pro).
+- △ Data settings: the access point (APN) only; FengSui does not do data roaming, the data limit and clearing the traffic counters here yet (C2000 Max and C2000 Pro).
 
 <a id="brand-openwrt"></a>
 

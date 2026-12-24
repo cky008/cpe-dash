@@ -432,8 +432,8 @@ order: 2
 | C8-500 | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C8-500) |
 | C5800-500 | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5800-500) |
 | C2000 Ultra | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Ultra) |
-| C2000 Max | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
-| C2000 Pro | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
+| C2000 Max | 室内 CPE | ? | ? | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Max) |
+| C2000 Pro | 室内 CPE | ? | ? | ? | ? | △ | △ | ? | ? | △ |  |  | △ |  | △ | △ |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000+Pro) |
 | C2000 | 室内 CPE | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C2000) |
 | C3000 | 工业网关 | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C3000) |
 | C5000 | 工业网关 | ? | ? | ? |  | △ | △ | ? | ? | △ |  |  |  |  | △ |  |  |  | [提交报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+C5000) |
@@ -446,6 +446,8 @@ order: 2
 - △ 「锁频段」、「锁小区」、「网络制式与选网」：锁频、锁小区和网络制式都是实验性的，在某个型号上可能不起作用：写法来自 C2000 MAX 和 C2000 Pro 的公开资料，还没有在真机上验证过。烽燧先用路由器自己设置页的写法，读回来没变再换另一种（这一节的全部型号）。
 - △ 「路由器开关」：只有天线，安全开关和 Wi-Fi 7烽燧在这里还没有做（这一节的全部型号）。
 - △ 「网络制式与选网」：只有网络制式，手动选网烽燧在这里还没有做（这一节的全部型号）。
+- △ 「SIM 卡」：只有切换卡槽，状态和 PIN烽燧在这里还没有做（C2000 Max 和 C2000 Pro）。
+- △ 「数据设置」：只有接入点（APN），数据漫游、流量上限和清零流量统计烽燧在这里还没有做（C2000 Max 和 C2000 Pro）。
 
 <a id="brand-openwrt"></a>
 

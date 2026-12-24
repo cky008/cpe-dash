@@ -2,6 +2,7 @@ import { DriverCpeClient } from "../../src/drivers/client.ts";
 import { nradioProtocol } from "../../src/drivers/nradio.ts";
 import { getXmlTag } from "../../src/protocols/hilink/xml.ts";
 import { type LanReply, type LanRequestRecord, LanRouterMock } from "./lan-router.ts";
+import { type Nros2, statusPage } from "./nradio-nros2.ts";
 
 /**
  * A stand-in for an NRadio (NROS) router as a whole: LuCI's login and pages (overview, runtime, the
@@ -171,7 +172,7 @@ export function runtimeResult(cpe: Record<string, unknown> = {}, online = true):
   };
 }
 
-export function nradioRouter(opts: { password?: string; accessList?: ReadonlyArray<string>; pages?: NradioPages; bridge?: boolean; overview?: string } = {}) {
+export function nradioRouter(opts: { password?: string; accessList?: ReadonlyArray<string>; pages?: NradioPages; bridge?: boolean; overview?: string; nros2?: Nros2 } = {}) {
   const password = opts.password ?? NRADIO_PASSWORD;
   const state: NradioRouterState = {
     dataswitch: "1",
@@ -187,7 +188,9 @@ export function nradioRouter(opts: { password?: string; accessList?: ReadonlyArr
       return { status: 302, headers: { location: "/cgi-bin/luci" }, setCookie: ["sysauth=0123456789abcdef0123456789abcdef; path=/cgi-bin/luci"] };
     }
     if (!req.headers["cookie"]?.includes("sysauth=")) return { status: 403, text: "" };
-    if (req.path === "/cgi-bin/luci/nradio/system/overview") return { text: opts.overview ?? OVERVIEW_HTML };
+    if (req.path === "/cgi-bin/luci/nradio/system/overview") return { text: opts.overview ?? (opts.nros2 ? statusPage() : OVERVIEW_HTML) };
+    const web = opts.nros2?.answer(req);
+    if (web) return web;
     if (req.path.startsWith("/api/") && opts.bridge === false) {
       if (req.method === "POST") state.posts.push({ path: req.path, body: req.body, token: req.query.get("token") });
       return { status: 404, text: "" };
@@ -198,7 +201,7 @@ export function nradioRouter(opts: { password?: string; accessList?: ReadonlyArr
       const reply = opts.pages.answer(req);
       if (reply) return reply;
       if (req.path === "/cgi-bin/luci/nradioadv/cellular/cpestatus/scaninfo") return { status: 404, text: "" };
-      if (req.path === "/cgi-bin/luci/nradio/status/runtime/wan,cpe_4") return { json: { result: runtimeResult({}, !state.offline) } };
+      if (req.path === "/cgi-bin/luci/nradio/status/runtime/wan,cpe_4") return { json: { result: runtimeResult(opts.nros2?.module(), !state.offline) } };
     }
     if (req.path === "/cgi-bin/luci/nradio/system/overview_status") return { json: { system: { uptime: 86425, cpu_usage: "9%", mem_usage: "38%" }, modem: { imei: "860000000000000", imsi: "272010000000000", iccid: "8935301000000000000" } } };
     if (req.path === "/cgi-bin/luci/nradio/status/runtime/wan,cpe_4") {

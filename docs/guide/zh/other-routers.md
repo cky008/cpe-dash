@@ -67,12 +67,12 @@ H165-383 和 MC8512 的页头会显示「部分功能已验证」，没有可用
 - 重启
 - 重拨和移动数据开关：中兴（goform 与 zWRT）、品速、鲲鹏无限、D-Link、TP-Link（Deco 除外），以及装有 QModem 的 OpenWrt 路由器；通则康威只有移动数据开关，没有重拨。品速的这两项依据公开资料实现，未在真机上验证，要固件里读得到移动数据开关才能用。没有专门重拨指令的路由器，重拨是先断开再连上，烽燧最后一定会发「连上」
 - 天线（自动、内置、外置、内置加外置）：鲲鹏无限；TP-Link 只有内置和外置两种，并且只在固件带天线切换时提供
-- 蜂窝设置：网络制式（中兴、品速、通则康威、烽火、鲲鹏无限、D-Link、TP-Link、OpenWrt），手动选网（中兴、TP-Link、OpenWrt），接入点（中兴、D-Link、TP-Link、OpenWrt），SIM 卡槽（中兴、品速），数据漫游（中兴、品速、TP-Link），流量上限和清零流量统计（中兴、TP-Link），SIM PIN（中兴、TP-Link、OpenWrt 的移远模组），飞行模式（烽火、OpenWrt），USSD（中兴 goform、通则康威、D-Link、TP-Link）。TP-Link 的这几项在 Deco 上都没有。每一项做什么、有什么要注意，见[蜂窝设置](router-switches.md#蜂窝设置)
-- 短信：中兴、OpenWrt、通则康威、烽火、D-Link 和 TP-Link。每个品牌能做的不一样（有的不能删除，有的发送有条件），见[短信](sms.md#other-brands)
+- 蜂窝设置：网络制式（中兴、品速、通则康威、烽火、鲲鹏无限、D-Link、TP-Link、OpenWrt），手动选网（中兴、TP-Link、OpenWrt），接入点（中兴、鲲鹏无限 NROS 2、D-Link、TP-Link、OpenWrt），SIM 卡槽（中兴、品速、鲲鹏无限 NROS 2），数据漫游（中兴、品速、TP-Link），流量上限和清零流量统计（中兴、TP-Link），SIM PIN（中兴、TP-Link、OpenWrt 的移远模组），飞行模式（烽火、OpenWrt），USSD（中兴 goform、通则康威、D-Link、TP-Link）。TP-Link 的这几项在 Deco 上都没有。每一项做什么、有什么要注意，见[蜂窝设置](router-switches.md#蜂窝设置)
+- 短信：中兴、OpenWrt、通则康威、烽火、鲲鹏无限（NROS 2）、D-Link 和 TP-Link。每个品牌能做的不一样（有的不能删除，有的发送有条件），见[短信](sms.md#other-brands)
 
 已连接设备在中兴（goform 与 zWRT）、品速（看固件）、鲲鹏无限、D-Link、TP-Link 和 OpenWrt 上可以看到。OpenWrt 列出 DHCP 租约。租约不能证明设备仍在线，也看不出设备是有线还是 Wi-Fi。烽燧会显示租约，在线设备数和在线时长留空。
 
-路由器开关（UPnP、DMZ、防火墙）和访问控制在其他品牌的接口资料里没有，烽燧在这些品牌上不做；品速和鲲鹏无限没有短信，D-Link 和 TP-Link 的接口资料里没有附近的小区、锁频段和锁小区，控制台里对应的部分是空的。每个品牌的细节见[支持的设备](supported-devices.md#brands)。
+路由器开关（UPnP、DMZ、防火墙）和访问控制在其他品牌的接口资料里没有，烽燧在这些品牌上不做；品速和鲲鹏无限 NROS 1 没有短信，D-Link 和 TP-Link 的接口资料里没有附近的小区、锁频段和锁小区，控制台里对应的部分是空的。每个品牌的细节见[支持的设备](supported-devices.md#brands)。
 
 烽燧没有实现的写操作不会发给路由器：网页、API、MCP、Telegram 和自愈都绕不过服务端的这道闸门，接口返回 `409 DEVICE_UNVERIFIED_READ_ONLY`。
 
