@@ -1525,3 +1525,51 @@ RM500U 和 EC2x 的 `common/lte` 第二项含义不同（个数、动作），�
 - RM500U 没有锁小区时怎么答，手册没给例子。应答只有 `OK` 时按没锁算。
 - EC2x 不报告自己支持哪些频段，所以解锁后的「全部频段」核对不了，显示未知。手册还说锁小区前要先设成仅 4G、解锁要重启模组才彻底，烽燧没有替用户做这两步。
 - EC200U、EG915U、EM12、EM160R 没有找到自己的写法，照旧。
+
+## 41. 品速：读数、联网状态、5G 模式、移动数据等设置与网络制式的两种写法（2026-12-24）
+
+本节都依据公开资料，未在真机上验证。
+
+只取事实（接口路径、键名、取值、应答格式），没有复制代码或测试数据。公开项目多数是同一套接口的兄弟机型（NC03、R106、SRT858M、DITO），没有一份是 R200、R200C、R100 的原始应答。
+
+| 项目 | 接口与字段 | 公开资料怎么说 | 出处 |
+| :--- | :--- | :--- | :--- |
+| 读数的位置 | `/action/get_mgdb_params` 的应答 `{retcode, data: {键: 值}}` | 四个项目都从 `data` 里取值。`data` 是对象就从里面取，否则照旧读最外层 | PocketPulse-NC03、hass-flybox-component、router_r106、maru-desktop-projects |
+| 服务状态 | `mnet_sysmode` 的 `nsa` | 页面脚本把它单列，按 5G 显示 | github-pic 里的页面脚本；hass-flybox-component |
+| 联网状态 | `dialup_dial_status`；`rt_wwan_conn_info` 用逗号分隔，第一项是状态；`rt_internet_mode` 是 `ethernet` 或 `mobile_data` | 只认 `connected` 和 `disconnected`。两处矛盾、别的词、或路由器设成用网线上网时，算未知 | PocketPulse-NC03；hass-flybox-component（第一项）；页面脚本（`dialup_dial_status` 的词） |
+| 5G 模式 | 写 `/action/mnet_set_nr5g_config_mode`，读写都是 `mnet_nr5g_config_mode`：`auto`、`nsa`、`sa` | 是单独的一项设置，不是网络制式的另一种写法。键为空时页面不显示这一项，烽燧也不提供 | PocketPulse-NC03（写法和取值）；页面脚本（键为空时） |
+| 移动数据 | 写 `/action/dialup_set_dataswitch`，读写都是 `dialup_dataswitch`：`on` / `off` | 先读，读不到就不发 | PocketPulse-NC03 |
+| 数据漫游 | 写 `/action/dialup_set_roamswitch`，读写都是 `dialup_roamswitch`：`on` / `off` | 同上 | PocketPulse-NC03 |
+| SIM 卡槽 | 写 `/action/mnet_set_sim_slot`，读写都是 `mnet_sim_slot`：`1` / `2` | 写法来自 R106。1 是实体卡、2 是 eSIM 的叫法只见于 NC03；其他值不提供切换 | router_r106（写法）；PocketPulse-NC03（叫法） |
+| 已连接设备 | `/action/router_get_hosts_info`，`rt_hosts_list` 里的 `rt_hosts_mac`、`rt_hosts_hostname`、`rt_hosts_ip`、`rt_hosts_type`（`eth` / `wifi` / `usb`）、`rt_hosts_uptime`（秒） | 不认得的连接方式留空 | PocketPulse-NC03、maru-desktop-projects |
+| 电池 | `device_battery_level_percent`、`device_battery_percent`、`device_battery_charge_status` | 前两个是电量，不同机型用不同的键。充电状态只认 `charging`，其他词算未知 | router_r106、saru9000（前一个键）；PocketPulse-NC03（后一个键） |
+| 锁小区的回读 | `mnet_cell_lock_info` | 没有公开应答。模组自己的锁小区指令按「开关、类型、频点、PCI、SCS、频段」排列，烽燧据此推断可能有第二种排法，只在现有读法不可能成立时才这样读；两种都对不上时算未知 | MeiG AT 手册 8.4、8.13；ssh-nradio-plugin-installer 里的固件脚本 |
+| 平台 | 只改代码注释 | R200 拆机是高通 SDX55；R200C 有人说是 QCX315；R106 有人说是 UNISOC V510 | [R200 拆机](https://www.acwifi.net/18544.html)；[R200C](https://low.bi/2024/11/r200c-5g-cpe)；[R106](https://flighhai.cn) |
+
+**网络制式的两种写法**（`/action/mnet_set_prefer_net_mode`，依次试，读回 `mnet_acqorder` 判断）：
+
+| 写法 | 发什么 | 出处 |
+| :--- | :--- | :--- |
+| `with-band` | `mnet_acqorder`、`mnet_band: "auto"`、`mnet_scan_mode: "auto"` | 烽燧原来的写法，没有可引用的公开来源 |
+| `no-band` | `mnet_acqorder`、`mnet_scan_mode: "auto"` | PocketPulse-NC03 |
+
+结果的意思：`applied` 是读回来就是要的制式；`refused` 是路由器回了错误码，制式没变；`no_effect` 是路由器接受了，制式没变。写之前读不到制式的，只发 `with-band`。
+
+| 项目 | 提交 | 许可证 |
+| :--- | :--- | :--- |
+| [appmocca/PocketPulse-NC03](https://github.com/appmocca/PocketPulse-NC03) | `1124ecbddf` | MIT |
+| [shitalo/github-pic](https://github.com/shitalo/github-pic)（路由器的公共页面脚本，上传者改过登录） | `3948079a5e` | 没有写明 |
+| [mejmo/hass-flybox-component](https://github.com/mejmo/hass-flybox-component) | `e9e38c86d2` | MIT |
+| [AnLingzhi/router_r106](https://github.com/AnLingzhi/router_r106) | `6113e3fcd5` | 没有写明 |
+| [tsu-nera/saru9000](https://github.com/tsu-nera/saru9000) | `e7b574cb2e` | 没有写明 |
+| [JmDemisana/maru-desktop-projects](https://github.com/JmDemisana/maru-desktop-projects)（`apps/dito-wireless`） | `83082fa6e7` | 没有写明 |
+| [561410590/ssh-nradio-plugin-installer](https://github.com/561410590/ssh-nradio-plugin-installer) | `a2baa6f78c` | 仓库 MIT；引用的是其中的厂商固件脚本 |
+
+**没做的**：
+
+- SINR 的换算（`mnet_snr`）：没有公开资料写明这个键的刻度，从数值也分不出来，照旧，等真机。
+- 载波聚合开没开（`mnet_ca_status`）：只有开关，没有载波数。现在的读数由载波数得出，不编一个数。
+- 重拨：没有记录在案的专门指令，这次没有加。
+- 真实型号和固件版本：烽燧里仍叫「Pinsu」。
+
+**还不清楚的**：R200、R200C、R100 的读数是不是在 `data` 里；它们有没有上面这些键；锁小区之后 `mnet_cell_lock_info` 的原始应答。

@@ -1,4 +1,4 @@
-import type { ApnChoice, ApnRestore, ApnView, DataLimitSetting, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer, UssdRequest } from "../cellular.ts";
+import type { ApnChoice, ApnRestore, ApnView, DataLimitSetting, FiveGMode, NetworkMode, OperatorChoice, OperatorSelection, SimPinOutcome, SimSlotRef, UssdAnswer, UssdRequest } from "../cellular.ts";
 import type { AntennaModeName, WcdmaSignal } from "../cpe-domain.ts";
 import type { WriteCheck } from "../device-access.ts";
 import type { CellLockState, DriverCarrier, DriverCell, DriverNeighbour, DriverBandForm, DriverModeParts, DriverNetworkMode, DriverRat, DriverTraffic, ServingMode, SubcarrierSpacingKhz } from "../protocols/readings.ts";
@@ -224,6 +224,11 @@ export interface DriverCellularState {
   networkMode?: NetworkMode | null;
   /** The modes this router can be set to, where it differs from the family's own list. */
   networkModes?: NetworkMode[];
+  /**
+   * How 5G attaches, on a router that keeps it apart from the network mode, as `CellularSettingsSnapshot`
+   * has it: `current` in the automatic mode, `kept` in the others. Left out: no such setting.
+   */
+  fiveGMode?: { current: FiveGMode | null; kept?: FiveGMode; options: FiveGMode[] };
   /** The SIM slots the router can switch between. */
   simSlots?: SimSlotRef[];
   /** The slot in use, as this read saw it (the poll reports it as well). */
@@ -247,6 +252,8 @@ export interface DriverCellular {
   read(): Promise<DriverCellularState>;
   /** `wait`: for a router whose page restarts the data connection after the change. */
   setNetworkMode?(mode: NetworkMode, check: WriteCheck, wait?: DriverWait): Promise<void>;
+  /** How 5G attaches, on a router whose `read` names `fiveGMode`. */
+  setFiveGMode?(mode: FiveGMode, check: WriteCheck): Promise<void>;
   setSimSlot?(slot: SimSlotRef, check: WriteCheck): Promise<void>;
   /** `true`: the cellular radio goes off (the router stays reachable on the LAN). */
   setAirplaneMode?(enabled: boolean, check: WriteCheck): Promise<void>;

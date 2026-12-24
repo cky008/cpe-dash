@@ -67,7 +67,7 @@ function routerOf(family: RouterFamily, variant: string | null, states: Partial<
     features,
     sms: { available: features.smsWrite === "enabled", markRead: ROUTER_FAMILY_FACTS[family].smsReadState === "fengsui" ? "fengsui" : "router", delete: "message", ...sms },
     issueUrl: "https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+MODEL-1",
-    // Every brand reports it but Pinsu, whose interface has no connection state on record
+    // Every brand reports it; Pinsu stands for a router whose firmware does not
     reportsConnection: family !== "pinsu",
   };
 }
@@ -313,11 +313,11 @@ describe("the agent test in the Device tab", () => {
     for (const locale of ["zh-CN", "en"] as const) {
       const t = locale === "en" ? en : zh;
       const text = agentTestPrompt(pinsu, locale, t);
-      // Its band lock, cell lock and network mode are tested, and none of them says FengSui puts it back
+      // Its band lock, cell lock, network mode and SIM slot are tested, and none of them says FengSui puts it back
       assert.doesNotMatch(text, locale === "en" ? /Should the WAN stay down 3 minutes/ : /断网 3 分钟没恢复，烽燧会/);
-      assert.equal(text.split(t("agent_prompt_rollback_none")).length - 1, 3, "after the band lock, the cell lock and the network mode");
+      assert.equal(text.split(t("agent_prompt_rollback_none")).length - 1, 4, "after the band lock, the cell lock, the network mode and the SIM slot");
       const supported = agentTestPrompt({ ...pinsu, lockWanCheck: true }, locale, t);
-      assert.equal(supported.split(t("agent_prompt_rollback_none")).length - 1, 1, "the change of network mode still needs a router reading");
+      assert.equal(supported.split(t("agent_prompt_rollback_none")).length - 1, 2, "the changes of network mode and SIM slot still need a router reading");
       assert.equal(supported.split(t("agent_prompt_rollback_check")).length - 1, 2, "band and cell locks use the host");
       assert.match(t("agent_prompt_rollback_check"), /HTTPS/);
       // A router that reports it keeps each write's own sentence

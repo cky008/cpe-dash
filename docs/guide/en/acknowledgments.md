@@ -92,6 +92,20 @@ Thanks to [Primovist/Scripting](https://github.com/Primovist/Scripting): FengSui
 
 Thanks to [amenekowo/mu5250_tweaking](https://github.com/amenekowo/mu5250_tweaking): FengSui consulted the interface notes it collects when adding the battery and SIM card of ZTE's zWRT interface. FengSui contains none of its code and does not depend on it.
 
+## Pinsu
+
+Thanks to [appmocca/PocketPulse-NC03](https://github.com/appmocca/PocketPulse-NC03): FengSui consulted the interface notes it collects when adding readings, the connection state, the 5G mode, mobile data, roaming, connected devices and the second form of the network mode for Pinsu routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [mejmo/hass-flybox-component](https://github.com/mejmo/hass-flybox-component): FengSui consulted the interface notes it collects when adding readings and the connection state for Pinsu routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [AnLingzhi/router_r106](https://github.com/AnLingzhi/router_r106): FengSui consulted the interface notes it collects when adding the SIM slot and the battery for Pinsu routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [tsu-nera/saru9000](https://github.com/tsu-nera/saru9000): FengSui consulted the interface notes it collects when adding the battery for Pinsu routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [JmDemisana/maru-desktop-projects](https://github.com/JmDemisana/maru-desktop-projects): FengSui consulted the interface notes it collects when adding readings and connected devices for Pinsu routers. FengSui contains none of its code and does not depend on it.
+
+Thanks to [shitalo/github-pic](https://github.com/shitalo/github-pic): FengSui consulted the interface notes it collects when adding the service state and the connection state for Pinsu routers. FengSui contains none of its code and does not depend on it.
+
 ## Tozed (ZLT)
 
 Thanks to [assad2008/5g-traffic-monitoring-system](https://gitee.com/assad2008/5g-traffic-monitoring-system): FengSui consulted the interface notes it collects when adding SMS for Tozed (China Unicom VN007+). FengSui contains none of its code and does not depend on it.

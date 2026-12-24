@@ -2,11 +2,14 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, describe, it, mock } from "node:test";
 import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
-import { type WriteCheck, formAttemptsText, isKnownWriteForm, isWriteResultRecord, mergeWriteChecks, newWriteCheck, noteFormAttempt, withKnownForm, MAX_FORM_ATTEMPTS, MAX_KNOWN_FORMS } from "../src/device-access.ts";
+import { DeviceAccess, type WriteCheck, formAttemptsText, isKnownWriteForm, isWriteResultRecord, mergeWriteChecks, newWriteCheck, noteFormAttempt, withKnownForm, MAX_FORM_ATTEMPTS, MAX_KNOWN_FORMS } from "../src/device-access.ts";
 import { buildDeviceReport } from "../src/device-profile.ts";
 import { type AllBandsForm, H168_383_LOCK_BANDS, buildLteCellLockXml, buildNrBandLockXml, buildNrCellLockXml, buildUnlockAllLocksXml, inAllBandsForm, lockBandForms } from "../src/drivers/huawei/band-lock.ts";
 import { checkedCellLock, checkedLockFreqBands, checkedLockFreqCell, checkedNrBandLock, frequencyAfter, hilinkLockBands, ignoredFrequency, lockFreqForms } from "../src/drivers/huawei/shared-writes.ts";
-import { type FormsRun, sendInForms } from "../src/drivers/write-forms.ts";
+import { DriverRouterSession } from "../src/drivers/adapter.ts";
+import { CounterRates } from "../src/drivers/snapshot.ts";
+import type { DriverSession } from "../src/drivers/types.ts";
+import { type FormsRun, askWriteGate, bindFormMemory, bindWriteGate, FORMS_WITHIN_MS, formsInOrder, FormUnsent, isRollback, markRollback, sendInForms, tookForm } from "../src/drivers/write-forms.ts";
 import { EphemeralCpeSession, HuaweiCpeClient } from "../src/protocols/hilink/client.ts";
 import { bandsToHexMask } from "../src/rf-bounds.ts";
 import { type ControlAppliedEvent, PartialControlError } from "../src/scheduler.ts";
@@ -56,6 +59,10 @@ function fake(opts: {
   recheck?: () => void;
   /** How long after its start the run may still send a further form, on a clock the test turns (`tick`). */
   nextFormWithinMs?: number;
+  /** How long the run may take in all, on the same clock. */
+  withinMs?: number;
+  /** Whether a further form may go out at all. */
+  goesOn?: () => boolean;
 }) {
   let word = "before";
   let pauses = 0;
@@ -106,6 +113,8 @@ function fake(opts: {
         opts.recheck?.();
       }),
     nextFormWithinMs: opts.nextFormWithinMs,
+    withinMs: opts.withinMs,
+    goesOn: opts.goesOn,
     now: () => clock,
   };
   const tick = (ms: number): void => {
@@ -434,6 +443,111 @@ describe("written forms: before a further form goes out", () => {
     const quick = fake({ sends: { mask: () => { quick.tick(19_999); refuse("-1")(); }, decimal: (set) => set("decimal") }, nextFormWithinMs: 20_000 });
     assert.equal((await sendInForms(quick.run)).form, "decimal");
   });
+
+  it("sends no further form once one more and the write-back would not fit the time a run has", async () => {
+    // Two forms of 20 s each: a third and the write-back at that pace would end past the 70 s a run has
+    const slow = fake({ sends: { mask: (set) => { slow.tick(20_000); set("odd"); }, decimal: () => { slow.tick(20_000); refuse("-1")(); }, both: (set) => set("both") } });
+    await assert.rejects(sendInForms(slow.run), /forms tried: mask \(differs\), decimal \(-1\), restore \(applied\); the setting reads as it did before/);
+    assert.deepEqual([slow.sent, slow.word()], [["mask", "decimal", "restore"], "before"]);
+    // One slow form alone: a second and the write-back would already not fit
+    const slower = fake({ sends: { mask: (set) => { slower.tick(25_000); set("odd"); }, decimal: (set) => set("decimal") } });
+    assert.deepEqual(await sendInForms(slower.run), { took: false, form: null, state: "before" });
+    assert.deepEqual(slower.sent, ["mask", "restore"]);
+    // A run that has longer says so, and forms that answer at once are never held back
+    const roomy = fake({ sends: { mask: (set) => { roomy.tick(20_000); set("odd"); }, decimal: () => { roomy.tick(20_000); refuse("-1")(); }, both: (set) => set("both") }, withinMs: 120_000 });
+    assert.equal((await sendInForms(roomy.run)).form, "both");
+    const quick = fake({ sends: { mask: refuse("-1"), decimal: refuse("-1"), both: refuse("-1"), last: (set) => set("last") } });
+    assert.equal((await sendInForms(quick.run)).form, "last");
+    assert.equal(FORMS_WITHIN_MS, 70_000);
+  });
+
+  it("asks the gate the write was bound with where the run brings none", async () => {
+    const bound = fake({ sends: { mask: (set) => set("odd"), decimal: (set) => set("decimal") } });
+    let asked = 0;
+    bindWriteGate(bound.check, () => {
+      asked += 1;
+      off();
+    });
+    await assert.rejects(sendInForms(bound.run), /switched off/);
+    assert.deepEqual([asked, bound.sent, bound.word()], [1, ["mask", "restore"], "before"], "asked before the second form, the first one's change written back");
+    // A run's own gate is the one asked; a write bound with none sends on
+    const own = fake({ sends: { mask: refuse("-1"), decimal: (set) => set("decimal") }, recheck: () => undefined });
+    bindWriteGate(own.check, off);
+    assert.equal((await sendInForms(own.run)).form, "decimal");
+    const none = fake({ sends: { mask: refuse("-1"), decimal: (set) => set("decimal") } });
+    bindWriteGate(none.check, undefined);
+    assert.equal((await sendInForms(none.run)).form, "decimal");
+  });
+
+  it("ends when the run says no further form may go out, and still writes back", async () => {
+    let more = true;
+    const f = fake({ sends: { mask: (set) => { set("odd"); more = false; }, decimal: (set) => set("decimal") }, goesOn: () => more });
+    assert.deepEqual(await sendInForms(f.run), { took: false, form: null, state: "before" });
+    assert.deepEqual([f.sent, attempts(f.check)], [["mask", "restore"], ["mask:differs:", "restore:applied:"]]);
+    // Never asked before the first form
+    const first = fake({ sends: { mask: (set) => set("mask") }, goesOn: () => false });
+    assert.equal((await sendInForms(first.run)).form, "mask");
+  });
+
+  it("leaves a form that sent nothing out of the record, and goes on with the next", async () => {
+    const unsent = (): void => {
+      throw new FormUnsent(new Error("no token"));
+    };
+    const f = fake({ sends: { mask: refuse("-1"), decimal: unsent, both: (set) => set("both") } });
+    assert.equal((await sendInForms(f.run)).form, "both");
+    assert.deepEqual(attempts(f.check), ["mask:refused:-1", "both:applied:"]);
+    // With nothing sent after it, the refusal before it stands, and the text names only what went out
+    const refused = fake({ sends: { mask: refuse("-1"), decimal: unsent } });
+    await assert.rejects(sendInForms(refused.run), (err) => err instanceof CpeApiError && /forms tried: mask \(-1\); the setting reads/.test(err.message));
+    // What an earlier form changed is written back all the same
+    const changed = fake({ sends: { mask: (set) => set("odd"), decimal: unsent } });
+    assert.deepEqual(await sendInForms(changed.run), { took: false, form: null, state: "before" });
+    assert.deepEqual(attempts(changed.check), ["mask:differs:", "restore:applied:"]);
+    // No form went out at all: the reason is thrown, and the gate's refusal where that ended the run
+    const none = fake({ sends: { mask: unsent, decimal: unsent } });
+    await assert.rejects(sendInForms(none.run), /no token/);
+    assert.deepEqual(attempts(none.check), []);
+    const bare = fake({ sends: { mask: () => { throw new FormUnsent(); } } });
+    await assert.rejects(sendInForms(bare.run), (err) => err instanceof FormUnsent);
+    const gated = fake({ sends: { mask: unsent, decimal: (set) => set("decimal") }, recheck: off });
+    await assert.rejects(sendInForms(gated.run), /switched off/);
+    assert.deepEqual(gated.sent, ["mask", "recheck"]);
+  });
+
+  it("takes a write-back that could not go out for one that failed, and reports how the setting was left", async () => {
+    const f = fake({ sends: { mask: (set) => set("odd") }, restore: () => { throw new FormUnsent(new Error("no token")); } });
+    assert.deepEqual(await sendInForms(f.run), { took: false, form: null, state: "odd" });
+    assert.deepEqual(attempts(f.check), ["mask:differs:", "restore:differs:"]);
+  });
+
+  it("lets a driver ask the write's gate itself, for a request the run does not cover", () => {
+    const check = newWriteCheck();
+    askWriteGate(check);
+    let asked = 0;
+    bindWriteGate(check, () => {
+      asked += 1;
+      off();
+    });
+    assert.throws(() => askWriteGate(check), /switched off/);
+    assert.equal(asked, 1);
+  });
+
+  it("writes nothing back in a rollback: what was there before is the setting being undone", async () => {
+    const half = fake({ sends: { mask: (set) => set("odd"), decimal: refuse("-1") } });
+    markRollback(half.check);
+    assert.deepEqual(await sendInForms(half.run), { took: false, form: null, state: "odd" });
+    assert.deepEqual([half.sent, attempts(half.check), half.word()], [["mask", "decimal"], ["mask:differs:", "decimal:differs:-1"], "odd"]);
+    assert.deepEqual([isRollback(half.check), isRollback(newWriteCheck())], [true, false]);
+    // The gate's refusal in a rollback leaves it there too
+    const stopped = fake({ sends: { mask: (set) => set("odd"), decimal: (set) => set("decimal") }, recheck: off });
+    markRollback(stopped.check);
+    await assert.rejects(sendInForms(stopped.run), /switched off/);
+    assert.deepEqual([stopped.sent, stopped.word()], [["mask", "recheck"], "odd"]);
+    // A rollback whose form takes is told like any write
+    const took = fake({ sends: { mask: refuse("-1"), decimal: (set) => set("decimal") } });
+    markRollback(took.check);
+    assert.equal((await sendInForms(took.run)).form, "decimal");
+  });
 });
 
 describe("written forms: a form that keeps its setting somewhere else", () => {
@@ -525,6 +639,44 @@ describe("written forms: a form that keeps its setting somewhere else", () => {
     const stuck = twoPlaces({ page: (set) => set("odd"), bridge: () => undefined, pageRestore: null });
     stuck.run.read = async () => null;
     assert.deepEqual(await sendInForms(stuck.run), { took: false, form: null, state: "odd" });
+  });
+});
+
+describe("written forms: a brand's driver asks what its router took before through the write's check", () => {
+  const forms = [{ name: "page" }, { name: "bridge" }, { name: "legacy" }];
+  const names = (list: ReadonlyArray<{ name: string }>): string[] => list.map((form) => form.name);
+
+  it("puts the form that took on this model before first, and notes the one that takes now", () => {
+    const check = newWriteCheck();
+    const noted: string[] = [];
+    bindFormMemory(check, { known: (kind) => (kind === "cell-lock" ? "bridge" : null), took: (kind, form) => noted.push(`${kind}=${form}`) });
+    assert.deepEqual(names(formsInOrder(check, "cell-lock", forms)), ["bridge", "page", "legacy"]);
+    assert.deepEqual(names(formsInOrder(check, "band-lock", forms)), ["page", "bridge", "legacy"], "another write has its own memory");
+    tookForm(check, "cell-lock")("legacy");
+    assert.deepEqual(noted, ["cell-lock=legacy"]);
+  });
+
+  it("keeps the order on record where nothing is remembered, the form is gone, or the write has no memory", () => {
+    const check = newWriteCheck();
+    bindFormMemory(check, { known: () => "a form of an older release", took: () => undefined });
+    assert.deepEqual(names(formsInOrder(check, "cell-lock", forms)), ["page", "bridge", "legacy"]);
+    const bare = newWriteCheck();
+    bindFormMemory(bare, undefined);
+    assert.deepEqual(names(formsInOrder(bare, "cell-lock", forms)), ["page", "bridge", "legacy"]);
+    assert.doesNotThrow(() => tookForm(bare, "cell-lock")("page"));
+  });
+
+  it("is tied to the check of every write that reaches a brand's driver session", async () => {
+    const session = new DriverRouterSession({ family: "pinsu" } as unknown as DriverSession, { device: new DeviceAccess({ family: "pinsu" }), noteRouterModel: () => undefined, readSection: (_section, read) => read(), latestTelemetry: () => null }, new CounterRates());
+    const noted: string[] = [];
+    const write = { generic: true, lteBands: null, check: newWriteCheck(), forms: { known: () => "legacy", took: (kind: string, form: string) => void noted.push(`${kind}=${form}`) } };
+    // What the driver's own write method would do with the check it is handed
+    const order = await session.guardWrite(write, () => undefined, async () => {
+      tookForm(write.check, "network-mode")("bridge");
+      return names(formsInOrder(write.check, "network-mode", forms));
+    });
+    assert.deepEqual(order, ["legacy", "page", "bridge"]);
+    assert.deepEqual(noted, ["network-mode=bridge"]);
   });
 });
 

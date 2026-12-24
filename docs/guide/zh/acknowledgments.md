@@ -92,6 +92,20 @@ order: 23
 
 感谢 [amenekowo/mu5250_tweaking](https://github.com/amenekowo/mu5250_tweaking)：烽燧为中兴 zWRT 接口的电池与 SIM 卡做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
 
+## 品速
+
+感谢 [appmocca/PocketPulse-NC03](https://github.com/appmocca/PocketPulse-NC03)：烽燧为品速路由器的读数、联网状态、5G 模式、移动数据、漫游、已连接设备与网络制式的第二种写法做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [mejmo/hass-flybox-component](https://github.com/mejmo/hass-flybox-component)：烽燧为品速路由器的读数与联网状态做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [AnLingzhi/router_r106](https://github.com/AnLingzhi/router_r106)：烽燧为品速路由器的SIM 卡槽与电池做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [tsu-nera/saru9000](https://github.com/tsu-nera/saru9000)：烽燧为品速路由器的电池做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [JmDemisana/maru-desktop-projects](https://github.com/JmDemisana/maru-desktop-projects)：烽燧为品速路由器的读数与已连接设备做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
+感谢 [shitalo/github-pic](https://github.com/shitalo/github-pic)：烽燧为品速路由器的服务状态与联网状态做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。
+
 ## 通则康威（ZLT）
 
 感谢 [assad2008/5g-traffic-monitoring-system](https://gitee.com/assad2008/5g-traffic-monitoring-system)：烽燧为通则康威（联通 VN007+）的短信做兼容时，参考了它整理的接口资料。烽燧不包含它的代码，也不依赖它。

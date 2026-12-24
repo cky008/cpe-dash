@@ -8,6 +8,8 @@ import {
   type CellularSettingsSnapshot,
   type DataLimitSetting,
   type LinkChange,
+  FIVE_G_OPTION,
+  fiveGModeOf,
   type NetworkMode,
   type OperatorChoice,
   type OperatorSelection,
@@ -67,6 +69,7 @@ import { sessionTransport } from "./client.ts";
 import { driverTopologySnapshot } from "./hosts.ts";
 import { genericLockState } from "./lock-state.ts";
 import { type LockProgress, RollbackExpired, requestedReleases, delayedReleases, resolveCellReleases, confirmFullReset, settleDriverLock, cellLockChanges, completeBandReadback, retainedCellLock, cellReadback, configuredBands, confirmedBandLists, confirmedOpenLists, observedLists, configuredSpacing, recordDriverEdit, confirmedPeer, changedDriverLock, incompleteBandForm, missingLockReadback, checkedRollback, guardCommand, lockProgress, ignoredBands, partialBands, expectCellReleases, completedUnlock, unfinishedUnlock, sameBands, sameSelection, matchesBandTarget, settleRestart, verifyRollbackReadback } from "./readback.ts";
+import { bindFormMemory, bindWriteGate, markRollback } from "./write-forms.ts";
 import { type CounterRates, driverDeviceProbe, driverNeighbourSnapshot, driverTelemetrySnapshot } from "./snapshot.ts";
 import { settleSmsSend, storedIndices } from "./sms.ts";
 import type { DriverRestore, DriverBandLockTarget, DriverCellular, DriverCellularState, DriverIdentity, DriverLockState, DriverSession, DriverSmsSendOptions, DriverSmsSendOutcome, DriverWait } from "./types.ts";
@@ -101,6 +104,9 @@ export class DriverRouterSession implements RouterSession {
   }
 
   guardWrite<T>(write: WriteContext, verify: () => void, work: () => Promise<T>): Promise<T> {
+    // The driver's session is handed the check alone: what its router took before, and the write's gate, travel with it
+    bindFormMemory(write.check, write.forms);
+    bindWriteGate(write.check, write.recheck);
     return guardCommand(write.check, verify, work);
   }
 
@@ -209,7 +215,7 @@ export class DriverRouterSession implements RouterSession {
     return {
       capturedAtIso: new Date(nowMs).toISOString(),
       capturedAtMs: nowMs,
-      networkMode: state.networkMode !== undefined || modes.length > 0 ? { current: state.networkMode ?? null, options: modes } : null,
+      networkMode: state.networkMode !== undefined || modes.length > 0 ? { current: state.networkMode ?? null, options: modes, ...(state.fiveGMode ? { fiveGMode: state.fiveGMode } : {}) } : null,
       simSlots: state.simSlots ?? null,
       operator: state.operator ?? null,
       apn: state.apn ?? null,
@@ -297,16 +303,33 @@ export class DriverRouterSession implements RouterSession {
   }
 
   async setNetworkMode(mode: NetworkMode, write: WriteContext, fiveGMode?: FiveGMode): Promise<NetworkModeOutcome> {
-    if (fiveGMode !== undefined) throw new CpeControlValidationError("This router has no 5G mode apart from its network mode: leave fiveGMode out");
+    if (fiveGMode !== undefined) checkFiveGMode(this.family, mode);
     const cellular = this.#cellular("switch the network mode");
     if (!cellular.setNetworkMode) throw noWrite("switch the network mode");
     const before = await cellular.read().catch((): DriverCellularState => ({}));
     // The modes this router names, else the family's: a mode outside them is not sent
     const offered = before.networkModes ?? ROUTER_FAMILY_FACTS[this.family].selectableModes ?? [];
     if (!offered.includes(mode)) throw new CpeControlValidationError(`This router offers no "${mode}" network mode (it offers ${offered.join(", ") || "none"})`);
-    await cellular.setNetworkMode(mode, write.check, this.#wait);
     const previous = before.networkMode ?? null;
-    return previous === mode ? { previous: null, unchanged: true } : { previous };
+    const previousFiveG = before.fiveGMode?.current ?? before.fiveGMode?.kept ?? null;
+    if (fiveGMode === undefined) {
+      await cellular.setNetworkMode(mode, write.check, this.#wait);
+      return previous === mode ? { previous: null, unchanged: true } : { previous };
+    }
+    // Told before anything goes out: this router's firmware may not have the setting
+    if (!cellular.setFiveGMode || !before.fiveGMode?.options.includes(fiveGMode)) throw new CpeControlValidationError("This router's firmware does not show a 5G mode; nothing was sent to it");
+    await this.#writeModes(cellular, { mode: previous === mode ? null : mode, fiveGMode }, write);
+    if (previous === mode && previousFiveG === fiveGMode) return { previous: null, unchanged: true };
+    return { previous, ...(previousFiveG === null ? {} : { previous5gOption: FIVE_G_OPTION[previousFiveG] }) };
+  }
+
+  /** The network mode (`null`: it reads as asked already) and how 5G attaches, two writes; the worse read-back of the two stands. */
+  async #writeModes(cellular: DriverCellular, wanted: { mode: NetworkMode | null; fiveGMode: FiveGMode }, write: WriteContext): Promise<void> {
+    const { check } = write;
+    if (wanted.mode !== null) await cellular.setNetworkMode?.(wanted.mode, check, this.#wait);
+    const mode = { readback: check.readback, reason: check.reason };
+    await cellular.setFiveGMode?.(wanted.fiveGMode, check);
+    if (wanted.mode !== null && (mode.readback === "mismatch" || (mode.readback !== "match" && check.readback === "match"))) Object.assign(check, mode);
   }
 
   async scanOperators(write: WriteContext): Promise<OperatorChoice[]> {
@@ -351,6 +374,8 @@ export class DriverRouterSession implements RouterSession {
    * up, a radio switched off or mobile data switched off on purpose leaves everything as it is.
    */
   async revertLinkChange(change: LinkChange, write: WriteContext): Promise<WanRepairOutcome> {
+    // What is on the router now is the change that cut the connection: no form's write-back may put it back
+    markRollback(write.check);
     const cellular = this.#cellular("put the setting back");
     const telemetry = await this.#session.telemetry().catch(() => null);
     if (telemetry?.wan.connected === true) return { applied: false, skipped: "wan_up" };
@@ -362,7 +387,8 @@ export class DriverRouterSession implements RouterSession {
       await cellular.setSimSlot(change.previous, write.check);
     } else if (change.kind === "network_mode") {
       if (!cellular.setNetworkMode) throw noWrite("switch the network mode");
-      await cellular.setNetworkMode(change.previous, write.check, this.#wait);
+      if (change.previous5gOption === undefined || !cellular.setFiveGMode) await cellular.setNetworkMode(change.previous, write.check, this.#wait);
+      else await this.#writeModes(cellular, { mode: change.previous, fiveGMode: fiveGModeOf(change.previous5gOption) }, write);
     } else if (change.kind === "operator") {
       if (!cellular.selectOperator) throw noWrite("choose the operator");
       await cellular.selectOperator(change.previous, write.check, this.#wait);
@@ -732,6 +758,8 @@ export class DriverRouterSession implements RouterSession {
 
   /** The WAN's state is the driver's own reading. */
   async rollBackLocks(request: RollbackRequest, write: WriteContext): Promise<{ outcome: WanRepairOutcome; restored: boolean }> {
+    // The lock on the router now is the one that cut the connection: no form's write-back may put it back
+    markRollback(write.check);
     const saved = request.restore ? bandLockOfSaved(request.restore, this.#session.groupedBandSelection === true) : null;
     const restoring = saved !== null;
     const requestedLock = request.currentLock();
@@ -1000,6 +1028,7 @@ export function driverFamilyDriver(family: DriverFamily): RouterDriver {
       return CELLULAR_WRITE_FEATURES.some((feature) => familyWritesAnywhere(family, feature));
     },
     keepsSmsReadState: facts.smsReadState === "fengsui",
+    ...(facts.fiveGMode ? { checkNetworkMode: (mode: NetworkMode) => checkFiveGMode(family, mode) } : {}),
     // Numbers, NR only where the family locks NR, a mode the family offers; checked again in the session
     checkBandLock(command: BandLockCommand) {
       readDriverBandLockTarget(command, facts);
@@ -1009,6 +1038,12 @@ export function driverFamilyDriver(family: DriverFamily): RouterDriver {
       else readDriverCellLockTarget(command, facts);
     },
   };
+}
+
+/** A 5G mode with a network mode: only a family that keeps the two apart, and only with the automatic mode. */
+function checkFiveGMode(family: DriverFamily, mode: NetworkMode): void {
+  if (!ROUTER_FAMILY_FACTS[family].fiveGMode) throw new CpeControlValidationError("This router has no 5G mode apart from its network mode: leave fiveGMode out");
+  if (mode !== "auto") throw new CpeControlValidationError("The 5G mode is set only with the automatic network mode; nothing was written");
 }
 
 /** A write this router's form of the family's interface has no way to do (the gate's last line). */

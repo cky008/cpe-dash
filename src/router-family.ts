@@ -109,6 +109,8 @@ export interface RouterFamilyFacts {
    * until FengSui has read it.
    */
   unnamedModel?: string;
+  /** The router keeps how 5G attaches (SA, NSA or both) apart from its network mode, on firmware that shows it. */
+  fiveGMode?: true;
   /**
    * When a cell lock takes effect, where the family's notes say it does not at once: `restart`, a lock
    * and its removal once the router restarts (ZTE goform: the community's ZTE script and notes library
@@ -271,9 +273,10 @@ export const ROUTER_FAMILY_FACTS: Readonly<Record<RouterFamily, RouterFamilyFact
   pinsu: {
     defaultUsername: "admin",
     defaultAddress: "192.168.0.1",
-    reads: ["telemetry"],
-    writes: ["bandLock", "cellLock", "reboot", "networkMode"],
+    reads: ["telemetry", "topology", "battery"],
+    writes: ["bandLock", "cellLock", "reboot", "mobileData", "networkMode", "simSlot", "roaming"],
     unnamedModel: "Pinsu",
+    fiveGMode: true,
     networkModes: ["auto", "lte", "nr_sa"],
     nrBandLock: true,
     selectableModes: ["auto", "nr_sa", "lte"],

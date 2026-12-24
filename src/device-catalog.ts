@@ -466,7 +466,7 @@ export const ZTE_F50_MODELS: ReadonlyArray<string> = ["F50", "F50 Pro", "U30 Air
 const NO_BATTERY_FORMS: ReadonlyArray<DeviceForm> = ["indoor", "outdoor", "usb", "module", "gateway"];
 
 /** One fact per brand that reads a battery: the forms without one show — there. */
-const NO_BATTERY_FACTS: ReadonlyArray<ModelFact> = (["huawei", "zte-goform", "zte-zwrt"] as const).map((family) => ({
+const NO_BATTERY_FACTS: ReadonlyArray<ModelFact> = (["huawei", "zte-goform", "zte-zwrt", "pinsu"] as const).map((family) => ({
   family,
   forms: NO_BATTERY_FORMS,
   features: ["battery"],
@@ -871,8 +871,26 @@ export const MODEL_FACTS: ReadonlyArray<ModelFact> = [
   {
     family: "pinsu",
     features: [],
-    zh: "管理页不报告联网状态。锁频段或锁小区后，烽燧可从主机检查联网情况，辅助判断回退。关闭检查后请手动解锁。网络制式仍需手动恢复，自愈无法自动重拨",
-    en: "No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable",
+    zh: "联网状态看固件报不报告。不报告时，锁频段或锁小区后烽燧可从主机检查联网情况，辅助判断回退；关闭检查后请手动解锁，网络制式和 SIM 卡槽也要手动改回。自愈无法自动重拨",
+    en: "Whether the router says it is connected depends on its firmware. Where it does not, FengSui can check connectivity from its host during a band or cell lock watch; with checks off, unlock manually, and the network mode and the SIM slot must be put back by hand. Automatic redial is unavailable",
+  },
+  {
+    family: "pinsu",
+    features: ["topology", "battery"],
+    zh: "路由器的固件报告时才显示",
+    en: "shown only where the router's firmware reports it",
+  },
+  {
+    family: "pinsu",
+    features: ["mobileData", "simSlot", "roaming"],
+    zh: "烽燧先读路由器有没有这项设置，读不到的固件上不发任何指令",
+    en: "FengSui first reads whether the router has this setting; on firmware that does not show it, FengSui sends no command",
+  },
+  {
+    family: "pinsu",
+    features: ["simSlot"],
+    zh: "路由器只报告卡槽 1 和 2，烽燧把 1 当作实体卡、2 当作内置卡，你的路由器可能不是这样",
+    en: "the router only reports slots 1 and 2; FengSui takes 1 for the card in the tray and 2 for the built-in card, which may differ on yours",
   },
   {
     family: "tplink",

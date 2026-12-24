@@ -312,26 +312,32 @@ Usually at `192.168.0.1`; sign in with the user name `admin` and the admin passw
 
 | Model | Form | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| R200C | Indoor CPE | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200C) |
-| R200 | Indoor CPE | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200) |
-| R200P | Indoor CPE | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200P) |
-| R100 | Indoor CPE | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R100) |
-| PS-R500 | Indoor CPE | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R500) |
-| PS-R600 | Indoor CPE | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R600) |
-| U200 | Mobile router | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U200) |
-| M1 | Mobile router | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M1) |
-| M200 | Mobile router | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200) |
-| M200 Pro | Mobile router | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200+Pro) |
-| PS-M50 | Mobile router | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-M50) |
-| F10 | Mobile router | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F10) |
-| Pinsu |  | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Pinsu) |
+| R200C | Indoor CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200C) |
+| R200 | Indoor CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200) |
+| R200P | Indoor CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R200P) |
+| R100 | Indoor CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+R100) |
+| PS-R500 | Indoor CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R500) |
+| PS-R600 | Indoor CPE | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-R600) |
+| U200 | Mobile router | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+U200) |
+| M1 | Mobile router | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M1) |
+| M200 | Mobile router | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200) |
+| M200 Pro | Mobile router | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+M200+Pro) |
+| PS-M50 | Mobile router | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+PS-M50) |
+| F10 | Mobile router | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+F10) |
+| Pinsu |  | ? |  | △ |  | ? | ? | △ | △ |  |  | △ | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Pinsu) |
 
 Notes for this table:
 
+- △ Connected devices, Battery: shown only where the router's firmware reports it (every model in this table).
 - △ Reboot & redial: reboot only; FengSui does not do redial here yet (every model in this table).
+- △ Mobile data, SIM card, Data settings: FengSui first reads whether the router has this setting; on firmware that does not show it, FengSui sends no command (every model in this table).
+- — Battery: only a mobile router has a battery (R200C, R200, R200P, R100, PS-R500 and PS-R600).
+- △ SIM card: the router only reports slots 1 and 2; FengSui takes 1 for the card in the tray and 2 for the built-in card, which may differ on yours (every model in this table).
+- △ SIM card: switching slots only; FengSui does not do its status and the PIN here yet (every model in this table).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
+- △ Data settings: data roaming only; FengSui does not do the access point (APN), the data limit and clearing the traffic counters here yet (every model in this table).
 - Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under FengSui settings → Device (every model in this table).
-- No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable (every model in this table).
+- Whether the router says it is connected depends on its firmware. Where it does not, FengSui can check connectivity from its host during a band or cell lock watch; with checks off, unlock manually, and the network mode and the SIM slot must be put back by hand. Automatic redial is unavailable (every model in this table).
 - Every Pinsu router goes by this row, since none names its model: FengSui's model for each of them is "Pinsu", and a report of one is registered here (Pinsu).
 
 <a id="brand-tozed"></a>
@@ -519,7 +525,7 @@ Usually at `192.168.0.1`; sign in with the user name `admin` and the admin passw
 
 | Model | Form | Interface | Signal & traffic | Nearby cells | Connected devices | SMS | Band lock | Cell lock | Reboot & redial | Mobile data | Router switches | Access control | Battery | SIM card | Airplane mode | Network mode & operator | Data settings | USSD | LAN & security | Your results |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :--- |
-| UNISOC V510 mgdb | Indoor CPE | Pinsu | ? |  |  |  | ? | ? | △ |  |  |  |  |  |  | △ |  |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+UNISOC+V510+mgdb) |
+| UNISOC V510 mgdb | Indoor CPE | Pinsu | ? |  | △ |  | ? | ? | △ | △ |  |  | — | △ |  | △ | △ |  |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+UNISOC+V510+mgdb) |
 | SRT838 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT838) |
 | SRT853 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+SRT853) |
 | CPE905 | Indoor CPE | Tozed | ? | ? |  | ?/△ | ? | ? | △ | △ |  |  |  |  |  | △ |  | ? |  | [Report](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+CPE905) |
@@ -530,10 +536,16 @@ Usually at `192.168.0.1`; sign in with the user name `admin` and the admin passw
 
 Notes for this table:
 
+- △ Connected devices: shown only where the router's firmware reports it (UNISOC V510 mgdb).
 - △ Reboot & redial: reboot only; FengSui does not do redial here yet (every model in this table).
+- △ Mobile data, SIM card, Data settings: FengSui first reads whether the router has this setting; on firmware that does not show it, FengSui sends no command (UNISOC V510 mgdb).
+- — Battery: only a mobile router has a battery (UNISOC V510 mgdb).
+- △ SIM card: the router only reports slots 1 and 2; FengSui takes 1 for the card in the tray and 2 for the built-in card, which may differ on yours (UNISOC V510 mgdb).
+- △ SIM card: switching slots only; FengSui does not do its status and the PIN here yet (UNISOC V510 mgdb).
 - △ Network mode & operator: the network mode only; FengSui does not do choosing the operator here yet (every model in this table).
+- △ Data settings: data roaming only; FengSui does not do the access point (APN), the data limit and clearing the traffic counters here yet (UNISOC V510 mgdb).
 - Their page's interface names no model, so FengSui calls each of them "Pinsu": that is the model in the device report and under FengSui settings → Device (UNISOC V510 mgdb).
-- No WAN status. FengSui can check connectivity from its host during a band or cell lock watch. With checks off, unlock manually. Network mode must be restored by hand and automatic redial is unavailable (UNISOC V510 mgdb).
+- Whether the router says it is connected depends on its firmware. Where it does not, FengSui can check connectivity from its host during a band or cell lock watch; with checks off, unlock manually, and the network mode and the SIM slot must be put back by hand. Automatic redial is unavailable (UNISOC V510 mgdb).
 - △ SMS: sends messages and deletes received ones; deleting a sent message and marking one read are not on record for the router's interface, so FengSui can do neither here (every model but the UNISOC V510 mgdb).
 - △ Mobile data: FengSui first reads whether the router has this switch; on firmware that does not show it, FengSui sends no command (every model but the UNISOC V510 mgdb).
 - FengSui keeps track of what you have not read (it cannot change the router's own unread mark) (every model but the UNISOC V510 mgdb).

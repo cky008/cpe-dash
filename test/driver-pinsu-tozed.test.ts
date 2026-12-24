@@ -395,7 +395,8 @@ describe("tozed and pinsu: the network mode as a setting", () => {
       await client.withSession((s) => cellularOf(s).setNetworkMode(mode, check));
       const sent = actions.filter((a) => a.path === "/action/mnet_set_prefer_net_mode").at(-1);
       assert.deepEqual(sent?.body, { mnet_acqorder: order, mnet_band: "auto", mnet_scan_mode: "auto" }, mode);
-      assert.deepEqual(check, { endpoints: ["pinsu:mnet_set_prefer_net_mode"], readback: "match", reason: null }, mode);
+      const forms = [{ endpoint: "pinsu:mnet_set_prefer_net_mode", form: "with-band", result: "applied", code: null }];
+      assert.deepEqual(check, { endpoints: ["pinsu:mnet_set_prefer_net_mode"], readback: "match", reason: null, forms }, mode);
       assert.equal(values["mnet_acqorder"], order);
     }
     const sent = actions.filter((a) => a.path === "/action/mnet_set_prefer_net_mode").length;

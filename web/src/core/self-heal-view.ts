@@ -76,8 +76,8 @@ export function selfHealRows(
 }
 
 /**
- * Whether the router says if it is connected: a reading without a connection state (a Pinsu router, or
- * a firmware that does not answer the call it is read with) may need host checks during a lock
+ * Whether the router says if it is connected: a reading without a connection state (a
+ * firmware that does not report one, or does not answer the call it is read with) may need host checks during a lock
  * watch. Before the first reading, taken as yes.
  */
 export function reportsConnection(telemetry: Pick<GlobalTelemetrySnapshot, "device"> | null): boolean {

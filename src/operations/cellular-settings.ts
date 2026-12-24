@@ -28,8 +28,8 @@ export const CELLULAR_OPERATIONS = {
       example: '{"mode":"auto","confirm":true}',
       needsState: true,
       summary: {
-        "zh-CN": "网络制式：`auto`、`nr_sa`、`nr_nsa`、`nr_lte`、`lte`、`lte_tdd`、`lte_fdd`、`lte_wcdma`、`wcdma`、`gsm` 中路由器提供的（见 `GET /api/cellular`）；5G 模式单独设置的路由器（H165-383）还可带 `fiveGMode`：`sa`、`nsa`、`sa_nsa`，只配 `auto`（`nr_sa` 只配 `sa`）。断网 3 分钟没恢复，烽燧自动改回",
-        en: "Network mode: one of `auto`, `nr_sa`, `nr_nsa`, `nr_lte`, `lte`, `lte_tdd`, `lte_fdd`, `lte_wcdma`, `wcdma`, `gsm` that the router offers (see `GET /api/cellular`); on a router that keeps the 5G mode apart (H165-383), `fiveGMode` too: `sa`, `nsa` or `sa_nsa`, with `auto` only (`nr_sa` takes `sa` only). If the WAN stays down 3 minutes, FengSui puts the earlier mode back",
+        "zh-CN": "网络制式：`auto`、`nr_sa`、`nr_nsa`、`nr_lte`、`lte`、`lte_tdd`、`lte_fdd`、`lte_wcdma`、`wcdma`、`gsm` 中路由器提供的（见 `GET /api/cellular`）；5G 模式单独设置的路由器（H165-383、部分品速固件）还可带 `fiveGMode`：`sa`、`nsa`、`sa_nsa`，只配 `auto`（`nr_sa` 只配 `sa`）。断网 3 分钟没恢复，烽燧自动改回",
+        en: "Network mode: one of `auto`, `nr_sa`, `nr_nsa`, `nr_lte`, `lte`, `lte_tdd`, `lte_fdd`, `lte_wcdma`, `wcdma`, `gsm` that the router offers (see `GET /api/cellular`); on a router that keeps the 5G mode apart (H165-383, some Pinsu firmware), `fiveGMode` too: `sa`, `nsa` or `sa_nsa`, with `auto` only (`nr_sa` takes `sa` only). If the WAN stays down 3 minutes, FengSui puts the earlier mode back",
       },
     },
     mcp: {

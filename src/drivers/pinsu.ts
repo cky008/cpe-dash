@@ -1,21 +1,26 @@
+import { FIVE_G_MODES, type FiveGMode, type SimSlotRef, sameSimSlot } from "../cellular.ts";
 import { CpeControlValidationError } from "../control-error.ts";
 import { CpeAnswerFormatError, CpeApiError } from "../session-errors.ts";
 import { SectionUnavailableError } from "../cpe-domain.ts";
 import { type WriteCheck, settleCheck } from "../device-access.ts";
 import type { WcdmaSignal } from "../cpe-domain.ts";
 import { checkCellLock, checkLockBands, spacingOf } from "./bands.ts";
+import { bandOfChannel } from "./cells.ts";
 import type { DriverCredentials, DriverPrecheck, DriverProtocol } from "./client.ts";
+import { collectHosts } from "./hosts.ts";
 import { DriverSessionClosedError, hmacMd5Hex, loginLocked, loginUnplaced, wrongPassword } from "./login.ts";
-import { acceptedLockStep, noteSent, settleBandLock, settleCellLock, settleRestart, settleUnlock } from "./readback.ts";
+import { acceptedLockStep, awaitConnection, noteSent, settleBandLock, settleCellLock, settleDataSwitch, settleRestart, settleUnlock } from "./readback.ts";
 import { cellHasData } from "./snapshot.ts";
+import { formsInOrder, sendInForms, tookForm } from "./write-forms.ts";
+import { percentValue } from "../router-status.ts";
 import { type CellLockState, type DriverCell, type DriverNeighbour, type DriverNetworkMode, emptyCell } from "../protocols/readings.ts";
 import { type LanHttp, jsonAnswer } from "../protocols/transport.ts";
-import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
-import { bandOf, counterOf, intOf, isPlainObject, labelOf, numberOf, operatorOfPlmn, pciOf, plmnCodeOf, rsrpOf, rsrqOf, rssiOf, sinrOf, smallIntOf, textOf } from "../protocols/values.ts";
+import type { DriverRestore, DriverBandLockTarget, DriverCellLockTarget, DriverCellular, DriverDataLink, DriverHost, DriverIdentity, DriverLockState, DriverSessionHandle, DriverTelemetry } from "./types.ts";
+import { bandOf, counterOf, intOf, isPlainObject, labelOf, nonNegativeOf, numberOf, operatorOfPlmn, pciOf, plmnCodeOf, rsrpOf, rsrqOf, rssiOf, sinrOf, smallIntOf, textOf } from "../protocols/values.ts";
 
 /**
- * Pinsu routers (R200C, R200, R100, M1, U200) and other UNISOC V510 boards on the same firmware:
- * every call is a `POST` of JSON with `Referer: /common/login.html`; the login sends the user name
+ * Pinsu routers (R200C, R200, R100, M1, U200) and other makers' boards on the same firmware, whatever
+ * the chip (public records name Qualcomm SDX55 and QCX315 as well as UNISOC V510 for this line): every call is a `POST` of JSON with `Referer: /common/login.html`; the login sends the user name
  * and the password each as HMAC-MD5 with the fixed key the router's page uses, and values come from
  * the `mgdb` database (`/action/get_mgdb_params`) as 3GPP `CESQ` report indexes, which are turned
  * into dBm / dB here by the serving mode. Band locks are `lte:B1,B3;nr5g:N41,N78` clauses; the
@@ -49,7 +54,9 @@ async function mgdb(http: LanHttp, keys: ReadonlyArray<string>): Promise<Record<
   const code = textOf(answer["retcode"]);
   // Some firmwares answer the values without a retcode
   if (code !== null && code !== "0") throw new CpeApiError(/^\d{1,6}$/.test(code) ? code : "refused", "get_mgdb_params refused");
-  return answer;
+  // The values sit in `data` on the routers public clients talk to; a flat answer is read as before
+  const data = answer["data"];
+  return isPlainObject(data) ? data : answer;
 }
 
 // 3GPP CESQ report indexes (TS 27.007, TS 36.133, TS 38.133); a value already in dBm is kept
@@ -82,7 +89,7 @@ export function nrRsrqOfIndex(value: unknown): number | null {
   return n !== null && Number.isInteger(n) && n >= 0 && n <= 127 ? rsrqOf(n / 2 - 43) : null;
 }
 
-/** LTE SINR the UNISOC way: index 0–250 is (index − 1) × 0.2 − 20 dB (255: none). */
+/** LTE SINR on the module's own scale (the maker's command manual): index 0–250 is (index − 1) × 0.2 − 20 dB (255: none). */
 export function lteSinrOfIndex(value: unknown): number | null {
   const n = numberOf(value);
   if (n === null || n < 0 || n > 250) return null;
@@ -124,9 +131,94 @@ export const PINSU_TELEMETRY_KEYS: ReadonlyArray<string> = [
   "mnet_endc_rsrq",
 ];
 
+/** Read with the telemetry where the firmware takes them (a router that refuses the longer list is asked for the signal alone). */
+const STATUS_KEYS: ReadonlyArray<string> = [
+  "rt_internet_mode",
+  "rt_wwan_conn_info",
+  "dialup_dial_status",
+  "device_battery_level_percent",
+  "device_battery_percent",
+  "device_battery_charge_status",
+  "mnet_sim_slot",
+];
+
+const CONNECTION_KEYS = ["rt_internet_mode", "rt_wwan_conn_info", "dialup_dial_status"] as const;
+
 const LOCK_KEYS = ["mnet_band_lock_list", "mnet_band_lock_type", "mnet_band_lock_info", "mnet_cell_lock_info", "mnet_acqorder"] as const;
 
+const NET_MODE = "mnet_set_prefer_net_mode";
+/** How long a network mode that does not show at once is given before it is read again. */
+const MODE_SETTLE_MS = 1_000;
+
 const ACQ_ORDER: Readonly<Record<"auto" | "lte" | "nr_sa", string>> = { auto: "auto", lte: "4g only", nr_sa: "5g only" };
+
+/** How 5G attaches, as `mnet_nr5g_config_mode` words it: a setting apart from the network mode. */
+const FIVE_G_WORD: Readonly<Record<FiveGMode, string>> = { sa: "sa", nsa: "nsa", sa_nsa: "auto" };
+
+function fiveGModeOfWord(value: unknown): FiveGMode | null {
+  const word = textOf(value)?.toLowerCase();
+  return FIVE_G_MODES.find((mode) => FIVE_G_WORD[mode] === word) ?? null;
+}
+
+/** A write whose setting this firmware does not show: nothing goes out. */
+function notShown(what: string): CpeControlValidationError {
+  return new CpeControlValidationError(`This router's firmware does not show ${what}; nothing was sent to it`);
+}
+
+/** A switch the firmware keeps as `on` / `off`; `null` for a firmware without it. */
+function switchOf(value: unknown): boolean | null {
+  const word = textOf(value)?.toLowerCase();
+  return word === "on" ? true : word === "off" ? false : null;
+}
+
+/**
+ * Whether the mobile connection is up: `dialup_dial_status`, or the first item of `rt_wwan_conn_info`.
+ * Unknown where neither is a word on record, where the two disagree, and while the router is set to a
+ * cable for its internet (the mobile connection then says nothing about the router's own).
+ */
+export function pinsuConnected(raw: Record<string, unknown>): boolean | null {
+  if (textOf(raw["rt_internet_mode"])?.toLowerCase() === "ethernet") return null;
+  const said = [raw["dialup_dial_status"], textOf(raw["rt_wwan_conn_info"])?.split(",")[0]]
+    .map((value) => textOf(value)?.toLowerCase())
+    .flatMap((word) => (word === "connected" ? [true] : word === "disconnected" ? [false] : []));
+  return said.length > 0 && said.every((up) => up === said[0]) ? (said[0] ?? null) : null;
+}
+
+/**
+ * The slots as `mnet_sim_slot` numbers them. The one public client that names them calls 1 the card in
+ * the tray and 2 the eSIM; any other value (a cloud SIM) is none FengSui could switch between.
+ */
+const SIM_SLOTS: Readonly<Record<string, SimSlotRef>> = { "1": { kind: "physical", index: 1 }, "2": { kind: "embedded", index: 1 } };
+
+function simSlotOf(value: unknown): SimSlotRef | null {
+  const text = textOf(value);
+  return text !== null && Object.hasOwn(SIM_SLOTS, text) ? (SIM_SLOTS[text] ?? null) : null;
+}
+
+/** Connected devices (`rt_hosts_list`); `null` where the answer holds no list. */
+export function parsePinsuHosts(answer: Record<string, unknown>): DriverHost[] | null {
+  const data = answer["data"];
+  const list = (isPlainObject(data) ? data : answer)["rt_hosts_list"];
+  if (!Array.isArray(list)) return null;
+  const hosts: DriverHost[] = [];
+  const add = collectHosts(hosts);
+  for (const row of list as unknown[]) {
+    if (!isPlainObject(row)) continue;
+    const type = textOf(row["rt_hosts_type"])?.toLowerCase();
+    const mac = textOf(row["rt_hosts_mac"]) ?? "";
+    add(mac, () => ({
+      mac,
+      name: labelOf(row["rt_hosts_hostname"]),
+      ipv4: textOf(row["rt_hosts_ip"]),
+      ipv6: [],
+      link: type === "eth" ? "lan" : type === "wifi" ? "wifi" : null,
+      connectedSec: nonNegativeOf(row["rt_hosts_uptime"]),
+      leaseSec: null,
+      rssiDbm: null,
+    }));
+  }
+  return hosts;
+}
 
 /** The firmware's own SINR in dB when it reports one, else its index converted. */
 function sinrOfEither(direct: unknown, index: unknown, convert: (value: unknown) => number | null): number | null {
@@ -165,7 +257,7 @@ export function parsePinsuTelemetry(raw: Record<string, unknown>): DriverTelemet
       nr = { ...emptyCell(), band: psBand, pci: pciOf(raw["mnet_wnw_pspci"], "NR"), rsrpDbm: endcRsrp, rsrqDb: nrRsrqOfIndex(raw["mnet_endc_rsrq"]), sinrDb: nrSinrOfIndex(raw["mnet_endc_snr"]) };
     }
   }
-  const mode = sa ? "SA" : sysmode === "lte" ? (endc ? "NSA" : "LTE") : sysmode === "wcdma" ? "WCDMA" : sysmode === null ? null : "NONE";
+  const mode = sa ? "SA" : sysmode === "nsa" ? "NSA" : sysmode === "lte" ? (endc ? "NSA" : "LTE") : sysmode === "wcdma" ? "WCDMA" : sysmode === null ? null : "NONE";
   return {
     model: null,
     softwareVersion: null,
@@ -177,7 +269,7 @@ export function parsePinsuTelemetry(raw: Record<string, unknown>): DriverTelemet
     lte: lte && cellHasData(lte) ? lte : null,
     nr: nr && cellHasData(nr) ? nr : null,
     carriers: [],
-    wan: { connected: null, ipv4: null, ipv6: null, uptimeSec: null },
+    wan: { connected: pinsuConnected(raw), ipv4: null, ipv6: null, uptimeSec: null },
     traffic: {
       downloadBytesPerSec: null,
       uploadBytesPerSec: null,
@@ -194,6 +286,17 @@ export function parsePinsuTelemetry(raw: Record<string, unknown>): DriverTelemet
     temperatureC: null,
     signalBars: null,
     wcdma: pinsuWcdma(raw["mnet_rscp"], raw["mnet_ecio"]),
+    status: {
+      battery: {
+        percent: percentValue(raw["device_battery_level_percent"]) ?? percentValue(raw["device_battery_percent"]),
+        // No record of the words a router uses while it is not charging: only this one is taken
+        charging: textOf(raw["device_battery_charge_status"])?.toLowerCase() === "charging" ? true : null,
+        temperatureC: null,
+        minutesToFull: null,
+        minutesToEmpty: null,
+      },
+      sim: { state: null, pinLockEnabled: null, pinAttemptsLeft: null, pukAttemptsLeft: null, slot: simSlotOf(raw["mnet_sim_slot"]) },
+    },
   };
 }
 
@@ -232,8 +335,30 @@ export function pinsuBandClauses(lte: ReadonlyArray<number>, nr: ReadonlyArray<n
   return clauses.join(";");
 }
 
-function cellOf(parts: string[] | undefined, rat: "LTE" | "NR"): CellLockState | null {
-  if (!parts) return null;
+/**
+ * A lock written the way the module's own lock command answers: `1` (on), the kind of lock (`0` a channel,
+ * `1` a cell), channel, PCI, spacing, band. No public answer of `mnet_cell_lock_info` shows which layout a
+ * router uses, so this one is read only where the usual one is impossible. `undefined`: read it the usual way.
+ */
+function moduleCellOf(parts: string[], rat: "LTE" | "NR"): CellLockState | null | undefined {
+  // Off (`0`) reads as not locked either way. A leading 1 is no NR channel; on LTE it is, with a PCI and nothing more
+  if (parts[0] !== "1" || (rat === "LTE" && parts.slice(2).every((part) => part === ""))) return undefined;
+  const arfcn = intOf(parts[2]);
+  const kind = parts[1];
+  // Neither layout: nothing is said, rather than a lock nobody set
+  if ((kind !== "0" && kind !== "1") || arfcn === null || bandOfChannel(rat, arfcn) === null) return null;
+  const pci = pciOf(parts[3], rat);
+  if (rat === "LTE") return { locked: true, arfcn, pci, band: null };
+  const scsKhz = spacingOf(parts[4]);
+  // Spacing and band go together: with the first unreadable, the second may not be a band either
+  return { locked: true, arfcn, pci, band: scsKhz === null ? null : bandOf(parts[5]), scsKhz };
+}
+
+function cellOf(raw: string[] | undefined, rat: "LTE" | "NR"): CellLockState | null {
+  if (!raw) return null;
+  const parts = raw.map((part) => part.trim());
+  const fromModule = moduleCellOf(parts, rat);
+  if (fromModule !== undefined) return fromModule;
   const arfcn = intOf(parts[0]);
   const pci = pciOf(parts[1], rat);
   if (arfcn === null || arfcn < 0) {
@@ -253,7 +378,7 @@ export function parsePinsuLockState(raw: Record<string, unknown>): DriverLockSta
     if (type === "lock") return bands && bands.length > 0 ? bands : null;
     return null;
   };
-  // lte,<earfcn>,<pci>;nr5g,<arfcn>,<pci>,<band>,<scs>
+  // lte,<earfcn>,<pci>;nr5g,<arfcn>,<pci>,<band>,<scs> (or the module's layout, `moduleCellOf`)
   const rawCells = raw["mnet_cell_lock_info"];
   const cells = (textOf(rawCells) ?? "").split(";").map(c => c.trim().toLowerCase()).filter(Boolean);
   const selection = (rat: "LTE" | "NR"): CellLockState | null => {
@@ -301,7 +426,47 @@ class PinsuSession implements DriverSessionHandle {
 
   async telemetry(): Promise<DriverTelemetry> {
     this.#guard();
-    return parsePinsuTelemetry(await mgdb(this.#http, PINSU_TELEMETRY_KEYS));
+    return parsePinsuTelemetry(await this.#values(PINSU_TELEMETRY_KEYS, STATUS_KEYS));
+  }
+
+  /** `keys`, and `more` where the firmware takes them: a longer list it refuses costs only what was added. */
+  async #values(keys: ReadonlyArray<string>, more: ReadonlyArray<string>): Promise<Record<string, unknown>> {
+    this.#guard();
+    try {
+      return await mgdb(this.#http, [...keys, ...more]);
+    } catch (err) {
+      if (!(err instanceof CpeApiError || err instanceof CpeAnswerFormatError)) throw err;
+      return await mgdb(this.#http, keys);
+    }
+  }
+
+  async hosts(): Promise<DriverHost[]> {
+    this.#guard();
+    const answer = await post(this.#http, "/action/router_get_hosts_info", {});
+    requireOk(answer, "router_get_hosts_info");
+    const hosts = parsePinsuHosts(answer);
+    if (!hosts) throw new SectionUnavailableError("The device list", null);
+    return hosts;
+  }
+
+  /** Mobile data (`dialup_set_dataswitch`), only on a firmware that shows the switch. */
+  readonly data: DriverDataLink = {
+    // Asked before a rollback as well: a firmware without it must not end that
+    enabled: () => this.#dataSwitch().catch(() => null),
+    set: async (enabled, check, wait) => {
+      if ((await this.#dataSwitch()) === null) throw notShown("a mobile data switch");
+      const connection = async (): Promise<boolean | null> => pinsuConnected(await mgdb(this.#http, CONNECTION_KEYS));
+      // Only a router that says it is connected can be waited for
+      const up = !enabled && (await connection().catch(() => null)) === true;
+      await this.#write(check, "dialup_set_dataswitch", { dialup_dataswitch: enabled ? "on" : "off" });
+      if (up) await awaitConnection(connection, false, wait);
+      settleDataSwitch(check, enabled, await this.#dataSwitch().catch(() => null));
+    },
+  };
+
+  async #dataSwitch(): Promise<boolean | null> {
+    this.#guard();
+    return switchOf((await mgdb(this.#http, ["dialup_dataswitch"]))["dialup_dataswitch"]);
   }
 
   async neighbours(): Promise<DriverNeighbour[]> {
@@ -318,6 +483,49 @@ class PinsuSession implements DriverSessionHandle {
     this.#guard();
     noteSent(check, FAMILY, action);
     requireOk(await post(this.#http, `/action/${action}`, body), action);
+  }
+
+  /** The router's own word for the network mode (`mnet_acqorder`), `null` where it gives none. */
+  async #modeWord(): Promise<string | null> {
+    this.#guard();
+    return textOf((await mgdb(this.#http, ["mnet_acqorder"]))["mnet_acqorder"]);
+  }
+
+  /**
+   * Set the network mode: `true` it reads back as asked, `false` it does not, `null` unreadable. Two
+   * written forms are on record and nothing the router says beforehand tells which it takes: with
+   * `mnet_band` (FengSui's own from the start) and without it (the NC03's public client). They go out
+   * in turn, the mode read back deciding; where the mode cannot be read first, the first one alone does.
+   */
+  async #setMode(check: WriteCheck, mode: keyof typeof ACQ_ORDER): Promise<boolean | null> {
+    const wanted = ACQ_ORDER[mode];
+    const took = (word: string): boolean => word.toLowerCase() === wanted;
+    const read = (): Promise<string | null> => this.#modeWord().catch(() => null);
+    const before = await read();
+    const withBand = (word: string) => ({ mnet_acqorder: word, mnet_band: "auto", mnet_scan_mode: "auto" });
+    if (before === null) {
+      await this.#write(check, NET_MODE, withBand(wanted));
+      const after = await read();
+      return after === null ? null : took(after);
+    }
+    this.#guard();
+    noteSent(check, FAMILY, NET_MODE);
+    const send = async (body: Record<string, string>): Promise<void> => requireOk(await post(this.#http, `/action/${NET_MODE}`, body), NET_MODE);
+    const result = await sendInForms<string>({
+      endpoint: `${FAMILY}:${NET_MODE}`,
+      check,
+      forms: formsInOrder(check, "network-mode", [
+        { name: "with-band", send: () => send(withBand(wanted)), took },
+        { name: "no-band", send: () => send({ mnet_acqorder: wanted, mnet_scan_mode: "auto" }), took },
+      ]),
+      read,
+      unchanged: (word) => word === before,
+      restore: () => send(withBand(before)),
+      onForm: tookForm(check, "network-mode"),
+      // A mode that shows a moment late is not written again in the other form
+      settle: { reads: 2, pause: () => this.#http.sleep(MODE_SETTLE_MS) },
+    });
+    return result.took;
   }
 
   // The band switch and the cell-lock list have separate forms.
@@ -338,22 +546,54 @@ class PinsuSession implements DriverSessionHandle {
       });
       acceptedLockStep(check, "lteBands", "nrBands");
     }
-    if (target.networkMode !== null) await this.#write(check, "mnet_set_prefer_net_mode", { mnet_acqorder: ACQ_ORDER[target.networkMode], mnet_band: "auto", mnet_scan_mode: "auto" });
+    if (target.networkMode !== null) await this.#setMode(check, target.networkMode);
     settleBandLock(check, { lte, nr: target.nr === null ? null : nr, networkMode: target.networkMode }, await this.lockState().catch(() => null));
   }
 
-  /** The network mode as a setting of its own: `mnet_set_prefer_net_mode` with one of the three orders the notes list, read back from `mnet_acqorder`. */
+  /**
+   * The network mode as a setting of its own, read back from `mnet_acqorder`; roaming, the SIM slot and
+   * how 5G attaches only where the firmware shows them: a key it does not answer is a setting it lacks.
+   */
   readonly cellular: DriverCellular = {
     read: async () => {
-      this.#guard();
-      return { networkMode: parsePinsuLockState(await mgdb(this.#http, ["mnet_acqorder"])).networkMode };
+      const raw = await this.#values(["mnet_acqorder"], ["mnet_nr5g_config_mode", "dialup_roamswitch", "mnet_sim_slot"]);
+      const networkMode = parsePinsuLockState(raw).networkMode;
+      const dataRoaming = switchOf(raw["dialup_roamswitch"]);
+      const simSlot = simSlotOf(raw["mnet_sim_slot"]);
+      const fiveG = fiveGModeOfWord(raw["mnet_nr5g_config_mode"]);
+      return {
+        networkMode,
+        ...(dataRoaming === null ? {} : { dataRoaming }),
+        ...(simSlot ? { simSlots: Object.values(SIM_SLOTS), simSlot } : {}),
+        ...(fiveG ? { fiveGMode: { ...(networkMode === "auto" ? { current: fiveG } : { current: null, kept: fiveG }), options: [...FIVE_G_MODES] } } : {}),
+      };
     },
     setNetworkMode: async (mode, check) => {
-      const order = Object.hasOwn(ACQ_ORDER, mode) ? ACQ_ORDER[mode as keyof typeof ACQ_ORDER] : undefined;
-      if (order === undefined) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
-      await this.#write(check, "mnet_set_prefer_net_mode", { mnet_acqorder: order, mnet_band: "auto", mnet_scan_mode: "auto" });
-      const after = await mgdb(this.#http, ["mnet_acqorder"]).catch(() => null);
-      settleCheck(check, after === null ? null : parsePinsuLockState(after).networkMode === mode);
+      if (!Object.hasOwn(ACQ_ORDER, mode)) throw new CpeControlValidationError(`This router has no "${mode}" network mode`);
+      settleCheck(check, await this.#setMode(check, mode as keyof typeof ACQ_ORDER));
+    },
+    setFiveGMode: async (mode, check) => {
+      const read = async (): Promise<FiveGMode | null> => fiveGModeOfWord((await mgdb(this.#http, ["mnet_nr5g_config_mode"]))["mnet_nr5g_config_mode"]);
+      if ((await read()) === null) throw notShown("a 5G mode");
+      await this.#write(check, "mnet_set_nr5g_config_mode", { mnet_nr5g_config_mode: FIVE_G_WORD[mode] });
+      const after = await read().catch(() => null);
+      settleCheck(check, after === null ? null : after === mode);
+    },
+    setRoaming: async (enabled, check) => {
+      const read = async (): Promise<boolean | null> => switchOf((await mgdb(this.#http, ["dialup_roamswitch"]))["dialup_roamswitch"]);
+      if ((await read()) === null) throw notShown("a data roaming switch");
+      await this.#write(check, "dialup_set_roamswitch", { dialup_roamswitch: enabled ? "on" : "off" });
+      const after = await read().catch(() => null);
+      settleCheck(check, after === null ? null : after === enabled);
+    },
+    setSimSlot: async (slot, check) => {
+      const wanted = Object.keys(SIM_SLOTS).find((key) => sameSimSlot(SIM_SLOTS[key], slot));
+      if (wanted === undefined) throw new CpeControlValidationError("This router has no such SIM slot");
+      const read = async (): Promise<SimSlotRef | null> => simSlotOf((await mgdb(this.#http, ["mnet_sim_slot"]))["mnet_sim_slot"]);
+      if ((await read()) === null) throw notShown("its SIM slots");
+      await this.#write(check, "mnet_set_sim_slot", { mnet_sim_slot: wanted });
+      const after = await read().catch(() => null);
+      settleCheck(check, after === null ? null : sameSimSlot(after, slot));
     },
   };
 
@@ -392,7 +632,7 @@ class PinsuSession implements DriverSessionHandle {
       acceptedLockStep(check, "nrCell");
     }
     const resetMode = !cells && before.networkMode !== null && before.networkMode !== "auto" && canResetMode();
-    if (resetMode) await this.#write(check, "mnet_set_prefer_net_mode", { mnet_acqorder: "auto", mnet_band: "auto", mnet_scan_mode: "auto" });
+    if (resetMode) await this.#setMode(check, "auto");
     settleUnlock(check, await this.lockState().catch(() => null), { nr: true, mode: resetMode, cells });
   }
 

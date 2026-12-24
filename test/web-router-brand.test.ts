@@ -76,7 +76,7 @@ describe("web core: the router's brand in Settings", () => {
   it("says how detection works, and what FengSui reads and changes for each brand, from the brand's facts", () => {
     assert.deepEqual(brandNote("auto"), { key: "brand_auto_hint" });
     assert.equal(brandNote("huawei"), null);
-    assert.deepEqual(brandNote("pinsu"), { key: "brand_note", reads: ["telemetry"], writes: ["bandLock", "cellLock", "reboot", "networkMode"] });
+    assert.deepEqual(brandNote("pinsu"), { key: "brand_note", reads: ["telemetry", "topology", "battery"], writes: ["bandLock", "cellLock", "reboot", "mobileData", "simSlot", "networkMode", "roaming"] });
     // A brand without locks or nearby cells names neither, and names the SMS and the settings it has
     assert.deepEqual(brandNote("dlink"), { key: "brand_note", reads: ["telemetry", "topology", "smsRead", "simCard"], writes: ["smsWrite", "reboot", "reconnect", "mobileData", "networkMode", "apn", "ussd"] });
     assert.deepEqual(brandNote("tplink"), { key: "brand_note", reads: ["telemetry", "topology", "smsRead", "simCard"], writes: ["smsWrite", "bandLock", "cellLock", "reboot", "reconnect", "mobileData", "antenna", "simPin", "networkMode", "operatorSelect", "roaming", "apn", "dataLimit", "trafficReset", "ussd"] });
