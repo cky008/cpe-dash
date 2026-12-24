@@ -99,6 +99,26 @@ describe("telemetry snapshots never fabricate data from failed reads", () => {
     } finally { await fx.close(); }
   });
 
+  it("keeps the two connection times of a HiLink router only where it reported them", async () => {
+    const kept = async (total: string, month: string) => {
+      const fx = setup(p => {
+        if (p === "/api/monitoring/traffic-statistics") return { body: `<response><CurrentDownloadRate>0</CurrentDownloadRate>${total}</response>` };
+        if (p === "/api/monitoring/month_statistics") return { body: `<response><CurrentMonthDownload>7</CurrentMonthDownload><CurrentMonthUpload>3</CurrentMonthUpload>${month}</response>` };
+        return undefined;
+      });
+      try {
+        await fx.core.monitor.refreshTelemetry();
+        const [cycle] = fx.core.monitor.timeseries.journal.days(Date.now())[0]!.cycles!;
+        return [cycle!.bytes, cycle!.connectedSec, cycle!.totalConnectedSec];
+      } finally { await fx.close(); }
+    };
+    assert.deepEqual(await kept("<TotalConnectTime>3547601</TotalConnectTime>", "<MonthDuration>2036051</MonthDuration>"), ["10", 2036051, 3547601]);
+    assert.deepEqual(await kept("<TotalConnectTime>0</TotalConnectTime>", "<MonthDuration>0</MonthDuration>"), ["10", 0, 0]);
+    // The settings show 0 for these; history says nothing
+    assert.deepEqual(await kept("", ""), ["10", undefined, undefined]);
+    assert.deepEqual(await kept("<TotalConnectTime>unknown</TotalConnectTime>", "<MonthDuration></MonthDuration>"), ["10", undefined, undefined]);
+  });
+
   it("requires the core endpoints even when the router answers them with an error code", async () => {
     const fx = setup((p) => (p === "/api/device/signal" ? { cpeError: "100003" } : undefined));
     try {

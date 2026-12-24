@@ -120,6 +120,10 @@ export interface HistoryDay extends HistoryPeriod {
     /** The day the router itself said it last cleared this counter, null when it named none. Always written.
      * Without it the readings are an earlier version's (1.12.0 and before), which did not keep it. */
     cleared?: string | null;
+    /** How long the router says it was connected since it last cleared this counter, and since it last cleared its running
+     * totals, in seconds. Of the reading at `at`, absent where that one did not say it. Like `source`, kept in the journal alone. */
+    connectedSec?: number;
+    totalConnectedSec?: number;
     downloadBytes?: string;
     uploadBytes?: string;
     /** A later segment can continue across a different local midnight.

@@ -10,7 +10,7 @@ const empty = (): Usage => ({ bytes: null, down: null, up: null, measuredMs: 0 }
 
 /**
  * The router's own count of a calendar month: the last reading, taken in the month, of a counter that FengSui
- * saw cleared as the month began. The router's own date of that will do, and readings an earlier version left count unless they are shown to be of another time. It stands for the month where FengSui's own record of it has gaps.
+ * saw cleared as the month began. The router's own date of that will do, or how long it says it was connected, and readings an earlier version left count unless they are shown to be of another time. It stands for the month where FengSui's own record of it has gaps.
  */
 export interface RouterMonth {
   bytes: number;
@@ -67,6 +67,9 @@ interface Stretch {
   begun: bigint;
   /** The day the router itself said it last cleared, or null. Undefined where an earlier version took the readings: it did not keep it. */
   cleared: string | null | undefined;
+  /** How long the router said, with the last reading, that it was connected since it cleared this counter, and since it cleared its totals. */
+  connectedSec: number | undefined;
+  totalConnectedSec: number | undefined;
   /**
    * What the first reading says beside the last one of the stretch before it.
    * `same`: the count did not fall, or by a few unsaved bytes. It is the same counter, whatever its start says and however long nobody read it.
@@ -103,7 +106,8 @@ function stretchesOf(days: HistoryDay[]): Stretch[] {
     }
     all.push({
       notBefore: first ?? Math.max(c.day.first, before?.at ?? 0), notAfter: first ?? c.at,
-      at: c.at, start: c.start, bytes: c.bytes, down: c.downloadBytes, up: c.uploadBytes, begun: now, cleared: c.cleared, is,
+      at: c.at, start: c.start, bytes: c.bytes, down: c.downloadBytes, up: c.uploadBytes, begun: now, cleared: c.cleared,
+      connectedSec: c.connectedSec, totalConnectedSec: c.totalConnectedSec, is,
     });
     before = c;
   }
@@ -120,22 +124,65 @@ function counterBegins(all: Stretch[], i: number): number {
 }
 
 /**
- * Where the counter begins that counted this month from its start, as an index into `all`, or -1 when nothing
- * shows it. A cycle start that says the 1st shows nothing: it may only be worked out from the billing day.
+ * Whether how long the router was connected shows that this counter began within 14 hours of `from`. It was not
+ * connected for longer than the counter has run, so the counter began no later than that long ago. And the day the
+ * router names is the one on which it cleared its totals. They count on when a new month clears this counter alone:
+ * the time they were connected for before it did so passed between that day and the start of this counter.
+ * A router that names the 1st itself is judged by that date alone, and 0 is no time: some routers never count it.
  */
-function monthBegins(all: Stretch[], from: number, to: number): number {
+function beganAbout(s: Stretch, from: number): boolean {
+  const { cleared, connectedSec: month, totalConnectedSec: total } = s;
+  // The totals run for at least as long as the month. The day being before the month, `earliest` would be too early anyway
+  if (!cleared || cleared >= calendarDate(new Date(from)) || !month || total === undefined || total < month) return false;
+  const latest = s.at - month * 1000;
+  const earliest = new Date(Number(cleared.slice(0, 4)), Number(cleared.slice(5, 7)) - 1, Number(cleared.slice(8))).getTime() + (total - month) * 1000;
+  // Connected for longer than since that day, the totals were not cleared on it
+  return earliest <= latest && earliest >= from - EDGE_SLACK_MS && latest <= from + EDGE_SLACK_MS;
+}
+
+/**
+ * The first stretch of the counter that counted this month from its start, as an index into `all`, and the starts
+ * that its readings in the month may name, the likelier first. Null when nothing does. A cycle start that says the
+ * 1st shows nothing: it may only be worked out from the billing day.
+ */
+function monthBegins(all: Stretch[], from: number, to: number): { first: number; starts: (string | null)[] } | null {
+  const label = calendarDate(new Date(from));
   // FengSui saw the counter cleared about when the month began: it read the old count no more than 14 hours
   // before, and the new one no more than 14 hours after
   const seen = all.findLastIndex((s, i) => s.is === "cleared" && all[i - 1]!.at >= from - EDGE_SLACK_MS && s.notAfter <= from + EDGE_SLACK_MS);
-  if (seen >= 0) return seen;
+  // A new day that is not the 1st, named by the router itself, is its word that this count began on another one:
+  // most likely it is another card's or router's. A start worked out from the billing day is not its word. An
+  // earlier version kept what the router named as the start alone. Cleared hours before FengSui's month began,
+  // its first readings can still name the month before: then the 1st from midnight
+  if (seen >= 0) {
+    const { start } = all[seen]!, old = all[seen - 1]!;
+    // The first day it names of this counter: the first readings may name none. What it says after the month is
+    // over takes nothing from it
+    let day = all[seen]!.cleared;
+    for (let i = seen + 1; !day && all[i]?.is === "same" && all[i]!.at < to; i++) day = all[i]!.cleared;
+    if (!day || day === label || day === (old.cleared === undefined ? old.start : old.cleared)) return { first: seen, starts: [label, start] };
+  }
   // The router's own word, kept with a reading taken in the month: it last cleared on the 1st
-  const label = calendarDate(new Date(from));
   const told = all.findLastIndex(s => s.cleared === label && s.at < to);
-  if (told < 0) return -1;
   // The date alone does not do where an earlier reading shows that the count was not cleared. Nor for a
   // counter that was read before the month began and is not lower since
-  const first = counterBegins(all, told);
-  return first >= 0 && all[first]!.notBefore >= from - EDGE_SLACK_MS ? first : -1;
+  const begun = told < 0 ? -1 : counterBegins(all, told);
+  if (begun >= 0 && all[begun]!.notBefore >= from - EDGE_SLACK_MS) return { first: begun, starts: [all[told]!.start] };
+  // How long it says it was connected, with a reading taken in the month. What was read more than 14 hours before
+  // the month is then the counter's before it, even if this one has grown past that and no fall was seen
+  const near = (s: Stretch) => s.notBefore >= from - EDGE_SLACK_MS;
+  let first = all.findLastIndex(s => s.at >= from && s.at < to && near(s) && beganAbout(s, from));
+  if (first < 0) return null;
+  const shownBy = all[first]!;
+  while (first > 0 && all[first]!.is === "same" && near(all[first - 1]!)) first--;
+  // Unless one of those already found the totals connected for longer than they had been when this counter began:
+  // it was running by then, and no month cleared it since
+  const then = shownBy.totalConnectedSec! - shownBy.connectedSec!;
+  for (let i = first; i > 0 && all[i]!.is === "same"; i--) {
+    const { cleared, totalConnectedSec: total } = all[i - 1]!;
+    if (cleared === shownBy.cleared && total !== undefined && then < total) return null;
+  }
+  return { first, starts: [shownBy.start] };
 }
 
 /**
@@ -143,18 +190,20 @@ function monthBegins(all: Stretch[], from: number, to: number): number {
  * there is one.
  */
 function monthReading(all: Stretch[], from: number, to: number): Stretch | null {
-  const label = calendarDate(new Date(from));
-  const first = monthBegins(all, from, to);
-  if (first < 0) return null;
+  const begins = monthBegins(all, from, to);
+  if (!begins) return null;
+  const { first, starts } = begins;
   // The same counter goes on until it falls, or until another one may have taken its place
   let end = first + 1;
   while (end < all.length && all[end]!.is === "same") end++;
-  // Between the first and the last 14 hours of the month, FengSui read this counter alone and always as that
-  // of the 1st. Otherwise it was cleared on the way, the billing day was changed, or another SIM or router came
-  if (all.some((s, i) => s.at >= from + EDGE_SLACK_MS && s.notBefore < to - EDGE_SLACK_MS && (i < first || i >= end || s.start !== label))) return null;
+  const taken = all.slice(first, end).filter(s => s.at >= from && s.at < to), start = starts.find(day => taken.some(s => s.start === day));
+  // Between the first and the last 14 hours of the month, FengSui read this counter alone and always with
+  // one start, which need not be the 1st: a router may go on naming the day it was last cleared by hand. Otherwise
+  // it was cleared on the way, the billing day was changed, or another SIM or router came
+  if (all.some((s, i) => s.at >= from + EDGE_SLACK_MS && s.notBefore < to - EDGE_SLACK_MS && (i < first || i >= end || s.start !== start))) return null;
   // The last reading that says it is this month's and was taken in it. Never a later one: what the counter
   // held after the month ended is not this month's, even while it still goes on
-  return all.slice(first, end).findLast(s => s.start === label && s.at >= from && s.at < to) ?? null;
+  return taken.findLast(s => s.start === start) ?? null;
 }
 
 /**

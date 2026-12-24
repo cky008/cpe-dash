@@ -63,5 +63,6 @@ export function validPeriod(row: HistoryDay, tier?: "usageHour" | "usageDay"): b
     limited(row.sensors, 12, d => record(d) && typeof d.name === "string" && validExtremes(d.temperature)) &&
     limited(row.cycles, 8, d => validCycle(d) && optional(d.firstBytes, decimal) && (d.firstAt === undefined || (count(d.firstAt) && d.firstAt <= d.at)) && (d.cleared === undefined || d.cleared === null || validDate(d.cleared)) &&
       (d.source === undefined || (typeof d.source === "string" && /^[a-z][0-9a-f]{6}(?: [a-z][0-9a-f]{6}){0,3}$/.test(d.source))) &&
+      optional(d.connectedSec, count) && optional(d.totalConnectedSec, count) &&
       optional(d.downloadBytes, decimal) && optional(d.uploadBytes, decimal) && (d.separate === undefined || typeof d.separate === "boolean") && flag(d.closed));
 }

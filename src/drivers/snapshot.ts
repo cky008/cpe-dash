@@ -204,7 +204,7 @@ function trafficDto(t: DriverTelemetry): TrafficTelemetryDto {
     billingStartDay: null,
     dataLimitRaw: dataLimitText(traffic?.dataLimitBytes ?? null),
     monthThresholdPercent: traffic?.dataAlertPercent ?? null,
-  }, traffic);
+  }, traffic && { ...traffic, totalSeconds: null });
 }
 
 /** A data plan in the `<amount><unit>` form HiLink's `DataLimit` uses (`20GB`, `500MB`); `""` for none. */

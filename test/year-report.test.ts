@@ -479,6 +479,290 @@ describe("year in review from local observations", () => {
       });
     });
 
+    describe("by how long the router says it was connected", () => {
+      const DAY = 24 * HOUR, from = monthStart(4), at = t(4, 14, 11), march = "2026-03-13";
+      const midnight = (date: string) => new Date(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1, Number(date.slice(8))).getTime();
+      /** What a router holds at `read` whose monthly counter cannot have begun before `earliest` nor after `latest`. */
+      const between = (earliest: number, latest: number, day = march, read = at) =>
+        ({ cleared: day, connectedSec: (read - latest) / 1000, totalConnectedSec: (read - latest + earliest - midnight(day)) / 1000 });
+      const inApril = (held: object, start: string | null = march, days: HistoryDay[] = [], bytes = "600000") => buildYearReport({
+        days: [...days, measuredDay(at, 100, HOUR, [counted(at, bytes, start, undefined, held)])], hours: [],
+        policy: historyPreset("standard"), now, since: null, current: null }).traffic!.months[3]?.router?.bytes;
+      const known = between(from - 2 * HOUR, from + HOUR);
+
+      it("shows December as a router counted it that cleared itself on the 1st and still names a day in November", () => {
+        const read = new Date(2026, 11, 24, 13, 44, 27).getTime(), day = "2026-11-13", year = new Date(2027, 0, 1).getTime();
+        const held = { cleared: day, connectedSec: 2036051, totalConnectedSec: 3547601 };
+        assert.equal(new Date(read - held.connectedSec * 1000).getTime(), new Date(2026, 11, 1, 0, 10, 16).getTime());
+        assert.equal(new Date(midnight(day) + (held.totalConnectedSec - held.connectedSec) * 1000).getTime(), new Date(2026, 10, 30, 11, 52, 30).getTime());
+        // Two days an earlier version read, then the first reading after the upgrade
+        const old = [new Date(2026, 11, 22, 23, 59), new Date(2026, 11, 23, 23, 59)].map((d, i) =>
+          measuredDay(d.getTime(), 50_000_000_000, 20 * HOUR, [earlier(d.getTime(), String(1_300_000_000_000 + i * 60_000_000_000), day)]));
+        const first = measuredDay(read, 15_964_116_992, 13 * HOUR, [counted(read, "1439377046311", day, undefined, held)]);
+        const shown = (days: HistoryDay[], seen: number) => {
+          const data = buildYearReport({ days, hours: [], policy: historyPreset("standard"), now: Math.min(seen, year - 1), generatedAtMs: seen, since: null, current: null });
+          assert.equal(validReport(data), true);
+          assert.doesNotMatch(JSON.stringify(data), /onnectedSec/, "how long it was connected stays in the journal");
+          return data.traffic!.months[11]!;
+        };
+        assert.equal(shown(old, read + MINUTE).router, undefined, "nothing an earlier version kept shows it");
+        const now24 = shown([...old, first], read + MINUTE);
+        assert.deepEqual(now24.router, { bytes: 1_439_377_046_311, down: null, up: null, at: read });
+        assert.equal(now24.bytes, 115_964_116_992);
+        // The month goes on to its last reading, and keeps that when the router has cleared the counter on 1 January
+        const seconds = (ms: number) => ({ cleared: day, connectedSec: held.connectedSec + Math.floor((ms - read) / 1000), totalConnectedSec: held.totalConnectedSec + Math.floor((ms - read) / 1000) });
+        const last = year - 5 * MINUTE, rest = measuredDay(last, 1000, HOUR, [counted(last, "1900000000000", day, undefined, seconds(last))]);
+        const january = (ms: number, bytes: string) => period(year + ms, { cycles: [counted(year + ms, bytes, day, undefined, { ...seconds(year + ms), connectedSec: ms / 1000 })] });
+        for (const days of [[], [january(5 * MINUTE, "2000000")], [january(5 * MINUTE, "2000000"), january(20 * DAY, "2500000000000")]]) {
+          const december31 = shown([...old, first, rest, ...days], year + 21 * DAY);
+          assert.equal(december31.router?.bytes, 1_900_000_000_000);
+          assert.equal(december31.router?.until, undefined);
+        }
+      });
+
+      it("holds the start of the count to 14 hours on either side of the month's", () => {
+        assert.equal(inApril(known), 600_000);
+        assert.equal(inApril(between(from - 14 * HOUR, from + HOUR)), 600_000);
+        assert.equal(inApril(between(from - 14 * HOUR - 1000, from + HOUR)), undefined);
+        assert.equal(inApril(between(from - 2 * HOUR, from + 14 * HOUR)), 600_000);
+        assert.equal(inApril(between(from - 2 * HOUR, from + 14 * HOUR + 1000)), undefined);
+      });
+
+      it("shows nothing where the times cannot be of these counters", () => {
+        // Connected for longer in the month than in all. The day it names is before the month, so this alone puts the start too early
+        assert.equal(inApril({ ...known, totalConnectedSec: known.connectedSec - 1 }), undefined);
+        // Connected for longer than since the day it names: that is not when the total was cleared
+        assert.equal(inApril(between(from + HOUR, from + HOUR)), 600_000);
+        assert.equal(inApril(between(from + HOUR + 1000, from + HOUR)), undefined);
+        assert.equal(inApril({ ...known, cleared: null }), undefined);
+        // Either of the two not reported
+        for (const key of ["connectedSec", "totalConnectedSec"]) assert.equal(inApril({ ...known, [key]: undefined }), undefined, key);
+        assert.equal(inApril({ cleared: march }), undefined);
+      });
+
+      it("does not take a counter for the month's that was not cleared since, however long the line was down", () => {
+        // Cleared by hand on 13 March with the total, and connected just as long as April has lasted
+        const same = (at - from) / 1000;
+        assert.equal(inApril({ cleared: march, connectedSec: same, totalConnectedSec: same }), undefined);
+      });
+
+      it("does not take a counter for the month's that was cleared by hand in the middle of it", () => {
+        const since = (at - t(4, 10, 9)) / 1000, both = { connectedSec: since, totalConnectedSec: since };
+        // Whether the router names that day or still the one before
+        assert.equal(inApril({ cleared: "2026-04-10", ...both }, "2026-04-10"), undefined);
+        assert.equal(inApril({ cleared: march, ...both }), undefined);
+      });
+
+      it("does not take it when another SIM card or router was read in the month, before it or after", () => {
+        const other = (day: number, held: object = {}) => [period(t(4, day), { cycles: [counted(t(4, day), "500000", march, undefined, { cleared: march, source: "cbbbbbb", ...held })] })];
+        const own = { ...known, source: "caaaaaa" };
+        assert.equal(inApril(own), 600_000);
+        assert.equal(inApril(own, march, other(5)), undefined);
+        assert.equal(inApril(own, march, [period(at + HOUR / 2, { cycles: [counted(at + HOUR / 2, "700000", march, undefined, { cleared: march, source: "cbbbbbb" })] })]), undefined);
+        assert.equal(inApril(own, march, other(5, { source: "caaaaaa" })), 600_000);
+        assert.equal(inApril(own, march, other(5, { source: "caaaaaa", closed: true })), undefined);
+      });
+
+      it("does not take it when the start moved in the month though the count did not fall", () => {
+        const before = (start: string | null) => [period(t(4, 5), { cycles: [counted(t(4, 5), "500000", start, undefined, { cleared: start })] })];
+        assert.equal(inApril(known, march, before(march)), 600_000);
+        for (const start of ["2026-03-20", "2026-04-01", null]) assert.equal(inApril(known, march, before(start)), undefined, String(start));
+      });
+
+      it("leaves readings from before the month to the counter before it, though the count was never seen to fall", () => {
+        // Nobody read the router over the 1st, and by the 14th the new count is above the old one
+        const old = (ms: number) => [period(from - ms, { cycles: [counted(from - ms, "400000", march, undefined, { cleared: march })] })];
+        for (const ms of [12 * DAY, 15 * HOUR, 13 * HOUR]) assert.equal(inApril(known, march, old(ms)), 600_000);
+      });
+
+      it("says it for all of the month that was read of the counter, not only for the reading that shows it", () => {
+        const later = t(4, 14, 11) + 20 * MINUTE;
+        // Down for so long since that the last reading alone no longer shows it
+        const data = buildYearReport({ days: [measuredDay(t(4, 3), 100, HOUR, [counted(t(4, 3), "500000", march, undefined, between(from - HOUR, from + HOUR, march, t(4, 3)))]),
+          period(later, { cycles: [counted(later, "900000", march, undefined, between(from - HOUR, from + 3 * DAY, march, later))] })],
+          hours: [], policy: historyPreset("standard"), now, since: null, current: null });
+        assert.equal(data.traffic!.months[3]?.router?.bytes, 900_000);
+      });
+
+      const GB = 1e9;
+      const date = (m: number, d: number, h = 0, min = 0) => new Date(2026, m - 1, d, h, min).getTime();
+      /** A reading of `gb` with the day the router names and how long it was connected, in the month and in all. */
+      const read = (when: number, gb: number, day: string | null, month?: number, total?: number, more: object = {}) =>
+        period(when, { cycles: [counted(when, String(gb * GB), day, undefined, { cleared: day, connectedSec: month, totalConnectedSec: total, ...more })] });
+      /** What the months of 2026 show of the router's count, in GB, with some usage of FengSui's own so that there is any. */
+      const shownIn = (month: number, ...days: HistoryDay[]) => {
+        const seen = Math.max(...days.map(d => d.last)) + HOUR;
+        const data = buildYearReport({ days: [...days, period(days.at(-1)!.epochMs + 6000, { traffic: traffic(1) })], hours: [], policy: historyPreset("standard"),
+          now: Math.min(seen, date(13, 1) - 1), generatedAtMs: seen, since: null, current: null });
+        const bytes = data.traffic!.months[month - 1]!.router?.bytes;
+        return bytes === undefined ? undefined : bytes / GB;
+      };
+      const seconds = (from: number, to: number) => (to - from) / 1000;
+
+      it("takes a time of nothing for no time at all: some routers never count it", () => {
+        // In the month's first 14 hours the count would seem to have begun just now, whatever it holds
+        const day = "2026-11-13", when = date(12, 1, 10);
+        assert.equal(shownIn(12, read(when, 3000, day, 0, seconds(date(11, 13, 12), when))), undefined);
+        assert.equal(shownIn(12, read(date(11, 20), 400, "2026-11-01", 0, 0), read(when, 600, "2026-12-01", 0, 0)), undefined);
+        assert.equal(shownIn(12, read(when, 3000, day, 9 * 3600, 9 * 3600 + seconds(date(11, 13), date(12, 1)))), 3000);
+      });
+
+      it("leaves a router that names the 1st to its date: earlier readings can show that nothing was cleared then", () => {
+        const when = date(12, 1, 10), since = 9 * 3600;
+        assert.equal(shownIn(12, read(date(11, 20), 400, "2026-11-01"), read(when, 600, "2026-12-01", since, since)), undefined);
+        assert.equal(shownIn(12, read(when, 600, "2026-12-01", since, since)), 600);
+      });
+
+      it("does not take a counter for the month's that was running before the last reading of the month before", () => {
+        // Used since 1 November. On the 16th the monthly count alone was cleared, after 15 days of connection, and the line was down from the 20th to 6 December
+        const day = "2026-11-16", before = 15 * 86400, held = seconds(date(11, 16), date(11, 20, 23, 59)), later = held + 14 * 86400;
+        const last = read(date(12, 20), 1500, day, later, before + later);
+        assert.equal(shownIn(12, last), 1500, "nothing shows it without a reading from before the month");
+        assert.equal(shownIn(12, read(date(11, 20, 23, 59), 500, day, held, before + held), last), undefined);
+        // Nor when an earlier one shows it, and those after it say nothing
+        assert.equal(shownIn(12, read(date(11, 18), 300, day, 2 * 86400, before + 2 * 86400), read(date(11, 20, 23, 59), 500, day), last), undefined);
+        // Of totals cleared at another time, or read as the counter began, a reading shows nothing
+        assert.equal(shownIn(12, read(date(11, 20, 23, 59), 500, "2026-11-15", held, before + held), last), 1500);
+        assert.equal(shownIn(12, read(date(11, 16), 500, day, 0, before), last), 1500);
+        // Nor does another router's, whatever its totals
+        const other = read(date(11, 20, 23, 59), 500, day, held, before + held, { source: "cbbbbbb" });
+        assert.equal(shownIn(12, other, read(date(12, 20), 1500, day, later, before + later, { source: "caaaaaa" })), 1500);
+      });
+
+      it("takes a counter cleared over New Year while FengSui was not running, above the old count or below it", () => {
+        const day = "2025-11-13", old = new Date(2025, 11, 28).getTime(), total = (when: number) => seconds(new Date(2025, 10, 13).getTime(), when);
+        const month = (when: number) => seconds(date(1, 1), when);
+        for (const count of [300, 1500]) {
+          const january = read(date(1, 20), count, day, month(date(1, 20)), total(date(1, 20)));
+          const december = read(old, 900, day, seconds(new Date(2025, 11, 1).getTime(), old), total(old));
+          assert.equal(shownIn(1, december, january), count);
+          assert.equal(shownIn(1, december, read(date(1, 3), count / 10, day, month(date(1, 3)), total(date(1, 3))), january), count);
+        }
+      });
+
+      it("goes by readings taken in the month alone", () => {
+        const none = read(at, 600, march);
+        const proof = (when: number, gb: number, began: number) => read(when, gb, march, seconds(began, when), seconds(midnight(march), when));
+        assert.equal(shownIn(4, none, proof(at + MINUTE, 601, from)), 601);
+        // An hour before it, or in the month after it
+        assert.equal(shownIn(4, proof(from - HOUR, 1, from - 8 * HOUR), none), undefined);
+        assert.equal(shownIn(4, none, proof(t(5, 2), 900, from)), undefined);
+      });
+
+      it("does not take a stretch read on from more than 14 hours before the month", () => {
+        const across = (firstAt: number) => shownIn(4, read(t(4, 2), 5, march, seconds(from, t(4, 2)), seconds(midnight(march), t(4, 2)), { firstBytes: "1", firstAt }));
+        assert.equal(across(from - 14 * HOUR), 5);
+        assert.equal(across(from - 14 * HOUR - 1), undefined);
+      });
+    });
+
+    describe("a router that goes on naming an old day after it cleared the counter", () => {
+      const old = "2025-11-13", start = monthStart(1), last = t(1, 31, 23);
+      const january = (...days: HistoryDay[]) => report([
+        period(start - 3000, { cycles: [counted(start - 3000, "900000000", old, undefined, { cleared: old })] }),
+        period(start + 2000, { cycles: [counted(start + 2000, "1", old, undefined, { cleared: old, separate: true })] }), ...days,
+      ]).traffic!.months[0]?.router?.bytes;
+      const read = (at: number, bytes: string, day: string | null = old) => measuredDay(at, 100, HOUR, [counted(at, bytes, day, undefined, { cleared: day })]);
+
+      it("has its count shown where FengSui saw it cleared as the month began", () => {
+        assert.equal(january(read(last, "5000")), 5000);
+        assert.equal(january(read(t(1, 10), "3000"), read(last, "5000")), 5000);
+      });
+
+      it("does not when it names another day in the middle of the month", () => {
+        for (const day of ["2026-01-15", "2025-12-15", null]) {
+          assert.equal(january(read(t(1, 10), "3000"), read(t(1, 25), "5000", day)), undefined, String(day));
+          assert.equal(january(read(t(1, 10), "3000", day), read(t(1, 25), "5000", day)), undefined, String(day));
+        }
+      });
+    });
+
+    describe("a clear that FengSui saw, after which the router names a day", () => {
+      const before = new Date(2026, 1, 28, 20).getTime(), after = t(3, 1, 10), last = t(3, 20);
+      const march = (old: string | null, day: string | null, then: string | null = day, held: (at: number) => object = () => ({})) => report([
+        period(before, { cycles: [counted(before, "900000", old, undefined, { cleared: old })] }),
+        period(after, { cycles: [counted(after, "40000", day, undefined, { cleared: day, ...held(after) })] }),
+        measuredDay(last, 100, HOUR, [counted(last, "300000", then, undefined, { cleared: then, ...held(last) })]),
+      ]).traffic!.months[2]?.router?.bytes;
+
+      it("is none of this counter when that is a new day and not the 1st: another card or router, most likely", () => {
+        assert.equal(march("2026-02-13", "2026-02-20"), undefined);
+        assert.equal(march(null, "2026-02-20"), undefined);
+        // Its connection times say the same
+        assert.equal(march("2026-02-13", "2026-02-20", undefined, at => {
+          const since = (at - new Date(2026, 1, 20).getTime()) / 1000;
+          return { connectedSec: since, totalConnectedSec: since };
+        }), undefined);
+      });
+
+      it("counts when the day stays as it was, is the 1st, or was never named", () => {
+        assert.equal(march("2026-02-13", "2026-02-13"), 300_000);
+        assert.equal(march("2026-02-13", "2026-03-01"), 300_000);
+        assert.equal(march(null, null), 300_000);
+        assert.equal(march("2026-02-13", null), 300_000);
+      });
+
+      it("counts by the 1st where the router names that only some time after the clear", () => {
+        assert.equal(march("2026-02-01", "2026-02-01", "2026-03-01"), 300_000);
+      });
+
+      it("counts when the router stops naming one: the start is then worked out from the billing day, and is not its word", () => {
+        // Its clock is eight hours ahead: it clears at four in the afternoon, when the billing day still gives 1 February
+        const cleared = monthStart(3) - 8 * HOUR;
+        assert.equal(report([
+          period(cleared - 5000, { cycles: [counted(cleared - 5000, "900000", "2026-02-13", undefined, { cleared: "2026-02-13" })] }),
+          period(cleared, { cycles: [counted(cleared, "10", "2026-02-01")] }),
+          measuredDay(last, 100, HOUR, [counted(last, "300000", "2026-03-01")]),
+        ]).traffic!.months[2]?.router?.bytes, 300_000);
+      });
+
+      it("goes by the first day the router names of the counter, though its first readings named none", () => {
+        const cleared = monthStart(3) - 8 * HOUR;
+        // Until it names a day the start is worked out from the billing day, and that can be the very day it then names
+        const shown = (then: string) => report([
+          period(cleared - 5000, { cycles: [counted(cleared - 5000, "900000", "2026-02-13", undefined, { cleared: "2026-02-13" })] }),
+          period(cleared, { cycles: [counted(cleared, "40000", then === "2026-03-01" ? "2026-02-01" : then)] }),
+          period(monthStart(3) + 5000, { cycles: [counted(monthStart(3) + 5000, "41000", then, undefined, { cleared: then })] }),
+          measuredDay(last, 100, HOUR, [counted(last, "300000", then, undefined, { cleared: then })]),
+        ]).traffic!.months[2]?.router?.bytes;
+        assert.equal(shown("2026-02-01"), undefined);
+        assert.equal(shown("2026-02-13"), 300_000);
+        assert.equal(shown("2026-03-01"), 300_000);
+      });
+
+      it("keeps a month whose counter first names a day after the month is over", () => {
+        // What the router says in April is not March's to lose: a month keeps its number once it is over
+        const april = t(4, 10);
+        const shown = (later: HistoryDay[]) => report([
+          period(before, { cycles: [counted(before, "900000", "2026-02-13", undefined, { cleared: "2026-02-13" })] }),
+          period(after, { cycles: [counted(after, "40000", null)] }),
+          measuredDay(last, 100, HOUR, [counted(last, "300000", null)]),
+          ...later,
+        ]).traffic!.months[2]?.router?.bytes;
+        assert.equal(shown([]), 300_000);
+        assert.equal(shown([period(april, { cycles: [counted(april, "500000", "2026-04-13", undefined, { cleared: "2026-04-13" })] })]), 300_000);
+      });
+
+      it("does not take a start worked out before the clear for a day the router had named", () => {
+        assert.equal(report([
+          period(before, { cycles: [counted(before, "900000", "2026-02-01")] }),
+          period(after, { cycles: [counted(after, "40000", "2026-02-01", undefined, { cleared: "2026-02-01" })] }),
+          measuredDay(last, 100, HOUR, [counted(last, "300000", "2026-02-01", undefined, { cleared: "2026-02-01" })]),
+        ]).traffic!.months[2]?.router?.bytes, undefined);
+      });
+
+      it("counts beside a reading an earlier version left, which kept the start alone", () => {
+        const shown = (old: object, now: object) => report([
+          period(before, { cycles: [{ ...earlier(before, "900000", "2026-02-13"), ...old }] }),
+          period(after, { cycles: [{ ...earlier(after, "40000", "2026-02-13"), ...now }] }),
+          measuredDay(last, 100, HOUR, [counted(last, "300000", "2026-02-13", undefined, { cleared: "2026-02-13" })]),
+        ]).traffic!.months[2]?.router?.bytes;
+        assert.equal(shown({ cleared: "2026-02-13" }, {}), 300_000);
+        assert.equal(shown({}, { cleared: "2026-02-13" }), 300_000);
+        assert.equal(shown({ start: "2026-02-01" }, { cleared: "2026-02-13" }), undefined);
+      });
+    });
+
     describe("readings an earlier version left", () => {
       const december = new Date(2025, 11, 1).getTime(), feb = monthStart(2), last = t(1, 20);
       const row = (reading: ReturnType<typeof earlier>, more: object = {}) => period(reading.at, { ...more, cycles: [reading] });

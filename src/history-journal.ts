@@ -18,6 +18,8 @@ const empty = (r: HistoryDay) => !HISTORY_CATEGORIES.some(k => r[k]) && !r.cycle
 const hasNumber = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
 const trafficOf = (r: HistoryPeriod): PeriodTraffic => r.traffic ??= { bytes: null, down: null, up: null, measuredMs: 0, resets: 0 };
 const cellsOf = (r: HistoryDay) => r.cells ??= { combinations: [], neighbors: [], switches: 0 };
+/** Seconds as the router said them. Anything else is not written: the file would not read again. */
+const secondsOf = (key: "connectedSec" | "totalConnectedSec", n: number | null) => n !== null && Number.isSafeInteger(n) && n >= 0 ? { [key]: n } : {};
 const uptimeOf = (s: GlobalTelemetrySnapshot) => measuredUptime(s.status?.system?.uptimeSec ??
   (s.unavailable?.includes("uptime") || !s.device.uptimeSec ? null : s.device.uptimeSec));
 
@@ -550,6 +552,8 @@ export class HistoryJournal {
         ...(this.#source ? { source: this.#source } : {}),
         ...(m.monthDownloadBytes != null ? { downloadBytes: String(m.monthDownloadBytes) } : {}),
         ...(m.monthUploadBytes != null ? { uploadBytes: String(m.monthUploadBytes) } : {}),
+        ...secondsOf("connectedSec", m.monthSeconds),
+        ...secondsOf("totalConnectedSec", m.totalSeconds),
       };
       const goesOn = !split && last !== undefined && last === prior && !last.closed && last.start === cycle.start && BigInt(last.bytes) <= BigInt(cycle.bytes);
       // What an earlier version read stays as it left it: the same counter goes on beside it. Only a full day has no room for that
@@ -558,7 +562,9 @@ export class HistoryJournal {
         const firstAt = last.firstBytes === undefined ? last.at : last.firstAt;
         // A clock set back by seconds over a restart must not leave the first reading after the last
         const first = { firstBytes: last.firstBytes ?? last.bytes, ...(firstAt === undefined ? {} : { firstAt: Math.min(firstAt, at) }) };
-        list[list.length - 1] = { ...last, ...reading, ...first };
+        // How long it was connected goes with the reading that said so, never with a later one that does not
+        const { connectedSec: _month, totalConnectedSec: _total, ...held } = last;
+        list[list.length - 1] = { ...held, ...reading, ...first };
       } else {
         const part = split || kept || (last && last !== prior) ? { ...reading, separate: split } : reading;
         if (list.length < 8) list.push(part);

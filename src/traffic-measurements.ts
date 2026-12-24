@@ -32,7 +32,10 @@ export class TrafficSim {
  * Public telemetry has numeric placeholders on old clients. Keep the actual nullable counters
  * only for the lifetime of the poll, without putting another copy in state, SSE, the API or logs.
  */
-export type TrafficMeasurement = Omit<DriverTraffic, "monthSeconds" | "dataLimitBytes" | "dataAlertPercent">;
+export type TrafficMeasurement = Omit<DriverTraffic, "dataLimitBytes" | "dataAlertPercent"> & {
+  /** How long the router was connected since its running totals were last cleared. HiLink alone reports it. */
+  totalSeconds: number | null;
+};
 
 const measurements = new WeakMap<TrafficTelemetryDto, TrafficMeasurement>();
 

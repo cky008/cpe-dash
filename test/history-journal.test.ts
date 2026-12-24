@@ -21,6 +21,7 @@ import { TimeSeriesRingBuffer } from "../src/timeseries.ts";
 import { buildYearReport } from "../src/year-report.ts";
 import { validReport } from "../src/year-validation.ts";
 import { calendarDate } from "../src/history-period.ts";
+import { measuredTraffic, rememberTraffic } from "../src/traffic-measurements.ts";
 import { YearArchive } from "../src/year-archive.ts";
 import { EncryptedTimeSeriesStore } from "../src/timeseries-store.ts";
 import { gzipTimeSeries } from "../src/timeseries-gzip.ts";
@@ -766,6 +767,66 @@ describe("calendar history from observed samples", () => {
     for (const [i, bytes] of [100n, 150n, 210n].entries()) ring.journal.telemetry(measured(T + i * 5000, bytes, 0n));
     const cycles = ring.journal.days(T + 10_000)[0]!.cycles!;
     assert.deepEqual(cycles.map(c => [c.firstBytes, c.firstAt, c.bytes, c.at]), [["100", T, "210", T + 10_000]]);
+  });
+
+  it("keeps how long the router was connected beside the reading it came with, and only where the router said it", async () => {
+    const read = (...times: ([month: number | null, total: number | null] | null)[]) => {
+      const ring = new TimeSeriesRingBuffer();
+      for (const [i, time] of times.entries()) {
+        const s = measured(T + i * 5000, BigInt(100 + i), 0n), m = measuredTraffic(s.traffic)!;
+        assert.equal(m.totalSeconds, null, "no other brand tells it");
+        rememberTraffic(s.traffic, { ...m, monthSeconds: time?.[0] ?? null, totalSeconds: time?.[1] ?? null });
+        ring.journal.telemetry(s);
+      }
+      return ring;
+    };
+    const kept = (ring: TimeSeriesRingBuffer) => ring.journal.days(T + 60_000)[0]!.cycles!.map(c => [c.at - T, c.connectedSec, c.totalConnectedSec]);
+    assert.deepEqual(kept(read([10, 20], [15, 25])), [[5000, 15, 25]]);
+    assert.deepEqual(kept(read([0, 0])), [[0, 0, 0]]);
+    // Never the times of an older reading beside a newer count
+    for (const [later, held] of [[null, [undefined, undefined]], [[15, null], [15, undefined]], [[null, 25], [undefined, 25]]] as const) {
+      const ring = read([10, 20], later && [...later]);
+      assert.deepEqual(kept(ring), [[5000, ...held]]);
+      assert.equal("connectedSec" in ring.journal.days(T + 60_000)[0]!.cycles![0]!, held[0] !== undefined);
+    }
+    // What cannot be a number of seconds is not written: the file would not read again
+    assert.deepEqual(kept(read([-1, 1.5])), [[0, undefined, undefined]]);
+
+    const filePath = path.join(tempDir("fengsui-connected-"), "timeseries.json");
+    const store = () => new EncryptedTimeSeriesStore({ filePath, cipher: new StorageCipher("synthetic-history"), compression: gzipTimeSeries });
+    await store().saveSeries(read([10, 20], [15, 25]), T + 5000);
+    const copy = new TimeSeriesRingBuffer();
+    store().restoreSeries(copy, null);
+    assert.deepEqual(kept(copy), [[5000, 15, 25]]);
+  });
+
+  it("never shows a counter that is not cleared where the router says 0 for how long it was connected in the month", () => {
+    const day = new Date(2026, 10, 13, 12).getTime(), december = new Date(2026, 11, 1).getTime(), stop = december + 10 * HOUR, again = december + 14 * DAY + 9 * HOUR;
+    const ring = new TimeSeriesRingBuffer();
+    // Connected all along since noon on 13 November, half a megabyte a second
+    const read = (at: number) => {
+      const since = Math.floor((at - day) / 1000), s = measured(at, BigInt(since) * 500_000n, 0n);
+      s.traffic.monthLastClearDate = "2026-11-13";
+      s.traffic.billingStartDay = 1;
+      rememberTraffic(s.traffic, { ...measuredTraffic(s.traffic)!, monthSeconds: 0, totalSeconds: since });
+      ring.journal.telemetry(s, 5 * 60_000);
+    };
+    for (let at = december - 10 * DAY; at <= stop; at += 5 * 60_000) read(at);
+    for (let at = again; at <= again + HOUR; at += 5 * 60_000) read(at);
+    const data = buildYearReport({ days: ring.journal.days(again + HOUR), hours: [], policy: ring.policy, now: again + HOUR, since: null, current: null });
+    assert.ok(data.traffic!.months[11]!.bytes! > 0);
+    assert.equal(data.traffic!.months[11]!.router, undefined);
+  });
+
+  it("goes on with a file written before those times were kept", () => {
+    const ring = new TimeSeriesRingBuffer(), copy = new TimeSeriesRingBuffer();
+    ring.journal.telemetry(measured(T, 100n, 0n));
+    assert.equal("connectedSec" in ring.journal.days(T)[0]!.cycles![0]!, false);
+    copy.journal.restore(ring.journal.snapshot(T), copy.policy, T);
+    const s = measured(T + 5000, 110n, 0n);
+    rememberTraffic(s.traffic, { ...measuredTraffic(s.traffic)!, monthSeconds: 15, totalSeconds: 25 });
+    copy.journal.telemetry(s);
+    assert.deepEqual(copy.journal.days(T + 5000)[0]!.cycles!.map(c => [c.firstBytes, c.bytes, c.connectedSec, c.totalConnectedSec]), [["100", "110", 15, 25]]);
   });
 
   it("gives a month with days unrecorded the router's own count, whether the router clears seconds or hours from the daemon's midnight", () => {

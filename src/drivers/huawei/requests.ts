@@ -296,6 +296,8 @@ async function collectTelemetry(
     monthDownloadBytes: reported(monthXml, "CurrentMonthDownload", rawTraffic.monthDownloadBytes),
     monthUploadBytes: reported(monthXml, "CurrentMonthUpload", rawTraffic.monthUploadBytes),
     monthTotalBytes: null,
+    monthSeconds: reported(monthXml, "MonthDuration", rawTraffic.monthDurationSec),
+    totalSeconds: reported(trafficXml, "TotalConnectTime", rawTraffic.totalConnectTimeSec),
     todayBytes: reported(monthXml, "CurrentDayUsed", rawTraffic.todayUsedBytes),
     sessionSeconds: reported(trafficXml, "CurrentConnectTime", rawTraffic.sessionConnectTimeSec),
     sessionDownloadBytes: reported(trafficXml, "CurrentDownload", rawTraffic.sessionDownloadBytes),
