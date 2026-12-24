@@ -308,7 +308,8 @@ describe("local network drafts on a phone", () => {
           const result = await send(...request);
           const path = new URL(result.url).pathname;
           if (path === "/api/access-control") {
-            if ((await result.clone().json()).accessControl) window.haveLists = true;
+            // The previous router's lists may still be on their way: only those after the new router's empty answer count
+            if ((await result.clone().json()).accessControl) window.haveLists = window.missingLists;
             else window.missingLists = true;
           }
           if (path === "/api/access-control/refresh") window.listRefreshes++;
@@ -331,6 +332,9 @@ describe("local network drafts on a phone", () => {
       // The lists reach the page by the stream, and the page then asks which devices it must not block. Opened before
       // that, the panel would read the lists itself, as it should, and that read is not what this test is about
       await page.waitUntil("window.haveLists", "the new router's lists reaching the page", 3500);
+      // Nor is the read an open group makes by itself on the page's next one-second tick, whatever it already shows.
+      // A page out of sight has no ticks: held there, any read counted below is one the panel needed to show its lists
+      await page.evaluate("Object.defineProperty(document, 'hidden', { value: true, configurable: true }); true");
       await page.evaluate("[...document.querySelectorAll('#topologyCard button')].find(b => b.textContent.includes('Device access')).click(); true");
       await page.waitUntil(accessShown, "device lists");
       const add = "[...document.querySelectorAll('#controlsDialog [data-section=access] button')].find(b => b.textContent.trim() === 'Add window')";
@@ -342,6 +346,9 @@ describe("local network drafts on a phone", () => {
       assert.ok(choices.includes("02:00:5E:10:00:03"));
       assert.ok(!choices.includes("02:00:5E:10:00:01"));
       assert.equal(await page.evaluate("window.listRefreshes"), 0);
+      // Back in sight, the open group reads its lists by itself, and the count sees it
+      await page.evaluate("delete document.hidden; true");
+      await page.waitUntil("window.listRefreshes === 1", "the open group's own read");
     } finally { await d.close(); }
   });
 
