@@ -805,11 +805,12 @@ describe("written forms: the two forms of all_bands", () => {
     for (const model of ["H165-381", "H155-381", "H168-383", "H138-380", "", null, undefined]) assert.equal(confirmedAllBands(model), null, String(model));
   });
 
-  it("leads with the list on the models it is on record for: those whose page writes it, and the H165", () => {
-    for (const model of ["H155-381", "H153-381", "H158-381", "H165-383", "h165-381", " H165-383 "]) assert.equal(listAllBands(model), true, model);
-    for (const model of ["H168-383", "H138-380", "B535-232", "H1650-383", "", null, undefined]) assert.equal(listAllBands(model), false, String(model));
-    // An H165's 4G bands stay on net-mode: only its form of all_bands is the list
+  it("leads with the list on every identified model but the H168 series, whose one record is the mask", () => {
+    for (const model of ["H155-381", "H153-381", "H158-381", "H165-383", "h165-381", " H165-383 ", "H138-380", "B535-232", "H1650-383"]) assert.equal(listAllBands(model), true, model);
+    for (const model of ["H168-383", "H168-381", " h168-386 ", "", "  ", null, undefined]) assert.equal(listAllBands(model), false, String(model));
+    // Which form leads says nothing about 4G bands: they go on lock-freq only where the model's own page writes them there
     assert.equal(lteOnLockFreq("H165-383"), false);
+    assert.equal(lteOnLockFreq("H138-380"), false);
   });
 
   it("gives the H168-383 and a router with one form on record that one form only", () => {
@@ -1384,10 +1385,12 @@ const ENDPOINTS: Readonly<Record<string, string>> = {
   "/api/monitoring/traffic-statistics": "<response><CurrentConnectTime>3600</CurrentConnectTime></response>",
 };
 
-/** A model nobody confirmed a form on, and none is on record for: the mask leads, the list follows. */
+/** A model nobody confirmed a form on that leads with the mask and follows with the list: a sibling of the H168-383. */
+const MASK_FIRST = "H168-381";
+/** Any other model nobody confirmed a form on: the list leads, the mask follows. */
 const UNCONFIRMED = "H138-380";
 
-function daemon(writes: FamilyWrites, dir = tempDir("fengsui-forms-"), model = UNCONFIRMED, wrap: (inner: typeof fetch) => typeof fetch = (inner) => inner) {
+function daemon(writes: FamilyWrites, dir = tempDir("fengsui-forms-"), model = MASK_FIRST, wrap: (inner: typeof fetch) => typeof fetch = (inner) => inner) {
   const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, firmware: "4.4.0.1(H1600SP1C983)", endpoints: ENDPOINTS, writes });
   const stateStore = new EncryptedStateStore({ filePath: path.join(dir, "state.json"), encryptionKey: "forms_key" });
   stateStore.load();
@@ -1413,14 +1416,14 @@ describe("written forms: through the daemon", () => {
       await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 211 });
       assert.deepEqual(fx.locks(), [strip(buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 211 }, MASK)), strip(buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 211 }, DECIMAL))]);
       const record = fx.core.scheduler.genericWrites.at(-1);
-      assert.deepEqual([record?.action, record?.model, record?.outcome, record?.readback], ["lock_cell", UNCONFIRMED, "applied", "match"]);
+      assert.deepEqual([record?.action, record?.model, record?.outcome, record?.readback], ["lock_cell", MASK_FIRST, "applied", "match"]);
       assert.deepEqual(record?.forms, [
         { endpoint: LOCK_FREQ, form: "mask", result: "refused", code: "-1" },
         { endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null },
       ]);
       assert.match(fx.applied.at(-1)?.summaryEn ?? "", /read back: matches\) \(forms tried: mask refused \(-1\), decimal applied\)$/);
       assert.match(fx.applied.at(-1)?.summaryZh ?? "", /回读一致）（试过的写法：mask 被拒（-1）、decimal 生效）$/);
-      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: UNCONFIRMED, kind: "lock-freq", form: "decimal" }]);
+      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: MASK_FIRST, kind: "lock-freq", form: "decimal" }]);
 
       // The next lock on this model: the list first, and nothing after it
       await fx.core.controls.lockBands({ nrBands: [78, 28] });
@@ -1446,6 +1449,34 @@ describe("written forms: through the daemon", () => {
     } finally {
       await again.stop();
       removeTempDir(fx.dir);
+    }
+  });
+
+  it("leads a model nobody reported on with the list, and follows with the mask where the router reads that alone", async () => {
+    const fx = daemon({ shared: { allBands: "mask" } }, undefined, UNCONFIRMED);
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(fx.locks(), [strip(buildNrBandLockXml([78], DECIMAL)), strip(buildNrBandLockXml([78], MASK))]);
+      const record = fx.core.scheduler.genericWrites.at(-1);
+      assert.deepEqual([record?.model, record?.outcome, record?.readback], [UNCONFIRMED, "applied", "match"]);
+      assert.deepEqual(record?.forms?.map((a) => `${a.form}:${a.result}:${a.code ?? ""}`), ["decimal:refused:-1", "mask:applied:"]);
+      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: UNCONFIRMED, kind: "lock-freq", form: "mask" }]);
+    } finally {
+      await fx.stop();
+      removeTempDir(fx.dir);
+    }
+
+    // Where the router reads the list, that one request is all
+    const list = daemon({ shared: { allBands: "decimal" } }, undefined, UNCONFIRMED);
+    try {
+      assert.ok(await list.core.monitor.identifyDevice());
+      await list.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(list.locks(), [strip(buildNrBandLockXml([78], DECIMAL))]);
+      assert.deepEqual(list.core.scheduler.genericWrites.at(-1)?.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }]);
+    } finally {
+      await list.stop();
+      removeTempDir(list.dir);
     }
   });
 
@@ -1514,7 +1545,7 @@ describe("written forms: through the daemon", () => {
       shared: {},
       modelWrite: (p) => {
         if (p !== LOCK_FREQ) return undefined;
-        fx.core.scheduler.device.setDisabledWrites([{ model: UNCONFIRMED, feature: "bandLock" }]);
+        fx.core.scheduler.device.setDisabledWrites([{ model: MASK_FIRST, feature: "bandLock" }]);
         return "-1";
       },
     });
@@ -1587,7 +1618,7 @@ describe("written forms: through the daemon", () => {
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
       await fx.core.controls.lockBands({ nrBands: [78] });
-      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: UNCONFIRMED, kind: "lock-freq", form: "mask" }]);
+      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: MASK_FIRST, kind: "lock-freq", form: "mask" }]);
       swapped = true;
       await fx.core.monitor.identifyDevice();
       assert.equal(fx.core.scheduler.device.current?.model, "H158-381");
@@ -1595,7 +1626,7 @@ describe("written forms: through the daemon", () => {
       await fx.core.controls.lockBands({ nrBands: [78, 28] });
       assert.deepEqual(fx.core.scheduler.genericWrites.at(-1)?.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }]);
       assert.deepEqual(fx.stateStore.getState().knownWriteForms, [
-        { model: UNCONFIRMED, kind: "lock-freq", form: "mask" },
+        { model: MASK_FIRST, kind: "lock-freq", form: "mask" },
         { model: "H158-381", kind: "lock-freq", form: "decimal" },
       ]);
     } finally {

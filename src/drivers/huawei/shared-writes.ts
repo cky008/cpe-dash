@@ -94,12 +94,15 @@ export function confirmedAllBands(model: string | null | undefined): AllBandsFor
 }
 
 /**
- * The models whose `all_bands` is on record as the decimal list, so that form goes out first: those
- * whose own page writes it (`lteOnLockFreq`), and the H165, after the H165-383 a report confirmed it on
- * (`confirmedAllBands`). An H165's 4G bands stay on `net/net-mode`, as that H165-383's did.
+ * The models whose lock leads with the decimal list: every identified one but the H168 series. The list
+ * is what every record of another model shows (the pages of `lteOnLockFreq`, the H165-383 of
+ * `confirmedAllBands`), the mask is on record for the H168-383 alone, so its siblings lead with the mask.
+ * Either way the other form follows and the lock read back decides. A model that was not identified
+ * leads with the mask, as before. The 4G bands of a model outside `lteOnLockFreq` stay on `net/net-mode`.
  */
 export function listAllBands(model: string | null | undefined): boolean {
-  return lteOnLockFreq(model) || /^H165-\d{3}/i.test((model ?? "").trim());
+  const name = (model ?? "").trim();
+  return name !== "" && !/^H168-/i.test(name);
 }
 
 /** The name the lock on `net/lock-freq` goes by where FengSui remembers which written form a model takes. */

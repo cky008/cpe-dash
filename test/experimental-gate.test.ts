@@ -32,8 +32,10 @@ import { mockConnection } from "./helpers/connection.ts";
  */
 
 const MODEL = "B535-232";
-/** A model nobody confirmed a written form of `all_bands` on: the mask goes out first, then the list. The H165-383 gets the list alone (#71). */
+/** A model nobody confirmed a written form of `all_bands` on: the list goes out first, then the mask. The H165-383 gets the list alone (#71). */
 const UNCONFIRMED = "H138-380";
+/** A sibling of the H168-383, which nobody confirmed a form on either: the mask goes out first, then the list. */
+const MASK_FIRST = "H168-381";
 /** B1/B3/B7/B8/B20/B32 and B66, a band the H168-383 does not have. */
 const ADVERTISED_MASK = "200000000800800C5";
 const ENDPOINTS: Readonly<Record<string, string>> = {
@@ -3335,7 +3337,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
   });
 
   /** The written forms a refused lock on lock-freq goes out in: the confirmed one alone on the H165-383, both on a model nobody confirmed one on. */
-  const FORMS = [["H165-383", ["decimal"]], [UNCONFIRMED, ["mask", "decimal"]]] as const;
+  const FORMS = [["H165-383", ["decimal"]], [UNCONFIRMED, ["decimal", "mask"]]] as const;
 
   for (const [model, forms] of FORMS) it(`puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none (${model})`, async () => {
     const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } }, undefined, model);
@@ -3487,7 +3489,8 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
 
   for (const [model, form, allBands] of [
     ["H165-383", "as the list the router reads it back in", "78"],
-    [UNCONFIRMED, "in its own hexadecimal form, whatever form the router reads it back in", "20000000000000000000"],
+    [UNCONFIRMED, "as the list it leads with", "78"],
+    [MASK_FIRST, "in its own hexadecimal form, whatever form the router reads it back in", "20000000000000000000"],
   ] as const) it(`writes a kept 5G band lock back ${form} (${model})`, async () => {
     const { cpe, fx } = await h165({}, undefined, model);
     try {
@@ -5137,7 +5140,8 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
 
   for (const [model, form, allBands] of [
     ["H165-383", "the decimal list a report confirmed (#71)", "78"],
-    [UNCONFIRMED, "a hexadecimal mask, as nobody confirmed a form on it", "20000000000000000000"],
+    [UNCONFIRMED, "the decimal list first, as every model but the H168 series", "78"],
+    [MASK_FIRST, "a hexadecimal mask first, as its sibling's one record is the mask", "20000000000000000000"],
   ] as const) it(`writes all_bands on the ${model} as ${form}`, async () => {
     const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, firmware: "4.4.0.1(H1600SP1C983)", endpoints: ENDPOINTS, writes: { shared: {} } });
     const fx = fixture({ fetchImpl: cpe.fetchImpl, password: cpe.password });
