@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
 import { type FengSuiCore, createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
+import { DeviceAccess } from "../src/device-access.ts";
 import { StorageCipher } from "../src/encrypted-file.ts";
+import { VERIFIED_FEATURES } from "../src/firmware.ts";
 import { AccessControlMcpTools } from "../src/mcp-access-tools.ts";
 import { FengSuiMcpServer, type JsonRpcSuccessResponse } from "../src/mcp-server.ts";
 import { ContactBook } from "../src/sms/contacts.ts";
@@ -366,13 +368,15 @@ describe("MCP and the write gate", () => {
   });
 
   it("says an unlock waits for the identification when the band lock is off and the cell lock is not known yet", async () => {
-    // H165-383: its band lock is on record as verified (#71), its cell lock goes by what identification shows
+    // An H165-383 whose band lock alone is on record as verified: its cell lock goes by what identification shows
     const cpe = createCpeFamily({ login: "scram", tokenFlow: "token", model: "H165-383", endpoints: LTE_ROUTER });
     const fresh = mcpFixture(cpe);
     try {
       await fresh.core.monitor.refreshTelemetry();
-      const device = fresh.core.scheduler.device;
-      assert.equal(device.current?.model, "H165-383");
+      assert.equal(fresh.core.scheduler.device.current?.model, "H165-383");
+      const device = new DeviceAccess({ family: "huawei", verifiedFeatures: VERIFIED_FEATURES.filter((entry) => entry.feature !== "cellLock") });
+      device.see("H165-383", null);
+      Object.defineProperty(fresh.core.scheduler, "device", { value: device });
       device.setDisabledWrites([{ model: "H165-383", feature: "bandLock" }]);
       assert.deepEqual([device.writeAccess("bandLock"), device.writeAccess("cellLock")], ["disabled", "unknown"]);
       assert.ok(!(await fresh.tools()).includes("unlock_rf_locks"));

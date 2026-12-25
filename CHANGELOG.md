@@ -4,6 +4,15 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Changed
+- **Reports now confirm 26 features on the Huawei H165-383 (#71).** A retest of FengSui 1.13.0 on firmware 4.4.0.1(H1600SP1C983) confirmed the 4G and 5G cell locks, both Wi-Fi 7 switches, IP reservations and domain filters (one rule, kept off). It also confirmed the 5G band lock and the DMZ, which belong to features already counted. Changing any of these no longer says that it was never checked on a real router. The firewall still does: its WAN ping could be switched, but the router refused to turn the firewall itself off (`100002`), so the firewall stays an experimental write. SIP ALG was not tested because the tester's connection is IPv6 only, and no external antenna was connected.
+- **An H165-383's 5G band locks and cell locks go out in the decimal form only (#71).** 1.13.0 tried two written forms of the bands in turn. The report showed that this router takes the decimal list and refuses the hexadecimal mask with `-1`, so FengSui no longer sends it the mask. An error code still does not settle a lock: FengSui reads the lock back for a few seconds first, because on a 4G cell lock this router answered `-1` and applied the lock all the same. Models for which no report has confirmed a form still get both forms in turn, going by what the router reads back, but the decimal list now goes first on every Huawei model except the H168 series: every record of a model other than the H168-383 shows the list. 4G band locks on the H165-383 are sent as before. The H168-383 is sent exactly what it was.
+- The H165-383 retest kit no longer asks for anything that has to be tested (#71). The confirmed steps are kept for reference, and what is left is optional: SIP ALG, an external antenna and the UPnP port list.
+
+### Fixed
+- **FengSui settings → Device listed only the ten latest write results (#71).** After more than ten writes, the earliest could not be seen in the console, though the device report always had them. The list now shows every result FengSui keeps: the latest 20, plus the latest one of each feature.
+- **Locking 5G bands on an H165-383 no longer says that it was never checked on a real router (#71).** The confirmation added that sentence to every 5G band lock on the Huawei models other than the H168-383. It now goes by whether a report confirmed band locking on your model.
+
 ## [1.13.0] — 2026-12-24
 
 ### Changed

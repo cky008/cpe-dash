@@ -89,7 +89,7 @@ export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "simCard", access: "read", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "networkMode", access: "write", issue: 45 },
   { family: "zte-zwrt", model: "MC8512", softwareVersion: "BD_FLYMODEMCNMC8512V1.0.0B04", feature: "dataLimit", access: "write", issue: 45 },
-  // H165-383 report #71: the lock and unlock were LTE only.
+  // H165-383 report #71: the lock and unlock were LTE only (its 5G bands were locked on FengSui 1.13.0, below)
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "telemetry", access: "read", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "neighbors", access: "read", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "topology", access: "read", issue: 71 },
@@ -105,15 +105,22 @@ export const VERIFIED_FEATURES: ReadonlyArray<VerifiedFeature> = [
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "mobileData", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "networkMode", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "roaming", access: "write", issue: 71 },
-  // Its retest on FengSui 1.12.0 (2026-12-23): of the security switches only UPnP was switched, and the antenna only between automatic and internal
+  // Its retest on FengSui 1.12.0 (2026-12-23): of the security switches only UPnP was switched (the DMZ came with 1.13.0), and the antenna only between automatic and internal
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "routerLog", access: "read", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "deviceNickname", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "firewallMacFilter", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "accessControl", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "ipFilter", access: "write", issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "portForward", access: "write", issue: 71 },
-  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "securitySwitches", access: "write", switches: ["upnp"], issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "securitySwitches", access: "write", switches: ["upnp", "dmz"], issue: 71 },
   { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "antenna", access: "write", issue: 71 },
+  // Its retest on FengSui 1.13.0 (2026-12-25): a 5G band lock (`bandLock` above), a 5G and a 4G cell lock, both Wi-Fi 7 switches, one IP
+  // reservation, one domain rule kept off, and the DMZ (above). The firewall is not here: its WAN ping block took, but the router
+  // refused to turn the firewall itself off (`100002`). The locks took with `all_bands` as a decimal list (`confirmedAllBands`)
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "cellLock", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "wifi", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "dhcpReservation", access: "write", issue: 71 },
+  { family: "huawei", model: "H165-383", softwareVersion: "4.4.0.1(H1600SP1C983)", feature: "domainFilter", access: "write", issue: 71 },
 ];
 
 /** The security switches these entries of one model confirm between them: an entry that names none confirms all three. */

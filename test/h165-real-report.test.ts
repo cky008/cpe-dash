@@ -162,7 +162,8 @@ const WHY = {
 
 describe("the issue 71 tools on reports this version makes", () => {
   it("find each new write in the export after it, read back as written, and nothing that was written", async () => {
-    const cpe = h165();
+    // It has no DMZ, which one of the writes no report confirmed as a whole needs
+    const cpe = h165((p) => (p === "/api/security/dmz" ? { cpeError: "100002" } : undefined));
     await withH165(cpe, async (fx) => {
       await fx.identified();
       const before = await fx.exportReport();
@@ -201,7 +202,7 @@ describe("the issue 71 tools on reports this version makes", () => {
       assert.ok(access?.features && access.writeReasons);
       for (const [feature, state] of Object.entries(summary.writeAccess)) assert.equal(state, access.features[feature as WriteFeature], feature);
       for (const check of after.report.checks) if (check.access === "read") assert.equal(summary.reads[check.feature], check.result, check.feature);
-      assert.deepEqual([summary.whyUnavailable.cellLock, summary.whyUnavailable.wifi, summary.whyUnavailable.apn], [WHY.unsupported[0], WHY.disabled[0], WHY.not_implemented[0]]);
+      assert.deepEqual([summary.whyUnavailable.securitySwitches, summary.whyUnavailable.wifi, summary.whyUnavailable.apn], [WHY.unsupported[0], WHY.disabled[0], WHY.not_implemented[0]]);
       assert.deepEqual(Object.keys(summary.whyUnavailable).toSorted(), WRITE_FEATURES.filter((feature) => access.writeReasons?.[feature] !== "open").toSorted());
       for (const out of [en, zh]) assert.doesNotMatch(out, PRIVATE);
       assert.equal((await retest(before.file)).summary.routerReview.ipFilter, "baseline needed");
@@ -211,7 +212,7 @@ describe("the issue 71 tools on reports this version makes", () => {
   it("say why a write did not read back as written and which code the router gave, and tell a router that lacks a write from one that was not read enough", async () => {
     let saved = false;
     const cpe = h165((p, method) => {
-      if (p === "/api/dhcp/static-addr-info") return { httpStatus: 500 };
+      if (p === "/api/security/dmz") return { httpStatus: 500 };
       if (p === "/api/security/lan-ip-filter" && method === "POST") return { cpeError: "9003" };
       if (p === "/api/security/sip" && method === "POST") return { body: "<response>OK</response>" };
       if (p === "/api/security/url-filter" && method === "POST") saved = true;
@@ -235,7 +236,7 @@ describe("the issue 71 tools on reports this version makes", () => {
         { action: "set_sip_alg", result: "mismatch", reason: "differs" },
       ]);
       for (const feature of ["ipFilter", "domainFilter", "sipAlg"]) assert.equal(summary.routerReview[feature], "inspect all results", feature);
-      assert.deepEqual([summary.writeAccess.dhcpReservation, summary.whyUnavailable.dhcpReservation], ["unsupported", WHY.insufficient[0]]);
+      assert.deepEqual([summary.writeAccess.securitySwitches, summary.whyUnavailable.securitySwitches], ["unsupported", WHY.insufficient[0]]);
       assert.match(zh, /"错误码": "9003"/);
       for (const out of [en, zh]) assert.doesNotMatch(out, PRIVATE);
     });

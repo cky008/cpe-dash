@@ -733,7 +733,7 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
    * The confirm dialog of an experimental write, on any model: its own text, then that it was never checked
    * on a real router, unless someone verified it on this model (an unlock: either lock).
    */
-  // `untested`: part of a write a report verified that the report did not cover (a 5G band lock where only 4G was tested)
+  // `untested`: part of a write a report verified that the report did not cover (one of the security switches)
   const confirmExperimental = (features: ReadonlyArray<WriteFeature>, options: Parameters<AppContext["confirm"]>[0], untested = false): Promise<boolean> =>
     ctx.confirm(untested || unconfirmedWrite(ctx.store.state.scheduler, features) ? { ...options, body: [...options.body, ctx.t("ctl.experimental_note")] } : options);
 
@@ -808,11 +808,9 @@ export function mountControls(ctx: AppContext): { open(target?: RouterTarget): v
         value === undefined ? "" : value === "all" ? ctx.t("ctl.all_bands", { rat }) : value.map((b) => bandLabel(rat, b)).join("+");
       const summary = [describe("LTE", lte), describe("NR", nr)].filter(Boolean).join(" · ");
       const body: BandLockRequest = { ...(lte !== undefined ? { lteBands: lte } : {}), ...(nr !== undefined ? { nrBands: nr } : {}) };
-      // No report covers a 5G band lock on another HiLink model yet
       void lockCurrent(applyBtn).then((same) => (same ? confirmExperimental(
         ["bandLock"],
-        { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...rollbackNotes()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" },
-        nr !== undefined
+        { title: ctx.t("ctl.lock_bands_title"), body: [ctx.t("ctl.lock_bands_body", { summary }), ...rollbackNotes()], confirmLabel: ctx.t("ctl.apply_bands"), tone: "warning" }
       ) : false)).then((ok) => {
         if (!ok) return;
         runBusy(applyBtn, async () => {

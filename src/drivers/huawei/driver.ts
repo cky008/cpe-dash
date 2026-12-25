@@ -124,6 +124,8 @@ import {
   checkedSecuritySwitches,
   hilinkLockBands,
   LOCK_FREQ_WRITE,
+  confirmedAllBands,
+  listAllBands,
   lockFreqForms,
   type ListReview,
   type LockFreqGuard,
@@ -378,12 +380,14 @@ export class HilinkRouterSession implements RouterSession {
 
   /**
    * The band checks of a lock on another model, and the written forms of `all_bands` its lock goes
-   * through (`lockFreqForms`): the form that took on this model before first, else the one on record
-   * for it. The form that takes is remembered for the model. In a rollback the lock from before is
-   * the one that cut the connection, so it is never written back (`keepAsLeft`).
+   * through (`lockFreqForms`): the one a report confirmed on this model alone, else the form that took
+   * on this model before first, else the one on record for it. The form that takes is remembered for
+   * the model. In a rollback the lock from before is the one that cut the connection, so it is never
+   * written back (`keepAsLeft`).
    */
   #hilinkBands(write: WriteContext): LockBandCheck {
-    const forms = lockFreqForms(this.#lteOnLockFreq, write.forms?.known(LOCK_FREQ_WRITE) ?? null);
+    const model = this.#ctx.device.current?.model;
+    const forms = lockFreqForms(listAllBands(model), write.forms?.known(LOCK_FREQ_WRITE) ?? null, confirmedAllBands(model));
     return hilinkLockBands(write.lteBands, forms[0] === "decimal" ? "decimal" : undefined, {
       forms,
       onForm: (form) => write.forms?.took(LOCK_FREQ_WRITE, form),
@@ -958,7 +962,7 @@ export class HilinkRouterSession implements RouterSession {
     let pending: PersistedLockState | undefined;
     let pendingMask = false;
     try {
-      // The LTE bands first: on the H165-383 that net-mode request is the one checked on it, lock-freq's is not.
+      // The LTE bands first, as the H165-383 was checked with them (#71: net-mode for 4G bands, lock-freq for 5G ones).
       // Not where the band lock is closed (no net-mode to write, or its owner turned it off); and when that
       // write fails, lock-freq is still unlocked: a manual unlock records it as a mismatch and the state gives
       // the LTE bands read after it (the error is reported only when they cannot be read); a rollback fails

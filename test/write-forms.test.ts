@@ -5,7 +5,7 @@ import { createFengSuiCore, stopFengSuiCore } from "../src/core.ts";
 import { DeviceAccess, type WriteCheck, formAttemptsText, isKnownWriteForm, isWriteResultRecord, mergeWriteChecks, newWriteCheck, noteFormAttempt, withKnownForm, MAX_FORM_ATTEMPTS, MAX_KNOWN_FORMS } from "../src/device-access.ts";
 import { buildDeviceReport } from "../src/device-profile.ts";
 import { type AllBandsForm, H168_383_LOCK_BANDS, buildLteCellLockXml, buildNrBandLockXml, buildNrCellLockXml, buildUnlockAllLocksXml, inAllBandsForm, lockBandForms } from "../src/drivers/huawei/band-lock.ts";
-import { checkedCellLock, checkedLockFreqBands, checkedLockFreqCell, checkedNrBandLock, frequencyAfter, hilinkLockBands, ignoredFrequency, lockFreqForms } from "../src/drivers/huawei/shared-writes.ts";
+import { checkedCellLock, checkedLockFreqBands, checkedLockFreqCell, checkedNrBandLock, confirmedAllBands, frequencyAfter, hilinkLockBands, ignoredFrequency, listAllBands, lockFreqForms, lteOnLockFreq } from "../src/drivers/huawei/shared-writes.ts";
 import { DriverRouterSession } from "../src/drivers/adapter.ts";
 import { CounterRates } from "../src/drivers/snapshot.ts";
 import type { DriverSession } from "../src/drivers/types.ts";
@@ -795,6 +795,24 @@ describe("written forms: the two forms of all_bands", () => {
     assert.deepEqual(lockFreqForms(false, "something else"), ["mask", "decimal"]);
   });
 
+  it("sends the form a report confirmed on the model alone, whatever was remembered or is on record", () => {
+    assert.deepEqual(lockFreqForms(true, null, "decimal"), ["decimal"]);
+    assert.deepEqual(lockFreqForms(false, "mask", "decimal"), ["decimal"]);
+    assert.deepEqual(lockFreqForms(true, "decimal", null), ["decimal", "mask"]);
+    // The H165-383 of #71: the list, on that model alone
+    assert.equal(confirmedAllBands("H165-383"), "decimal");
+    assert.equal(confirmedAllBands(" h165-383 "), "decimal");
+    for (const model of ["H165-381", "H155-381", "H168-383", "H138-380", "", null, undefined]) assert.equal(confirmedAllBands(model), null, String(model));
+  });
+
+  it("leads with the list on every identified model but the H168 series, whose one record is the mask", () => {
+    for (const model of ["H155-381", "H153-381", "H158-381", "H165-383", "h165-381", " H165-383 ", "H138-380", "B535-232", "H1650-383"]) assert.equal(listAllBands(model), true, model);
+    for (const model of ["H168-383", "H168-381", " h168-386 ", "", "  ", null, undefined]) assert.equal(listAllBands(model), false, String(model));
+    // Which form leads says nothing about 4G bands: they go on lock-freq only where the model's own page writes them there
+    assert.equal(lteOnLockFreq("H165-383"), false);
+    assert.equal(lteOnLockFreq("H138-380"), false);
+  });
+
   it("gives the H168-383 and a router with one form on record that one form only", () => {
     assert.deepEqual(lockBandForms(H168_383_LOCK_BANDS), ["mask"]);
     assert.deepEqual(lockBandForms(MASK), ["mask"]);
@@ -1061,6 +1079,153 @@ describe("written forms: a lock no form of which the router took", () => {
   });
 });
 
+/** The band checks of the H165-383: the list a report confirmed on it, alone (`remembered`: what an earlier version noted). */
+function confirmedForm(remembered: string | null = null) {
+  const took: AllBandsForm[] = [];
+  const forms = lockFreqForms(listAllBands("H165-383"), remembered, confirmedAllBands("H165-383"));
+  return { bands: hilinkLockBands(ADVERTISED, "decimal", { forms, onForm: (form) => took.push(form) }), took };
+}
+
+/** `fetch` of a router that answers every lock with `-1` and holds it all the same, `stale` reads later. */
+const refusedYetHeld = (stale: number) => (inner: typeof fetch): typeof fetch => {
+  let before: string | null = null;
+  let left = 0;
+  return async (input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    const res = await inner(input, init);
+    if (!url.endsWith(LOCK_FREQ)) return res;
+    const answer = (body: string): Response => new Response(body, { status: res.status, headers: res.headers });
+    if (init?.method === "POST") {
+      left = stale;
+      return answer("<error><code>-1</code><message></message></error>");
+    }
+    const body = await res.text();
+    before ??= body;
+    if (left === 0) return answer(body);
+    left -= 1;
+    return answer(before);
+  };
+};
+
+describe("written forms: a lock in the one form a report confirmed (the H165-383 of #71)", () => {
+  it("sends the list once, reads it back, and names the form in the write's check", async () => {
+    const { cpe, session, posts } = router({ shared: { allBands: "decimal" } });
+    // An earlier version may have noted the mask for this model: it is not sent
+    const { bands, took } = confirmedForm("mask");
+    const check = newWriteCheck();
+    const { inside } = await session((s) => checkedNrBandLock(s, check, [78, 28], bands));
+    assert.deepEqual(inside, ["GET /api/net/lock-freq", "POST /api/net/lock-freq", "GET /api/net/lock-freq"]);
+    assert.deepEqual(posts(), [strip(buildNrBandLockXml([78, 28], DECIMAL))]);
+    assert.deepEqual(check, { endpoints: [LOCK_FREQ], readback: "match", reason: null, forms: [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }] });
+    assert.deepEqual(took, ["decimal"]);
+    assert.deepEqual(cpe.settings.lockFreq.nr, { mode: 3, entries: [{ band: 28 }, { band: 78 }] });
+
+    const cell = newWriteCheck();
+    await session((s) => checkedCellLock(s, cell, { rat: "NR", band: 78, arfcn: 650000, pci: 211 }, confirmedForm().bands));
+    assert.deepEqual(posts().slice(1), [strip(buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 211 }, DECIMAL))]);
+    assert.deepEqual(cell.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }]);
+    assert.equal(cell.readback, "match");
+  });
+
+  it("takes a 4G cell lock the router answered with -1 and held a few seconds later, and keeps the code", async () => {
+    // What that H165-383 did: -1 to the request, the lock in place two reads later
+    const { cpe, session, posts } = router({ shared: { allBands: "decimal" } }, {}, refusedYetHeld(2));
+    const { bands, took } = confirmedForm();
+    const check = newWriteCheck();
+    radio.waits.length = 0;
+    const { value: state, inside } = await session((s) => checkedCellLock(s, check, { rat: "LTE", band: 3, arfcn: 1850, pci: 142 }, bands));
+    const read = "GET /api/net/lock-freq";
+    assert.deepEqual(inside, [read, "POST /api/net/lock-freq", read, read, read]);
+    assert.deepEqual(radio.waits, [4000, 4000]);
+    // The list alone: no mask, and no second request naming an idle 5G side
+    assert.deepEqual(posts(), [strip(buildLteCellLockXml({ band: 3, earfcn: 1850, pci: 142 }, DECIMAL))]);
+    assert.deepEqual(check.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: "-1" }]);
+    assert.equal(check.readback, "match");
+    assert.deepEqual(took, ["decimal"]);
+    assert.deepEqual([state.mode, state.cellLock?.band, state.cellLock?.arfcn, state.cellLock?.pci], ["cell_lock", 3, 1850, 142]);
+    assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 2, entries: [{ band: 3, freq: 1850, pci: 142 }] });
+  });
+
+  it("fails with the router's code once the lock still reads as before, and sends no other form", async () => {
+    const { cpe, session, posts } = router({ shared: {}, errors: { [LOCK_FREQ]: "-1" } });
+    const { bands, took } = confirmedForm();
+    const check = newWriteCheck();
+    radio.waits.length = 0;
+    const sent = cpe.stats.requests.length;
+    await assert.rejects(
+      session((s) => checkedCellLock(s, check, { rat: "LTE", band: 3, arfcn: 1850, pci: 142 }, bands)),
+      (err) => err instanceof CpeApiError && err.code === "-1" && /forms tried: decimal \(-1\); the setting reads as it did before/.test(err.message)
+    );
+    assert.equal(posts().length, 1, "the list once: no mask, no write-back of a lock that never changed");
+    // Read four times, 4 s apart, before it counts as refused
+    assert.equal(cpe.stats.requests.slice(sent).filter((r) => r.method === "GET" && r.path === LOCK_FREQ).length, 5);
+    assert.deepEqual(radio.waits, [4000, 4000, 4000]);
+    assert.deepEqual(check.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "refused", code: "-1" }]);
+    assert.deepEqual(took, []);
+    assert.equal(cpe.settings.lockFreq.lte.mode, 0);
+  });
+
+  it("calls a lock the router answered and ignored a mismatch, after the same wait", async () => {
+    const { session, posts } = router({ shared: {}, ignore: true });
+    const check = newWriteCheck();
+    await session((s) => checkedNrBandLock(s, check, [78], confirmedForm().bands));
+    assert.equal(posts().length, 1);
+    assert.deepEqual([check.readback, check.reason], ["mismatch", "differs"]);
+    assert.deepEqual(check.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "no_effect", code: null }]);
+  });
+
+  it("sends the unlock as before: it names no band, so no form", async () => {
+    const { cpe, session, posts } = router({ shared: { allBands: "decimal" } });
+    const { bands, took } = confirmedForm();
+    await session((s) => checkedNrBandLock(s, newWriteCheck(), [78], bands));
+    const off = newWriteCheck();
+    await session((s) => checkedNrBandLock(s, off, "all", bands));
+    assert.deepEqual(posts().slice(1), [strip(buildUnlockAllLocksXml())]);
+    assert.deepEqual(off, { endpoints: [LOCK_FREQ], readback: "match", reason: null });
+    assert.deepEqual(took, ["decimal"]);
+    assert.equal(cpe.settings.lockFreq.nr?.mode, 0);
+  });
+
+  it("writes both sides in the list where one is locked to bands, and a side written back or released as before", async () => {
+    const { cpe, session, posts } = router({ shared: { allBands: "decimal" } });
+    const { bands, took } = confirmedForm();
+    const lock = newWriteCheck();
+    await session((s) => checkedLockFreqBands(s, lock, { nr: [78] }, bands));
+    assert.match(posts()[0] ?? "", /<nr_info><lock_mode>3<\/lock_mode>.*<all_bands>78<\/all_bands><\/nr_info>/);
+    assert.deepEqual(lock.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }]);
+    // The band lock written back as read, then taken off: neither names a band in a form
+    for (const target of ["cells", "all"] as const) {
+      const check = newWriteCheck();
+      const { inside } = await session((s) => checkedLockFreqBands(s, check, { nr: target }, bands));
+      assert.deepEqual(inside, ["GET /api/net/lock-freq", "POST /api/net/lock-freq", "GET /api/net/lock-freq"], target);
+      assert.deepEqual(check, { endpoints: [LOCK_FREQ], readback: "match", reason: null }, target);
+    }
+    assert.deepEqual(took, ["decimal"]);
+    assert.equal(cpe.settings.lockFreq.nr?.mode, 0);
+  });
+
+  it("ends a release the router refused at its answer, without the wait a lock gets", async () => {
+    let refusing = false;
+    const { cpe, session, posts } = router({ shared: { allBands: "decimal" } }, {}, (inner) => async (input, init) => {
+      const url = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+      if (!refusing || init?.method !== "POST" || !url.endsWith(LOCK_FREQ)) return inner(input, init);
+      return new Response("<error><code>-1</code><message></message></error>", { headers: { "content-type": "text/xml" } });
+    });
+    const { bands } = confirmedForm();
+    await session((s) => checkedLockFreqBands(s, newWriteCheck(), { nr: [78] }, bands));
+    refusing = true;
+    radio.waits.length = 0;
+    const check = newWriteCheck();
+    const sent = cpe.stats.requests.length;
+    await assert.rejects(session((s) => checkedLockFreqBands(s, check, { nr: "all" }, bands)), (err) => err instanceof CpeApiError && err.code === "-1");
+    assert.equal(posts().length, 1, "the refused release never reached the router's settings");
+    assert.equal(cpe.stats.requests.slice(sent).filter((r) => r.method === "GET" && r.path === LOCK_FREQ).length, 1, "the read before it alone");
+    assert.deepEqual(radio.waits, []);
+    assert.equal(check.forms, undefined);
+    assert.equal(cpe.settings.lockFreq.nr?.mode, 3);
+  });
+});
+
 /** `fetch` with the answers to `GET net/lock-freq` changed once a lock was written (`edit`: the body, or an answer of its own). */
 const afterWrite = (edit: (body: string) => string) => (inner: typeof fetch): typeof fetch => {
   let written = false;
@@ -1220,7 +1385,12 @@ const ENDPOINTS: Readonly<Record<string, string>> = {
   "/api/monitoring/traffic-statistics": "<response><CurrentConnectTime>3600</CurrentConnectTime></response>",
 };
 
-function daemon(writes: FamilyWrites, dir = tempDir("fengsui-forms-"), model = "H165-383", wrap: (inner: typeof fetch) => typeof fetch = (inner) => inner) {
+/** A model nobody confirmed a form on that leads with the mask and follows with the list: a sibling of the H168-383. */
+const MASK_FIRST = "H168-381";
+/** Any other model nobody confirmed a form on: the list leads, the mask follows. */
+const UNCONFIRMED = "H138-380";
+
+function daemon(writes: FamilyWrites, dir = tempDir("fengsui-forms-"), model = MASK_FIRST, wrap: (inner: typeof fetch) => typeof fetch = (inner) => inner) {
   const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, firmware: "4.4.0.1(H1600SP1C983)", endpoints: ENDPOINTS, writes });
   const stateStore = new EncryptedStateStore({ filePath: path.join(dir, "state.json"), encryptionKey: "forms_key" });
   stateStore.load();
@@ -1246,14 +1416,14 @@ describe("written forms: through the daemon", () => {
       await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 211 });
       assert.deepEqual(fx.locks(), [strip(buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 211 }, MASK)), strip(buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 211 }, DECIMAL))]);
       const record = fx.core.scheduler.genericWrites.at(-1);
-      assert.deepEqual([record?.action, record?.model, record?.outcome, record?.readback], ["lock_cell", "H165-383", "applied", "match"]);
+      assert.deepEqual([record?.action, record?.model, record?.outcome, record?.readback], ["lock_cell", MASK_FIRST, "applied", "match"]);
       assert.deepEqual(record?.forms, [
         { endpoint: LOCK_FREQ, form: "mask", result: "refused", code: "-1" },
         { endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null },
       ]);
       assert.match(fx.applied.at(-1)?.summaryEn ?? "", /read back: matches\) \(forms tried: mask refused \(-1\), decimal applied\)$/);
       assert.match(fx.applied.at(-1)?.summaryZh ?? "", /回读一致）（试过的写法：mask 被拒（-1）、decimal 生效）$/);
-      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: "H165-383", kind: "lock-freq", form: "decimal" }]);
+      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: MASK_FIRST, kind: "lock-freq", form: "decimal" }]);
 
       // The next lock on this model: the list first, and nothing after it
       await fx.core.controls.lockBands({ nrBands: [78, 28] });
@@ -1279,6 +1449,34 @@ describe("written forms: through the daemon", () => {
     } finally {
       await again.stop();
       removeTempDir(fx.dir);
+    }
+  });
+
+  it("leads a model nobody reported on with the list, and follows with the mask where the router reads that alone", async () => {
+    const fx = daemon({ shared: { allBands: "mask" } }, undefined, UNCONFIRMED);
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      await fx.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(fx.locks(), [strip(buildNrBandLockXml([78], DECIMAL)), strip(buildNrBandLockXml([78], MASK))]);
+      const record = fx.core.scheduler.genericWrites.at(-1);
+      assert.deepEqual([record?.model, record?.outcome, record?.readback], [UNCONFIRMED, "applied", "match"]);
+      assert.deepEqual(record?.forms?.map((a) => `${a.form}:${a.result}:${a.code ?? ""}`), ["decimal:refused:-1", "mask:applied:"]);
+      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: UNCONFIRMED, kind: "lock-freq", form: "mask" }]);
+    } finally {
+      await fx.stop();
+      removeTempDir(fx.dir);
+    }
+
+    // Where the router reads the list, that one request is all
+    const list = daemon({ shared: { allBands: "decimal" } }, undefined, UNCONFIRMED);
+    try {
+      assert.ok(await list.core.monitor.identifyDevice());
+      await list.core.controls.lockBands({ nrBands: [78] });
+      assert.deepEqual(list.locks(), [strip(buildNrBandLockXml([78], DECIMAL))]);
+      assert.deepEqual(list.core.scheduler.genericWrites.at(-1)?.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }]);
+    } finally {
+      await list.stop();
+      removeTempDir(list.dir);
     }
   });
 
@@ -1347,7 +1545,7 @@ describe("written forms: through the daemon", () => {
       shared: {},
       modelWrite: (p) => {
         if (p !== LOCK_FREQ) return undefined;
-        fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "bandLock" }]);
+        fx.core.scheduler.device.setDisabledWrites([{ model: MASK_FIRST, feature: "bandLock" }]);
         return "-1";
       },
     });
@@ -1420,7 +1618,7 @@ describe("written forms: through the daemon", () => {
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
       await fx.core.controls.lockBands({ nrBands: [78] });
-      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: "H165-383", kind: "lock-freq", form: "mask" }]);
+      assert.deepEqual(fx.stateStore.getState().knownWriteForms, [{ model: MASK_FIRST, kind: "lock-freq", form: "mask" }]);
       swapped = true;
       await fx.core.monitor.identifyDevice();
       assert.equal(fx.core.scheduler.device.current?.model, "H158-381");
@@ -1428,9 +1626,45 @@ describe("written forms: through the daemon", () => {
       await fx.core.controls.lockBands({ nrBands: [78, 28] });
       assert.deepEqual(fx.core.scheduler.genericWrites.at(-1)?.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }]);
       assert.deepEqual(fx.stateStore.getState().knownWriteForms, [
-        { model: "H165-383", kind: "lock-freq", form: "mask" },
+        { model: MASK_FIRST, kind: "lock-freq", form: "mask" },
         { model: "H158-381", kind: "lock-freq", form: "decimal" },
       ]);
+    } finally {
+      await fx.stop();
+      removeTempDir(fx.dir);
+    }
+  });
+
+  it("locks an H165-383 in the list alone, even where an earlier version noted the mask for it", async () => {
+    const fx = daemon({ shared: { allBands: "decimal" } }, undefined, "H165-383");
+    fx.stateStore.update({ knownWriteForms: [{ model: "H165-383", kind: "lock-freq", form: "mask" }] });
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      await fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 211 });
+      assert.deepEqual(fx.locks(), [strip(buildNrCellLockXml({ band: 78, nrArfcn: 650000, pci: 211 }, DECIMAL))]);
+      const record = fx.core.scheduler.genericWrites.at(-1);
+      assert.deepEqual([record?.action, record?.model, record?.outcome, record?.readback], ["lock_cell", "H165-383", "applied", "match"]);
+      assert.deepEqual(record?.forms, [{ endpoint: LOCK_FREQ, form: "decimal", result: "applied", code: null }]);
+      assert.match(fx.applied.at(-1)?.summaryEn ?? "", /read back: matches\) \(forms tried: decimal applied\)$/);
+      await fx.core.controls.unlockAllLocks();
+      await fx.core.controls.lockBands({ nrBands: [78, 28] });
+      assert.equal(fx.locks().at(-1), strip(buildNrBandLockXml([78, 28], DECIMAL)));
+      assert.equal(fx.locks().some((xml) => xml.includes(`<all_bands>${bandsToHexMask([78, 28])}</all_bands>`)), false, "the mask never went out");
+    } finally {
+      await fx.stop();
+      removeTempDir(fx.dir);
+    }
+  });
+
+  it("fails an H165-383's lock the router refused with its code after the list alone", async () => {
+    const fx = daemon({ shared: {}, errors: { [LOCK_FREQ]: "-1" } }, undefined, "H165-383");
+    try {
+      assert.ok(await fx.core.monitor.identifyDevice());
+      await assert.rejects(fx.core.controls.lockCell({ rat: "NR", band: 78, arfcn: 650000, pci: 211 }), /forms tried: decimal \(-1\); the setting reads as it did before/);
+      assert.equal(fx.locks().length, 1);
+      const record = fx.core.scheduler.genericWrites.at(-1);
+      assert.deepEqual([record?.outcome, record?.code, record?.readback], ["failed", "-1", "none"]);
+      assert.deepEqual(record?.forms?.map((a) => `${a.form}:${a.result}:${a.code ?? ""}`), ["decimal:refused:-1"]);
     } finally {
       await fx.stop();
       removeTempDir(fx.dir);

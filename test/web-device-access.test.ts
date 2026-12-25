@@ -174,15 +174,15 @@ describe("console: the later writes of a verified model, and why a write is clos
     const seen = (model: string, state: "enabled" | "verified" | "unknown", verified?: DeviceAccessSnapshot["verifiedSwitches"]) =>
       status({ family: "huawei", model, writes: "experimental", features: { securitySwitches: state } as DeviceAccessSnapshot["features"], ...(verified ? { verifiedSwitches: verified } : {}) });
     const says = (scheduler: SchedulerStatusSnapshot | null) => SECURITY_SWITCHES.map((name) => unconfirmedSwitch(scheduler, name));
-    assert.deepEqual(says(seen("H165-383", "enabled", ["upnp"])), [false, true, true]);
-    assert.deepEqual(says(seen("H165-383", "unknown", ["upnp"])), [false, true, true], "not identified yet: a verified one is still verified");
+    assert.deepEqual(says(seen("H165-383", "enabled", ["upnp", "dmz"])), [false, false, true]);
+    assert.deepEqual(says(seen("H165-383", "unknown", ["upnp", "dmz"])), [false, false, true], "not identified yet: a verified one is still verified");
     assert.deepEqual(says(seen("H158-381", "enabled")), [true, true, true]);
     assert.deepEqual(says(seen("H158-381", "verified")), [false, false, false], "a report that names no switch covers all three");
     assert.deepEqual(says(status({ features: { securitySwitches: "verified" } as DeviceAccessSnapshot["features"] })), [false, false, false], "the H168-383");
     assert.deepEqual(says(null), [false, false, false], "nothing known: the daemon decides");
     // The one switch over the three calls the feature experimental, on and off
     const off = status({ family: "huawei", model: "H165-383", writes: "experimental", features: { securitySwitches: "disabled" } as DeviceAccessSnapshot["features"] });
-    assert.deepEqual([isExperimentalWrite(seen("H165-383", "enabled", ["upnp"]), "securitySwitches"), isExperimentalWrite(off, "securitySwitches"), hasSwitch(off, "securitySwitches")], [true, true, true]);
+    assert.deepEqual([isExperimentalWrite(seen("H165-383", "enabled", ["upnp", "dmz"]), "securitySwitches"), isExperimentalWrite(off, "securitySwitches"), hasSwitch(off, "securitySwitches")], [true, true, true]);
   });
 
   it("has no words left for a write kept closed until somebody checks it", () => {

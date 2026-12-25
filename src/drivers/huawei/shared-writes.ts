@@ -26,9 +26,11 @@ import { cellLockStateOf, prepareCellLockPayload, readFirewallSwitches, updateAn
  *
  * A lock on `net/lock-freq` is the one write here with two written forms on record: `all_bands` as the
  * H168-383's hexadecimal band mask, or as the comma list of band numbers the H155-381's own page
- * writes. No other model's form is confirmed on a router, so a lock that names bands goes out in one
- * form, is read back, and goes out in the other when the first did not show (`sendLockFreq`,
- * `src/drivers/write-forms.ts`); the write's record names each form tried and what came of it.
+ * writes. On a model nobody confirmed a form on, a lock that names bands goes out in one form, is read
+ * back, and goes out in the other when the first did not show (`sendLockFreq`,
+ * `src/drivers/write-forms.ts`); the write's record names each form tried and what came of it. A real
+ * H165-383 took the list and refused the mask (#71): its locks go out in the list alone
+ * (`confirmedAllBands`), read back the same way.
  */
 
 const LOCK_FREQ = "/api/net/lock-freq";
@@ -82,17 +84,40 @@ export function lteOnLockFreq(model: string | null | undefined): boolean {
   return /^H15[358]-\d{3}/i.test(model ?? "");
 }
 
+/**
+ * The form of `all_bands` a report confirmed on a real router of this model, `null` where nobody did. An
+ * H165-383 on 4.4.0.1(H1600SP1C983) answered `-1` to the mask and changed nothing, and took the decimal
+ * list for a 5G band lock, a 5G cell lock and a 4G cell lock, each read back and taken off again (#71).
+ */
+export function confirmedAllBands(model: string | null | undefined): AllBandsForm | null {
+  return (model ?? "").trim().toUpperCase() === "H165-383" ? "decimal" : null;
+}
+
+/**
+ * The models whose lock leads with the decimal list: every identified one but the H168 series. The list
+ * is what every record of another model shows (the pages of `lteOnLockFreq`, the H165-383 of
+ * `confirmedAllBands`), the mask is on record for the H168-383 alone, so its siblings lead with the mask.
+ * Either way the other form follows and the lock read back decides. A model that was not identified
+ * leads with the mask, as before. The 4G bands of a model outside `lteOnLockFreq` stay on `net/net-mode`.
+ */
+export function listAllBands(model: string | null | undefined): boolean {
+  const name = (model ?? "").trim();
+  return name !== "" && !/^H168-/i.test(name);
+}
+
 /** The name the lock on `net/lock-freq` goes by where FengSui remembers which written form a model takes. */
 export const LOCK_FREQ_WRITE = "lock-freq";
 
 /**
- * The written forms of `all_bands` a lock goes through on a model nobody verified, the first to send
- * leading: the form that took on this model before (`known`), else the one on record for it (the
- * decimal list on the models whose own page writes it, `lteOnLockFreq`; the H168-383's mask on any
- * other). The other form follows where the first did not show on reading back.
+ * The written forms of `all_bands` a lock goes through, the first to send leading. On a model a report
+ * confirmed a form on (`confirmed`, `confirmedAllBands`): that form alone, whatever was remembered. On
+ * any other: the form that took on this model before (`known`), else the one on record for it (the
+ * decimal list where `listFirst`, `listAllBands`; the H168-383's mask on any other), and the other form
+ * after it, for where the first did not show on reading back.
  */
-export function lockFreqForms(decimalPage: boolean, known: string | null): AllBandsForm[] {
-  const first: AllBandsForm = known === "decimal" || known === "mask" ? known : decimalPage ? "decimal" : "mask";
+export function lockFreqForms(listFirst: boolean, known: string | null, confirmed: AllBandsForm | null = null): AllBandsForm[] {
+  if (confirmed) return [confirmed];
+  const first: AllBandsForm = known === "decimal" || known === "mask" ? known : listFirst ? "decimal" : "mask";
   return [first, first === "mask" ? "decimal" : "mask"];
 }
 
@@ -365,7 +390,7 @@ export async function checkedNrBandLock(session: EphemeralCpeSession, check: Wri
   };
   const took = (after: LockFreqState): boolean =>
     nrBands === "all" ? unlocked(after, !!before.lte, true) : (after.lte ? after.lte.mode === 0 : !before.lte) && shown(after);
-  await sendLockFreq(session, check, before, lockRun(bands), ["nr"], requests.map(({ name, built }) => ({ name, xml: built, shown, took })));
+  await sendLockFreq(session, check, before, lockRun(bands, undefined, nrBands !== "all"), ["nr"], requests.map(({ name, built }) => ({ name, xml: built, shown, took })));
   return before;
 }
 
@@ -383,10 +408,22 @@ const tellForm = (bands: Pick<LockBandCheck, "onForm">) => (name: LockFormName):
  */
 interface LockRun extends Pick<LockBandCheck, "recheck" | "keepAsLeft"> {
   onForm: (name: LockFormName) => void;
+  /**
+   * The lock names bands in the one form the model's check came with (`LockBandCheck.forms` of one, the
+   * form a report confirmed): it is read back as a form among several is, so an answer with an error
+   * code does not end it, and the write's record names the form.
+   */
+  oneForm?: true;
 }
 
-function lockRun(bands: LockBandCheck, onForm: (name: LockFormName) => void = tellForm(bands)): LockRun {
-  return { onForm, ...(bands.recheck ? { recheck: bands.recheck } : {}), ...(bands.keepAsLeft ? { keepAsLeft: true as const } : {}) };
+/** `names`: the request names bands, so it is written in a form (an unlock names none). */
+function lockRun(bands: LockBandCheck, onForm: (name: LockFormName) => void = tellForm(bands), names = true): LockRun {
+  return {
+    onForm,
+    ...(bands.recheck ? { recheck: bands.recheck } : {}),
+    ...(bands.keepAsLeft ? { keepAsLeft: true as const } : {}),
+    ...(names && bands.forms?.length === 1 ? { oneForm: true as const } : {}),
+  };
 }
 
 /** What a 4G cell lock remembers `decimal-both` by; the two forms of `all_bands` are remembered for every lock. */
@@ -436,6 +473,11 @@ function lockFreqRestore(session: EphemeralCpeSession, before: LockFreqState, om
  * once is read again for a few seconds before the next goes out (`LOCK_SETTLE_MS`). A read-back that
  * still lacks a side the write names, or one the lock had before, says nothing about the form, so no
  * other form follows it. Returns the lock read back (`null`: unreadable).
+ *
+ * A lock in the one form a report confirmed for the model (`lock.oneForm`) is read back the same way,
+ * with nothing to follow it: the H165-383 that form was confirmed on answered `-1` to a 4G cell lock
+ * and held it all the same (#71), so the lock read back decides there too. A request that names no band
+ * (an unlock, a side written back as read) is in no form and goes out as it always did.
  */
 async function sendLockFreq(
   session: EphemeralCpeSession,
@@ -450,7 +492,7 @@ async function sendLockFreq(
   const forms = built.filter((form, i) => built.findIndex((other) => other.xml === form.xml) === i);
   const [first, ...others] = forms;
   check.endpoints.push(LOCK_FREQ);
-  if (first && others.length === 0) {
+  if (first && others.length === 0 && !(lock.oneForm && built.length === 1)) {
     await session.postRaw(LOCK_FREQ, first.xml);
     const after = await lockFreqOrNull(session);
     frequencyResults.set(check, { before, after });
@@ -663,11 +705,13 @@ async function writeLockFreqSides(
     return {
       xml: buildXmlRequest({ ...(lte ? { lte_info: sideXml(lte) } : {}), ...(nr ? { nr_info: sideXml(nr) } : {}) }),
       named: [...(targets.lte ? ["lte" as const] : []), ...(targets.nr ? ["nr" as const] : [])],
+      // A side locked to bands or to a cell is written in a form; an unlock, or a side written back as read, is not
+      inForm: targets.lte?.checkBands === true || targets.nr?.checkBands === true,
       shown: (after: LockFreqState): boolean => (!targets.lte || lteWritten(after)) && (!targets.nr || nrWritten(after)),
       took: (after: LockFreqState): boolean => lteWritten(after) && nrWritten(after),
     };
   });
-  await sendLockFreq(session, check, before, lockRun(bands), requests[0]?.built.named ?? [], requests.map(({ name, built }) => ({ name, xml: built.xml, shown: built.shown, took: built.took })), opts.omit);
+  await sendLockFreq(session, check, before, lockRun(bands, undefined, requests[0]?.built.inForm === true), requests[0]?.built.named ?? [], requests.map(({ name, built }) => ({ name, xml: built.xml, shown: built.shown, took: built.took })), opts.omit);
 }
 
 /** The lock read before, with the side each target names (refused before anything is sent when the answer lacks it). */

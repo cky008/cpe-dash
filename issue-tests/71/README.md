@@ -8,9 +8,13 @@ Use the FengSui release named in the current request on #71. Download one script
 
 ## Previous results · 已有结果
 
-On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester, and a retest on 1.12.0 brought that to 22. SMS worked only with 5G mode set to SA on that network. This release changes how the 5G band lock, the 4G and 5G cell locks and the two Wi-Fi 7 switches are written. That has not been tried on a real H165-383, so these items matter most. The new options depend on the firmware and what FengSui observed. Check the report before testing. No new SMS round trip is needed.
+On 4.4.0.1(H1600SP1C983), FengSui 1.11.5 had 14 features confirmed by the tester, a retest on 1.12.0 brought that to 22, and one on 1.13.0 to 26. That last one confirmed the 5G band lock, the 4G and 5G cell locks, both Wi-Fi 7 switches, IP reservations, a disabled domain rule and the DMZ. For 5G band locks and cell locks the router takes the bands as a decimal list and refuses the hexadecimal form with `-1`, so FengSui sends it the decimal form only. SMS worked only with 5G mode set to SA on that network.
 
-烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上已确认 14 项，1.12.0 的复测之后是 22 项。报告人的网络上仅在 5G 模式为 SA 时能收发短信。这一版改了 5G 锁频、4G 和 5G 锁小区、Wi-Fi 7 两个开关的写法，还没在 H165-383 真机上试过，最需要帮忙试这几项。本轮无需收发短信。新增项目是否可用，请以本机报告为准。
+Nothing has to be tested now. Still open, and optional: SIP ALG (needs IPv4 on the uplink), an external antenna (if one is connected), and the UPnP port list while a device has a port open. The router refuses to turn the firewall itself off (`100002`), so do not try that again. The available options depend on the firmware and what FengSui observed. Check the report before testing. No new SMS round trip is needed.
+
+烽燧 1.11.5 在 4.4.0.1(H1600SP1C983) 上已确认 14 项，1.12.0 的复测之后是 22 项，1.13.0 的复测之后是 26 项。最后这次确认了 5G 锁频、4G 和 5G 锁小区、Wi-Fi 7 的两个开关、固定 IP、一条停用的域名规则和 DMZ。锁 5G 频段和锁小区时，这台路由器收十进制的频段列表，以 `-1` 拒绝十六进制写法，所以烽燧对它只发十进制写法。报告人的网络上仅在 5G 模式为 SA 时能收发短信。
+
+现在没有必须测的。还没测、可选的有：SIP ALG（上行要有 IPv4）、外置天线（接了才测）、有设备开着端口时的 UPnP 端口列表。路由器拒绝关闭防火墙总开关（`100002`），不要再试。无需收发短信。哪些项目可用，请以本机报告为准。
 
 ## Start offline · 先离线比较
 
@@ -38,12 +42,12 @@ Use `--lang en` for English or `--lang zh` for Chinese. On Windows, `py -3` can 
 | `actions` / `writeSequence` | Last action result and each feature's readbacks in time order. Unknown or invalid timestamps are excluded. | 查看各动作最后结果和每项功能按时间排列的回读。缺时区或时间无效的记录会被跳过。 |
 | `writeDetails` | Writes that did not read back as written, with the reason and the router's error code. | 没有回读一致的写入，附原因和路由器的错误码。 |
 | `exportedBy` | Whether the version that made the report records written forms and the answer structure. A report from an older version has neither, and the output says so. | 导出报告的版本有没有写法记录和应答结构。旧版本导出的两样都没有，输出里会写明。 |
-| `lockAndModeWrites` | Each band lock, cell lock, unlock and network mode write in time order, with the written forms tried, each result and `formThatTook`. The H165-383 has one form for the network mode and for unlocking, so no list there is normal. Bands, channels and cells are never shown. | 按时间列出每次锁频、锁小区、解除锁定和改制式：试了哪几种写法、各自的结果、哪种生效。H165-383 的改制式和解除锁定只有一种写法，没有列表是正常的。不显示频段、频点和小区。 |
+| `lockAndModeWrites` | Each band lock, cell lock, unlock and network mode write in time order, with the written forms tried, each result and `formThatTook`. The H165-383 has one form for the network mode and for unlocking, so no list there is normal. Its 5G band locks and cell locks go out in `decimal` alone; reports from 1.13.0 and earlier may also show `mask`. Bands, channels and cells are never shown. | 按时间列出每次锁频、锁小区、解除锁定和改制式：试了哪几种写法、各自的结果、哪种生效。H165-383 的改制式和解除锁定只有一种写法，没有列表是正常的。它的 5G 锁频和锁小区只发 `decimal`，1.13.0 及更早的报告里可能还有 `mask`。不显示频段、频点和小区。 |
 | `wifi7Writes` | The Wi-Fi 7 writes in time order. The report does not say which of the two switches each was, so match them with your notes. | 按时间列出 Wi-Fi 7 的写入。报告不写是两个开关里的哪一个，请对照自己的记录。 |
 | `rollbacks` | What FengSui changed back by itself after an outage, and the result. None recorded is normal when nothing went offline. | 断网后烽燧自动改回了什么、结果如何。没断过网，这里就没有记录。 |
 | `answerStructure` | Which reads the report describes and how many fields each has. `content` says whether the section holds names and shapes only. Read the section yourself before sharing it. | 报告描述了哪些读取、各有几个字段。`content` 说明这一段是不是只有字段名和形状。分享前请自己再看一遍。 |
 | `routerReview` | Review firewall MAC filtering, nicknames, DHCP, IP and domain filters, port forwarding and SIP ALG. Check both effect and restoration yourself, even after several matches. | 复核外网 MAC 名单、昵称、固定 IP、IP 过滤、域名过滤、端口转发和 SIP ALG。多次回读一致仍需核对实际效果与恢复。 |
-| `lockFreqAllBands` | A text field alone cannot distinguish a list from a mask with a prefix. A hex shape means a mask. Two known locked bands can disambiguate digits. | 仅凭文本长度无法区分列表和带前缀的掩码。十六进制形状表示掩码。只有数字时，可用已有双频段锁定记录帮助识别。 |
+| `lockFreqAllBands` | A text field alone cannot distinguish a list from a mask with a prefix. A hex shape means a mask. Two known locked bands can disambiguate digits. On the H165-383 this is settled: it is a decimal list. | 仅凭文本长度无法区分列表和带前缀的掩码。十六进制形状表示掩码。只有数字时，可用已有双频段锁定记录帮助识别。H165-383 已经确认是十进制列表。 |
 
 A local nickname can work without a router write. Record the storage location. An absent entry leaves the router result unknown. FengSui keeps the latest 20 writes, plus the latest one of each feature on the router written last, so an earlier write of the same feature may be gone. A report can exclude other models. Save a fresh pair for each test. A full history can hide earlier events. Without a baseline, old results may predate the release.
 
