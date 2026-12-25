@@ -4039,9 +4039,24 @@ describe("the console in a browser", () => {
       await page.waitUntil("document.getElementById('readOnlyBadge').title.includes('B535-232')", "the model badge");
       assert.equal(await page.evaluate<string>("document.querySelector('#readOnlyBadge [data-role=text]').textContent"), "Unverified model");
       assert.doesNotMatch(await page.evaluate<string>("document.getElementById('readOnlyBadge').title"), /read-only|locked/i);
+      // Twelve write results kept, the oldest the one that says which written forms a lock went through (#71)
+      const kept = Array.from({ length: 12 }, (_, i) => ({
+        id: `0e0e1c3c-6d3c-4d0a-9e83-0d3a1b1f0a${String(i).padStart(2, "0")}`, atIso: new Date(Date.now() - (12 - i) * 60_000).toISOString(),
+        action: i === 0 ? "lock_band" as const : "set_mobile_data" as const, feature: i === 0 ? "bandLock" as const : "mobileData" as const, model: "B535-232",
+        endpoints: [i === 0 ? "/api/net/lock-freq" : "/api/dialup/mobile-dataswitch"], outcome: "applied" as const, code: null, readback: "match" as const, reason: null,
+        ...(i === 0 ? { forms: [
+          { endpoint: "/api/net/lock-freq", form: "mask", result: "refused" as const, code: "-1" },
+          { endpoint: "/api/net/lock-freq", form: "decimal", result: "applied" as const, code: "-1" },
+        ] } : {}),
+      }));
+      other.stack.scheduler.stateStore.update({ genericWrites: kept });
       await openSettings(page, "Device");
       const row = (feature: string, rest = ""): string => `document.querySelector('#settingsDialog li[data-feature=${feature}]${rest}')`;
       await page.waitUntil(`${row("bandLock", " input")} !== null`, "the experimental writes");
+      // Every result the daemon keeps is listed, newest first: the lock is not cut off after ten
+      const results = "document.querySelector('#settingsDialog [data-role=write-results]')";
+      assert.equal(await page.evaluate<number>(`${results}.querySelectorAll(':scope > li').length`), 12);
+      assert.match(await page.evaluate<string>(`${results}.lastElementChild.textContent`), /lock_band.*read back: matches.*forms tried: mask refused \(-1\) \/ decimal took effect \(-1\)/s);
       assert.equal(await page.evaluate<boolean>(`${row("bandLock", " input")}.checked`), true, "on by default");
       assert.match(await page.evaluate<string>(`${row("bandLock")}.textContent`), /never checked on a real router/, "said at the switch");
       assert.equal(await page.evaluate<boolean>(`${row("cellLock", " input")} === null`), true, "no switch for a write FengSui has nothing for on this model");

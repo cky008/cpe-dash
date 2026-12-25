@@ -734,7 +734,8 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
         control
       );
     });
-    const results = [...(experimental?.writes ?? [])].reverse().slice(0, 10);
+    // Every result the daemon keeps (`keptWrites`), newest first: a run of more than ten writes lost its first ones here (#71)
+    const results = [...(experimental?.writes ?? [])].reverse();
     const TONE: Readonly<Record<ReturnType<typeof readbackTone>, string>> = { success: "text-success", warning: "text-warning", error: "text-error", info: "faint" };
     const resultRows = results.map((result) =>
       h(
@@ -757,7 +758,7 @@ export function mountSettings(ctx: AppContext, words: () => SettingsDictionary):
       reportVerified(scheduler) ? notice(t("exp_intro_verified", { model }), "success") : notice(t("exp_intro", { model }), "pending"),
       h("ul", { class: "divide-y divide-base-content/[0.06]" }, ...rows),
       h("div", { class: "fs-label pt-2" }, t("exp_results_title")),
-      resultRows.length > 0 ? h("ul", { class: "divide-y divide-base-content/[0.06]" }, ...resultRows) : h("p", { class: "text-xs faint" }, t("exp_results_empty")),
+      resultRows.length > 0 ? h("ul", { class: "divide-y divide-base-content/[0.06]", attrs: { "data-role": "write-results" } }, ...resultRows) : h("p", { class: "text-xs faint" }, t("exp_results_empty")),
       h("p", { class: "text-xs faint" }, t("exp_results_note"))
     );
   };

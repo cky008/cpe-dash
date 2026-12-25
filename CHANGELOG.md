@@ -4,6 +4,9 @@ All notable changes to 烽燧 FengSui (`cpe-dash`). Versions follow [Semantic Ve
 
 ## [Unreleased]
 
+### Fixed
+- **FengSui settings → Device listed only the ten latest write results (#71).** After more than ten writes, the earliest could not be seen in the console, though the device report always had them. The list now shows every result FengSui keeps: the latest 20, plus the latest one of each feature.
+
 ## [1.13.0] — 2026-12-24
 
 ### Changed
