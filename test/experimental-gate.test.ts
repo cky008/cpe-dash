@@ -32,6 +32,8 @@ import { mockConnection } from "./helpers/connection.ts";
  */
 
 const MODEL = "B535-232";
+/** A model nobody confirmed a written form of `all_bands` on: the mask goes out first, then the list. The H165-383 gets the list alone (#71). */
+const UNCONFIRMED = "H138-380";
 /** B1/B3/B7/B8/B20/B32 and B66, a band the H168-383 does not have. */
 const ADVERTISED_MASK = "200000000800800C5";
 const ENDPOINTS: Readonly<Record<string, string>> = {
@@ -425,7 +427,7 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
     }
   }
 
-  for (const [model, rat] of [["H165-383", "NR"], ["H155-381", "LTE"], ["H155-381", "NR"]] as const) {
+  for (const [model, rat] of [["H165-383", "NR"], [UNCONFIRMED, "NR"], ["H155-381", "LTE"], ["H155-381", "NR"]] as const) {
     for (const release of [true, false]) {
       it(`recognizes an ignored ${rat} form with only all_bands before it (${model}, release ${release})`, async () => {
         const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, endpoints: ENDPOINTS, writes: { shared: {} } });
@@ -452,8 +454,8 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
           const lock = await controls.lockBands(lte ? { lteBands: [3] } : { nrBands: [78] });
           hide = true;
           const state = await controls.lockBands(lte ? { lteBands: release ? "all" : [3, 7] } : { nrBands: release ? "all" : [28, 78] });
-          // A lock the router ignores goes out in both written forms of all_bands; a release names no band
-          assert.equal(writes, release ? 1 : 2);
+          // A lock the router ignores goes out in both written forms of all_bands, on the H165-383 in the confirmed one alone; a release names no band
+          assert.equal(writes, release || model === "H165-383" ? 1 : 2);
           assert.deepEqual(state, lock);
           hide = false;
           cpe.setConnectionStatus("902");
@@ -600,9 +602,11 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
     });
   }
 
-  for (const model of ["H165-383", "H155-381"]) {
+  for (const model of ["H165-383", UNCONFIRMED, "H155-381"]) {
     for (const kind of ["LTE cell", "NR cell", "LTE bands", "NR bands"] as const) {
       for (const next of ["refused lock", "refused unlock", "ignored unlock", "refused release"] as const) {
+        // It differs from the H165-383 in the forms of a lock on lock-freq alone
+        if (model === UNCONFIRMED && (next !== "refused lock" || kind === "LTE bands")) continue;
         for (const edit of [false, true]) {
           for (const restart of [false, true]) {
             it(`retires a superseded lock even on failure (${model}, ${kind}, ${next}, edit ${edit}, restart ${restart})`, async () => {
@@ -648,8 +652,9 @@ describe("experimental gate: repeated or unconfirmed HiLink mask writes", () => 
                 if (next.endsWith("unlock")) await again.catch(() => undefined);
                 else await assert.rejects(again);
                 fail = false;
-                // A refused lock on lock-freq goes out once in each written form (a 4G cell has a third, with an idle nr_info); the mask on net-mode has one form
-                assert.equal(faulted, next !== "refused lock" || mask ? 1 : model === "H165-383" && kind === "LTE cell" ? 3 : 2);
+                // A refused lock on lock-freq goes out once in each written form (a 4G cell has a third, with an idle nr_info), on the H165-383
+                // in the confirmed one alone; the mask on net-mode has one form
+                assert.equal(faulted, next !== "refused lock" || model === "H165-383" ? 1 : model === UNCONFIRMED && kind === "LTE cell" ? 3 : 2);
                 const state = controls.getPersistedLockState();
                 if (edit) {
                   if (mask) cpe.settings.netMode.LTEBand = "4";
@@ -2356,12 +2361,12 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     "/api/wlan/wifi-feature-switch": "<response><wifimaxmacfilternum>64</wifimaxmacfilternum></response>",
     "/api/system/HostInfo": JSON.stringify([{ MACAddress: "00:00:5E:00:53:01", HostName: "nas", IPAddress: "192.168.8.10", Active: true, InterfaceType: "Ethernet", IsLocalDevice: true }]),
   };
-  async function h165(writes: FamilyWrites = {}, wrap: (f: typeof fetch) => typeof fetch = (f) => f) {
+  async function h165(writes: FamilyWrites = {}, wrap: (f: typeof fetch) => typeof fetch = (f) => f, model = "H165-383") {
     // The filter write is taken and kept nowhere: the mock's filter answer never changes
     const cpe = createCpeFamily({
       login: "sha256",
       tokenFlow: "token",
-      model: "H165-383",
+      model,
       firmware: "4.4.0.1(H1600SP1C983)",
       endpoints: H165_ENDPOINTS,
       writes: { shared: {}, modelWrite: (path) => (path === "/api/wlan/multi-macfilter-settings" ? true : undefined), ...writes },
@@ -2376,9 +2381,9 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     const { cpe, fx } = await h165();
     try {
       const { features } = fx.core.scheduler.getStatus().device;
-      // Its retest confirmed the antenna and the access control, and of the security switches UPnP; the rest stays open as experimental writes
-      assert.deepEqual([features.cellLock, features.securitySwitches, features.wifi, features.antenna, features.accessControl], ["enabled", "enabled", "enabled", "verified", "verified"]);
-      assert.deepEqual(fx.core.scheduler.getStatus().device.verifiedSwitches, ["upnp"]);
+      // Its retests confirmed these, and of the security switches all but the firewall, which stays open as an experimental write
+      assert.deepEqual([features.cellLock, features.securitySwitches, features.wifi, features.antenna, features.accessControl], ["verified", "enabled", "verified", "verified", "verified"]);
+      assert.deepEqual(fx.core.scheduler.getStatus().device.verifiedSwitches, ["upnp", "dmz"]);
       assert.deepEqual(fx.core.scheduler.getStatus().device.lockRats, ["LTE", "NR"]);
 
       // A band lock with 5G bands: LTE through net-mode, 5G through lock-freq, one record for both
@@ -2432,8 +2437,8 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  it("offers the cell lock and Wi-Fi 7, which had no effect in the retest, as experimental writes its owner can turn off", async () => {
-    const { cpe, fx } = await h165();
+  for (const [model, verified] of [["H165-383", true], [UNCONFIRMED, false]] as const) it(`offers the cell lock and Wi-Fi 7 as ${verified ? "verified" : "experimental"} writes on the ${model}, and its owner can turn them off`, async () => {
+    const { cpe, fx } = await h165({}, undefined, model);
     try {
       const { device } = fx.core.scheduler;
       const writes = [
@@ -2441,12 +2446,12 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
         ["wifi", () => fx.core.controls.setWifi7Settings({ mloEnable: true })],
       ] as const;
       for (const [feature, write] of writes) {
-        assert.deepEqual([device.writeState(feature), device.writeReason(feature)], ["enabled", "open"], feature);
-        assert.equal(unconfirmedWrite(fx.core.scheduler.getStatus(), [feature]), true, `${feature}: the console's confirmation says it was never checked`);
+        assert.deepEqual([device.writeState(feature), device.writeReason(feature)], [verified ? "verified" : "enabled", "open"], feature);
+        assert.equal(unconfirmedWrite(fx.core.scheduler.getStatus(), [feature]), !verified, `${feature}: whether the console's confirmation says it was never checked`);
         await write();
-        assert.match(fx.applied.at(-1)?.summaryEn ?? "", /Experimental write/i, feature);
+        assert.equal(/Experimental write/i.test(fx.applied.at(-1)?.summaryEn ?? ""), !verified, feature);
       }
-      device.setDisabledWrites(writes.map(([feature]) => ({ model: "H165-383", feature })));
+      device.setDisabledWrites(writes.map(([feature]) => ({ model, feature })));
       const sent = cpe.stats.requests.length;
       for (const [feature, write] of writes) await assert.rejects(write(), (err: unknown) => err instanceof DeviceWriteDisabledError && err.feature === feature, feature);
       assert.equal(cpe.stats.requests.length, sent, "nothing was sent");
@@ -2464,14 +2469,14 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     ["upnp and firewall", { upnpEnabled: false, firewall: { wanPortPingSwitch: false } }, ["/api/security/upnp", "/api/security/firewall-switch"]],
   ] as const;
 
-  it("writes UPnP as verified, and a change with a switch nobody tried in it as experimental, UPnP or not", async () => {
+  it("writes UPnP and the DMZ as verified, and a change with the firewall in it as experimental, UPnP or not", async () => {
     const { cpe, fx } = await h165();
     try {
       for (const [name, command, endpoints] of SWITCHES) {
         const sent = cpe.stats.writes.length;
         await fx.core.controls.setSecuritySwitches(command);
         const event = fx.applied.at(-1);
-        const experimental = name !== "upnp";
+        const experimental = name.includes("firewall");
         assert.equal(event?.action, "set_security_switches", name);
         assert.deepEqual([/Experimental write/i.test(event?.summaryEn ?? ""), /实验性写入/.test(event?.summaryZh ?? "")], [experimental, experimental], `${name}: ${event?.summaryEn}`);
         assert.equal(fx.audits.at(-1)?.detail, event?.summaryEn, "the audit says the same");
@@ -2501,24 +2506,24 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  it("asks of a switch nobody tried what it asks of any experimental write: that the identification found its endpoints", async () => {
+  it("asks of the firewall, which no report confirmed, what it asks of any experimental write: that the identification found its endpoints", async () => {
     const { "/api/system/HostInfo": hosts } = H165_ENDPOINTS;
-    // No switch endpoint answered the probe: the DMZ and the firewall stay closed, alone and with UPnP
+    // No switch endpoint answered the probe: the firewall stays closed, alone and with UPnP
     const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", endpoints: { ...ENDPOINTS, "/api/system/HostInfo": hosts ?? "[]" }, writes: {} });
     const fx = fixture(cpe);
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
       const { device } = fx.core.scheduler;
-      assert.deepEqual([device.writeState("securitySwitches"), device.writeState("securitySwitches", ["upnp"])], ["unsupported", "verified"]);
+      assert.deepEqual([device.writeState("securitySwitches"), device.writeState("securitySwitches", ["upnp", "dmz"])], ["unsupported", "verified"]);
       const sent = cpe.stats.requests.length;
-      for (const [name, command] of SWITCHES.slice(1)) await assert.rejects(fx.core.controls.setSecuritySwitches(command), DeviceReadOnlyError, name);
+      for (const [name, command] of SWITCHES.filter(([switches]) => switches.includes("firewall"))) await assert.rejects(fx.core.controls.setSecuritySwitches(command), DeviceReadOnlyError, name);
       assert.equal(cpe.stats.requests.length, sent, "nothing was sent");
     } finally {
       await fx.cleanup();
     }
   });
 
-  it("drops the rest of a change with a switch nobody tried once its owner turns the write off", async () => {
+  it("drops the rest of a change with the firewall in it once its owner turns the write off", async () => {
     let off = () => {};
     const { cpe, fx } = await h165({}, (f) => async (input, init) => {
       const res = await f(input, init);
@@ -2527,7 +2532,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     });
     try {
       off = () => fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "securitySwitches" }]);
-      await assert.rejects(fx.core.controls.setSecuritySwitches({ upnpEnabled: false, dmz: { enabled: true, ipAddress: "192.168.8.100" } }));
+      await assert.rejects(fx.core.controls.setSecuritySwitches({ upnpEnabled: false, firewall: { wanPortPingSwitch: true } }));
       assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/security/upnp"]);
     } finally {
       await fx.cleanup();
@@ -2559,7 +2564,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  for (const model of ["H165-383", "H155-381"]) {
+  for (const model of ["H165-383", UNCONFIRMED, "H155-381"]) {
     it(`rechecks the cell against the final lock-freq read on ${model}, even after an earlier busy read`, async () => {
       for (const busy of [false, true]) {
         let read = 0, armed = false;
@@ -2601,9 +2606,10 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
         refuse = true;
         await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, undefined, "cell", () => true, true), /100004/);
         refuse = false;
-        // The same release once in each written form of all_bands (the kept 4G band lock is what differs), each keeping that lock
+        // The same release once in each written form of all_bands (the kept 4G band lock is what differs), on the H165-383 once,
+        // each keeping that lock
         const tried = posts(cpe).slice(sent);
-        assert.equal(tried.length, 2);
+        assert.equal(tried.length, model === "H165-383" ? 1 : 2);
         for (const body of tried) assert.match(body, /<lte_info><lock_mode>3<\/lock_mode><freq_infos><freq_info><band>7<\/band><\/freq_info><\/freq_infos>/);
         assert.deepEqual(cpe.settings.lockFreq.lte, { mode: 3, entries: [{ band: 7 }] });
         assert.equal(cpe.settings.lockFreq.nr?.mode, 2);
@@ -3165,7 +3171,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       cpe.setConnectionStatus("902");
       const requests = cpe.stats.requests.length;
       fx.core.scheduler.device.setDisabledWrites([{ model: "H165-383", feature: "bandLock" }]);
-      assert.equal(fx.core.scheduler.device.writeState("cellLock"), "enabled");
+      assert.equal(fx.core.scheduler.device.writeState("cellLock"), "verified");
       await assert.rejects(fx.core.controls.rollBackLocks(lock.updatedAtIso, saved, "band", () => true, true), DeviceWriteDisabledError);
       assert.equal(cpe.stats.requests.length, requests);
       assert.equal(cpe.settings.netMode.LTEBand, band);
@@ -3328,8 +3334,11 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     } finally { await fx.cleanup(); }
   });
 
-  it("puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none", async () => {
-    const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } });
+  /** The written forms a refused lock on lock-freq goes out in: the confirmed one alone on the H165-383, both on a model nobody confirmed one on. */
+  const FORMS = [["H165-383", ["decimal"]], [UNCONFIRMED, ["mask", "decimal"]]] as const;
+
+  for (const [model, forms] of FORMS) it(`puts the LTE bands back at once when the router refuses the 5G part of a lock of both, and is watched for none (${model})`, async () => {
+    const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } }, undefined, model);
     const watched: unknown[] = [];
     fx.core.controls.onExperimentalLock = (change) => watched.push(change);
     try {
@@ -3337,8 +3346,8 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       const lockBefore = fx.core.controls.getPersistedLockState();
       await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100005/);
       // The LTE bands, the refused 5G part once in each written form of all_bands, then the LTE mask from before
-      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/net-mode", "/api/net/lock-freq", "/api/net/lock-freq", "/api/net/net-mode"]);
-      assert.deepEqual(fx.core.scheduler.genericWrites.at(-1)?.forms?.map((a) => `${a.form}:${a.result}:${a.code}`), ["mask:refused:100005", "decimal:refused:100005"]);
+      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/net-mode", ...forms.map(() => "/api/net/lock-freq"), "/api/net/net-mode"]);
+      assert.deepEqual(fx.core.scheduler.genericWrites.at(-1)?.forms?.map((a) => `${a.form}:${a.result}:${a.code}`), forms.map((form) => `${form}:refused:100005`));
       assert.equal(BigInt(`0x${cpe.settings.netMode.LTEBand}`), BigInt(`0x${before.LTEBand}`), "the router keeps the LTE bands it had");
       assert.deepEqual(fx.core.controls.getPersistedLockState(), lockBefore, "no lock recorded");
       assert.deepEqual(watched, [], "nothing for the rollback to watch");
@@ -3348,20 +3357,20 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  it("keeps the 5G refusal as the error when putting the LTE bands back is refused too, and sends nothing more", async () => {
+  for (const [model, forms] of FORMS) it(`keeps the 5G refusal as the error when putting the LTE bands back is refused too, and sends nothing more (${model})`, async () => {
     let netModeWrites = 0;
     const { cpe, fx } = await h165({
       errors: { "/api/net/lock-freq": "100005" },
       // The LTE write goes through; the one putting the bands back is refused
       modelWrite: (path) => (path === "/api/net/net-mode" && ++netModeWrites === 2 ? "100006" : undefined),
-    });
+    }, undefined, model);
     const { scheduler, monitor, controls } = fx.core;
     const heal = new WanSelfHeal({ scheduler, monitor, controls, lockRollbackAfterMs: 0, reconnectAfterMs: 0 });
     controls.onExperimentalLock = change => heal.guardExperimentalLock(change);
     const original = cpe.settings.netMode.LTEBand!.toLowerCase();
     try {
       await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100005/);
-      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/net-mode", "/api/net/lock-freq", "/api/net/lock-freq", "/api/net/net-mode"], "the 5G part once in each written form, the rest once");
+      assert.deepEqual(cpe.stats.writes.map((w) => w.path), ["/api/net/net-mode", ...forms.map(() => "/api/net/lock-freq"), "/api/net/net-mode"], "the 5G part once in each written form, the rest once");
       assert.deepEqual(record(fx), [["lock_band", "bandLock", "/api/net/net-mode /api/net/lock-freq /api/net/net-mode", "failed", "none"]]);
       const lock = controls.getPersistedLockState();
       assert.deepEqual(lock.lteBands, [1, 3]);
@@ -3380,13 +3389,13 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  it("leaves an unrelated LTE edit alone when the NR part of a paired lock fails", async () => {
+  for (const [model, forms] of FORMS) it(`leaves an unrelated LTE edit alone when the NR part of a paired lock fails (${model})`, async () => {
     let move = false;
     const { cpe, fx } = await h165({ errors: { "/api/net/lock-freq": "100005" } }, f => async (input, init) => {
       const response = await f(input, init);
       if (move && init?.method === "POST" && String(input).endsWith("/api/net/lock-freq")) cpe.settings.netMode.LTEBand = "40";
       return response;
-    });
+    }, model);
     const watched: unknown[] = [];
     fx.core.controls.onExperimentalLock = change => watched.push(change);
     try {
@@ -3394,7 +3403,7 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
       await assert.rejects(fx.core.controls.lockBands({ lteBands: [1, 3], nrBands: [78] }), /100005/);
       assert.equal(cpe.settings.netMode.LTEBand, "40");
       assert.deepEqual(watched, []);
-      assert.deepEqual(cpe.stats.writes.map(w => w.path), ["/api/net/net-mode", "/api/net/lock-freq", "/api/net/lock-freq"]);
+      assert.deepEqual(cpe.stats.writes.map(w => w.path), ["/api/net/net-mode", ...forms.map(() => "/api/net/lock-freq")]);
     } finally { await fx.cleanup(); }
   });
 
@@ -3476,15 +3485,18 @@ describe("experimental gate: the H168-383's locks and switches on an H165-383 (#
     }
   });
 
-  it("writes a kept 5G band lock back in its own hexadecimal form, whatever form the router reads it back in", async () => {
-    const { cpe, fx } = await h165();
+  for (const [model, form, allBands] of [
+    ["H165-383", "as the list the router reads it back in", "78"],
+    [UNCONFIRMED, "in its own hexadecimal form, whatever form the router reads it back in", "20000000000000000000"],
+  ] as const) it(`writes a kept 5G band lock back ${form} (${model})`, async () => {
+    const { cpe, fx } = await h165({}, undefined, model);
     try {
       await fx.core.controls.lockBands({ nrBands: [78] });
       const cell = await fx.core.controls.lockCell({ rat: "LTE", band: 1, arfcn: 300, pci: 211 });
       cpe.setConnectionStatus("902");
       await fx.core.controls.rollBackLocks(cell.updatedAtIso, undefined, "cell");
       const body = cpe.stats.writes.at(-1)?.body ?? "";
-      assert.match(body, /<nr_info><lock_mode>3<\/lock_mode>.*<all_bands>20000000000000000000<\/all_bands><\/nr_info>/);
+      assert.match(body, new RegExp(`<nr_info><lock_mode>3</lock_mode>.*<all_bands>${allBands}</all_bands></nr_info>`));
     } finally {
       await fx.cleanup();
     }
@@ -5123,13 +5135,16 @@ describe("experimental gate: 4G bands on lock-freq where the model's own page wr
     }
   });
 
-  it("writes all_bands as a hexadecimal mask on the H165-383, as before", async () => {
-    const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model: "H165-383", firmware: "4.4.0.1(H1600SP1C983)", endpoints: ENDPOINTS, writes: { shared: {} } });
+  for (const [model, form, allBands] of [
+    ["H165-383", "the decimal list a report confirmed (#71)", "78"],
+    [UNCONFIRMED, "a hexadecimal mask, as nobody confirmed a form on it", "20000000000000000000"],
+  ] as const) it(`writes all_bands on the ${model} as ${form}`, async () => {
+    const cpe = createCpeFamily({ login: "sha256", tokenFlow: "token", model, firmware: "4.4.0.1(H1600SP1C983)", endpoints: ENDPOINTS, writes: { shared: {} } });
     const fx = fixture({ fetchImpl: cpe.fetchImpl, password: cpe.password });
     try {
       assert.ok(await fx.core.monitor.identifyDevice());
       await fx.core.controls.lockBands({ nrBands: [78] });
-      assert.equal(allBandsOf(cpe.stats.writes.at(-1)?.body, "nr_info"), "20000000000000000000");
+      assert.deepEqual(cpe.stats.writes.map((w) => allBandsOf(w.body, "nr_info")), [allBands], "sent once");
     } finally {
       await fx.cleanup();
     }

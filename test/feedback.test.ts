@@ -53,8 +53,8 @@ describe("feedback: the compatibility issue", () => {
     // On another model the writes FengSui implements are on by default and can be turned off; the form no longer calls such a router read-only
     assert.doesNotMatch(TEMPLATE, /全部锁定|every write is locked|只读方式|read-only|写操作默认锁定|locked by default/i);
     // The H165-383 is partly verified again (#71): the form names how many of its features a report confirmed, never "every feature"
-    assert.match(TEMPLATE, /H168-383[^\n]*H165-383[^\n]*已验证 22 项功能[^\n]*MC8512[^\n]*4 项[^\n]*写操作默认开着[^\n]*逐项关闭/);
-    assert.match(TEMPLATE, /H168-383[^\n]*22 features on the H165-383[^\n]*4 on the MC8512[^\n]*writes are on by default[^\n]*turned off one at a time/);
+    assert.match(TEMPLATE, /H168-383[^\n]*H165-383[^\n]*已验证 26 项功能[^\n]*MC8512[^\n]*4 项[^\n]*写操作默认开着[^\n]*逐项关闭/);
+    assert.match(TEMPLATE, /H168-383[^\n]*26 features on the H165-383[^\n]*4 on the MC8512[^\n]*writes are on by default[^\n]*turned off one at a time/);
     assert.doesNotMatch(TEMPLATE, /每项功能都有报告确认|every feature FengSui does on the H165-383/);
     assert.match(TEMPLATE, /required: true\n\s*$/, "the privacy check must be ticked");
     assert.doesNotMatch(TEMPLATE, /render:/, "a plain text area, so the downloaded file can be attached");

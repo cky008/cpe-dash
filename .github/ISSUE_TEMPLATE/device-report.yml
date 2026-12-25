@@ -6,8 +6,8 @@ body:
   - type: markdown
     attributes:
       value: |
-        **H168-383**（4.4.0.1）已通过协议验证。[H165-383](https://github.com/cky008/cpe-dash/issues/71) 已验证 22 项功能，[MC8512](https://github.com/cky008/cpe-dash/issues/45) 已验证 4 项。其他可用的写操作默认开着，尚未实测的功能可以在「烽燧设置 → 设备」逐项关闭。只补充一项结果也有帮助，请注明固件和烽燧版本。
-        **H168-383** (4.4.0.1) has protocol verification. Reports confirm 22 features on the H165-383 ([#71](https://github.com/cky008/cpe-dash/issues/71)) and 4 on the MC8512 ([#45](https://github.com/cky008/cpe-dash/issues/45)). Available writes are on by default and can be turned off one at a time under FengSui settings → Device. Even one new result helps. Please include the firmware and FengSui version.
+        **H168-383**（4.4.0.1）已通过协议验证。[H165-383](https://github.com/cky008/cpe-dash/issues/71) 已验证 26 项功能，[MC8512](https://github.com/cky008/cpe-dash/issues/45) 已验证 4 项。其他可用的写操作默认开着，尚未实测的功能可以在「烽燧设置 → 设备」逐项关闭。只补充一项结果也有帮助，请注明固件和烽燧版本。
+        **H168-383** (4.4.0.1) has protocol verification. Reports confirm 26 features on the H165-383 ([#71](https://github.com/cky008/cpe-dash/issues/71)) and 4 on the MC8512 ([#45](https://github.com/cky008/cpe-dash/issues/45)). Available writes are on by default and can be turned off one at a time under FengSui settings → Device. Even one new result helps. Please include the firmware and FengSui version.
 
         **报告怎么来 / Where the report comes from**：控制台「烽燧设置 → 设备 → 生成设备报告」，检查后复制，或下载 JSON 文件。 / In the console: FengSui settings → Device → Create device report; check it, then copy it or download the JSON file.
 

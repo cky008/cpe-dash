@@ -20,7 +20,7 @@ RUN npm run build && find dist -name '*.d.ts' -delete
 
 FROM node:26-alpine@sha256:5f34ae846dc28d3666d2929d94301a3cf79ca946c36f467525ee869dfb171e33 AS runtime
 LABEL org.opencontainers.image.title="cpe-dash (烽燧 FengSui)" \
-      org.opencontainers.image.description="Self-hosted 4G / 5G router console: RF telemetry, band/cell locking, SMS centre and MCP server for Huawei, ZTE, TP-Link and more (protocol verified on Huawei H168-383, 22 features on Huawei H165-383, 4 on ZTE MC8512)" \
+      org.opencontainers.image.description="Self-hosted 4G / 5G router console: RF telemetry, band/cell locking, SMS centre and MCP server for Huawei, ZTE, TP-Link and more (protocol verified on Huawei H168-383, 26 features on Huawei H165-383, 4 on ZTE MC8512)" \
       org.opencontainers.image.source="https://github.com/cky008/cpe-dash" \
       org.opencontainers.image.licenses="PolyForm-Noncommercial-1.0.0"
 ENV NODE_ENV=production \

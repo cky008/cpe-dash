@@ -151,37 +151,37 @@ describe("verified features of other models", () => {
   it("registers exactly the H165-383 results reported in #71", () => {
     const model = "H165-383";
     const firmware = "4.4.0.1(H1600SP1C983)";
-    // The first report (FengSui 1.9.6), its retest on 1.11.5, which confirmed what had failed before, and the one on 1.12.0
+    // The first report (FengSui 1.9.6), its retest on 1.11.5, which confirmed what had failed before, and the ones on 1.12.0 and 1.13.0
     const reports = [
       { reads: ["telemetry", "neighbors", "topology", "smsRead"], writes: ["bandLock", "reboot", "operatorSelect", "trafficReset"] },
       { reads: ["simCard"], writes: ["smsWrite", "reconnect", "mobileData", "networkMode", "roaming"] },
       { reads: ["routerLog"], writes: ["deviceNickname", "firewallMacFilter", "accessControl", "ipFilter", "portForward", "securitySwitches", "antenna"] },
+      { reads: [], writes: ["cellLock", "wifi", "dhcpReservation", "domainFilter"] },
     ] as const;
     const reads = reports.flatMap((report) => report.reads);
     const writes = reports.flatMap((report) => report.writes);
     assert.deepEqual(
       VERIFIED_FEATURES.filter((entry) => entry.issue === 71),
       reports.flatMap((report) => [...report.reads.map((feature) => ({ feature, access: "read" })), ...report.writes.map((feature) => ({ feature, access: "write" }))])
-        .map((entry) => ({ family: "huawei", model, softwareVersion: firmware, ...entry, issue: 71, ...(entry.feature === "securitySwitches" ? { switches: ["upnp"] } : {}) }))
+        .map((entry) => ({ family: "huawei", model, softwareVersion: firmware, ...entry, issue: 71, ...(entry.feature === "securitySwitches" ? { switches: ["upnp", "dmz"] } : {}) }))
     );
-    assert.equal(new Set([...reads, ...writes]).size, 22, "the count the guide, the READMEs and the site give");
-    // USSD: the router reports it switched off, as the H168-383 does. Both cell locks were refused and Wi-Fi 7 was taken
-    // without effect, but that was FengSui's request, not proof the router lacks them: neither is registered, both stay experimental
+    assert.equal(new Set([...reads, ...writes]).size, 26, "the count the guide, the READMEs and the site give");
+    // USSD: the router reports it switched off, as the H168-383 does
     assert.deepEqual(UNSUPPORTED_FEATURES.filter((entry) => entry.issue === 71), [{ family: "huawei", model, feature: "ussd", issue: 71 }]);
-    // IP reservations, the domain filter and SIP ALG were not run, and the UPnP mappings stayed `unknown` after a read: the model is not settled
+    // SIP ALG was not run, the UPnP mappings are not registered, and the router refused to turn the firewall itself off: the model is not settled
     assert.equal(isReportVerifiedModel("huawei", model), false);
     assert.deepEqual(reportVerifiedModels(), []);
     const access = new DeviceAccess({ family: "huawei" });
     access.see(model, firmware);
-    // Of the security switches it only switched UPnP: that one is verified, and the feature is not
+    // Of the security switches UPnP and the DMZ are verified, and the feature as a whole is not
     const whole = writes.filter((feature) => feature !== "securitySwitches");
     for (const feature of whole) assert.equal(access.writeState(feature), "verified", feature);
-    assert.deepEqual([access.writeState("securitySwitches", ["upnp"]), access.writeState("securitySwitches")], ["verified", "unknown"], "the others go by what the identification finds");
+    assert.deepEqual([access.writeState("securitySwitches", ["upnp", "dmz"]), access.writeState("securitySwitches", ["firewall"]), access.writeState("securitySwitches")], ["verified", "unknown", "unknown"], "the firewall goes by what the identification finds");
     assert.deepEqual([access.snapshot().verification, access.reportVerified, access.generic], ["unverified-model", false, true]);
     const seen = { device: access.snapshot() } as unknown as SchedulerStatusSnapshot;
-    assert.deepEqual(SECURITY_SWITCHES.map((name) => unconfirmedSwitch(seen, name)), [false, true, true], "the console's confirmation goes by the switch it is about");
+    assert.deepEqual(SECURITY_SWITCHES.map((name) => unconfirmedSwitch(seen, name)), [false, false, true], "the console's confirmation goes by the switch it is about");
     for (const feature of [...reads, ...whole]) assert.equal(supportMark("huawei", model, feature), "✓", feature);
-    for (const feature of ["cellLock", "wifi", "securitySwitches", "dhcpReservation", "domainFilter", "sipAlg", "upnpMappings"] as const) assert.equal(supportMark("huawei", model, feature), "△", feature);
+    for (const feature of ["securitySwitches", "sipAlg", "upnpMappings"] as const) assert.equal(supportMark("huawei", model, feature), "△", feature);
     assert.equal(supportMark("huawei", model, "ussd"), "—");
     for (const lang of ["en", "zh-CN"] as const) {
       const row = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("| H165-383 |"));
@@ -190,18 +190,18 @@ describe("verified features of other models", () => {
       const mark = (feature: DeviceFeature): string | undefined => cells[2 + FEATURE_COLUMNS.findIndex((column) => column.features.includes(feature))];
       assert.deepEqual(
         (["telemetry", "neighbors", "topology", "smsRead", "bandLock", "cellLock", "reboot", "mobileData", "securitySwitches", "accessControl", "networkMode", "ussd", "deviceNickname"] as const).map(mark),
-        ["✓", "✓", "✓", "✓", "✓", "△", "✓", "✓", "△/△/✓", "✓", "✓", "—", "✓/△/✓/△/✓/△/△/✓"]
+        ["✓", "✓", "✓", "✓", "✓", "✓", "✓", "✓", "△/✓/✓", "✓", "✓", "—", "✓/✓/✓/✓/✓/△/△/✓"]
       );
       // What the retest covered in part, or saw refused, is said under the table
       const note = supportedDevicesSection(lang).split("\n").find((line) => line.startsWith("- ") && line.includes(firmware)) ?? "";
-      assert.match(note, lang === "en" ? /5G band lock and the 4G and 5G cell locks[\s\S]*`-1`[\s\S]*only UPnP was switched[\s\S]*Wi-Fi 7[\s\S]*changed nothing when written[\s\S]*now follows the page and awaits a retest\. Cell locking and Wi-Fi 7 are still offered as experimental writes/ : /5G 锁频和 4G、5G 锁小区[\s\S]*`-1`[\s\S]*只切换过 UPnP[\s\S]*Wi-Fi 7[\s\S]*写了没有变化[\s\S]*已照原厂页面改正，等复测。锁小区和 Wi-Fi 7 仍作为实验性写入提供/);
-      assert.doesNotMatch(note, /never checked on a real router|没有在真机上验证过/);
+      assert.match(note, lang === "en" ? /5G band lock, a 5G cell lock and a 4G cell lock each took effect[\s\S]*decimal list[\s\S]*`-1`[\s\S]*Both Wi-Fi 7 switches[\s\S]*UPnP, the DMZ and the firewall’s WAN ping were switched[\s\S]*`100002`[\s\S]*firewall is still offered as an experimental write[\s\S]*SIP ALG was not tried/ : /5G 锁频和 4G、5G 锁小区[\s\S]*都生效了[\s\S]*十进制列表[\s\S]*`-1`[\s\S]*Wi-Fi 7 的两个开关[\s\S]*都改过[\s\S]*切换过 UPnP、DMZ 和防火墙里的 WAN 口 Ping[\s\S]*`100002`[\s\S]*防火墙这一项仍作为实验性写入提供[\s\S]*SIP ALG 没有试/);
+      assert.doesNotMatch(note, /never checked on a real router|没有在真机上验证过|awaits a retest|等复测/);
       assert.match(cells.at(-1) ?? "", /issues\/71|issues\/new/, "a model partly verified still asks for a report");
-      assert.equal(supportedDevicesSection(lang).split(lang === "en" ? "only UPnP was switched" : "只切换过 UPnP").length, 2, "said once");
+      assert.equal(supportedDevicesSection(lang).split(lang === "en" ? "UPnP, the DMZ and the firewall’s WAN ping were switched" : "切换过 UPnP、DMZ 和防火墙里的 WAN 口 Ping").length, 2, "said once");
       // The console's row for this router is the table's
       const shown = deviceSupportRow("huawei", model);
       assert.deepEqual(shown.modules.map((module) => module.mark), cells.slice(2, -1));
-      assert.equal(shown.notes.filter((entry) => entry[lang === "en" ? "en" : "zh"].includes("UPnP") && /only UPnP was switched|只切换过 UPnP/.test(entry[lang === "en" ? "en" : "zh"])).length, 1);
+      assert.equal(shown.notes.filter((entry) => entry[lang === "en" ? "en" : "zh"].includes(lang === "en" ? "UPnP, the DMZ and the firewall’s WAN ping were switched" : "切换过 UPnP、DMZ 和防火墙里的 WAN 口 Ping")).length, 1);
     }
   });
 

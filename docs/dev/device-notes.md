@@ -1,6 +1,6 @@
 # 各品牌型号的接口资料汇总
 
-> **怎么读这份表**：表中汇总了各品牌的接口资料。真机实测范围见[支持的设备](../guide/zh/supported-devices.md)。华为 H168-383 固件 4.4.0.1 已通过协议验证。华为 H165-383（SP1）有 [22 项实测通过](https://github.com/cky008/cpe-dash/issues/71)，中兴 MC8512（B04）有 [4 项实测通过](https://github.com/cky008/cpe-dash/issues/45)。其余资料不能单独作为实测依据。
+> **怎么读这份表**：表中汇总了各品牌的接口资料。真机实测范围见[支持的设备](../guide/zh/supported-devices.md)。华为 H168-383 固件 4.4.0.1 已通过协议验证。华为 H165-383（SP1）有 [26 项实测通过](https://github.com/cky008/cpe-dash/issues/71)，中兴 MC8512（B04）有 [4 项实测通过](https://github.com/cky008/cpe-dash/issues/45)。其余资料不能单独作为实测依据。
 >
 > 烽燧在每个品牌上实际实现了什么，以[支持的设备](../guide/zh/supported-devices.md)为准（那一页的表由代码生成，每个型号每项功能一格）。烽燧实现了的写操作在未验证的路由器上默认可用（每次只发一次，写后回读核对），可以在控制台「烽燧设置 → 设备」逐项关闭。
 >
@@ -19,7 +19,7 @@
 | 型号 | 资料记载的功能（未实测） | 资料标注待验证的功能 | 实测反馈 |
 | :--- | :--- | :--- | :--- |
 | **Huawei H168-383** (5G CPE Ultra 6 / Wi-Fi 7) | **已在真机验证（固件 4.4.0.1）**：登录、信号与载波聚合、附近的基站、流量、已连接设备、短信、锁频段、锁小区、路由器开关、访问控制、重拨与重启 | — | — |
-| **Huawei H165-383** (5G CPE 6) | 固件 `4.4.0.1(H1600SP1C983)` 确认遥测、4G 与 5G SA 邻区、已连接设备、短信收发与管理、LTE 锁频与解除锁定、重启、重拨、移动数据、SIM 状态、网络制式、选网、数据漫游、清零流量统计、设备改名、断外网、Wi-Fi 名单与上网时段、IP 过滤、端口转发、安全开关（只切换过 UPnP）、天线（自动与内置）及路由器日志 | 报告人的网络上，「5G 模式」设为 SA 时短信才能收发，NSA 和仅 4G 时原厂页面也失败；USSD 由路由器关着。原厂页面提供 5G 锁频及 ARFCN/PCI 锁定；烽燧沿用 H168-383 的 `net/lock-freq` 请求，5G 锁频和 4G、5G 锁小区都被路由器以 `-1` 拒绝，原厂页面发的是什么写法还没有记录；`wlan/wlandbho` 的 Wi-Fi 7 开关收下但不生效（都是烽燧 1.12.0 的结果）。锁现在按 `all_bands` 的两种写法依次发、以回读为准（实现依据第 37 节）；Wi-Fi 7 当时的写法和原厂页面不一样，现已照原厂页面改正（新写法 2026-12-24 在 H168-383 上确认生效，这台还没有试过）。两处都等复测，锁小区和 Wi-Fi 7 仍按实验性提供 | [实测报告 #71](https://github.com/cky008/cpe-dash/issues/71) |
+| **Huawei H165-383** (5G CPE 6) | 固件 `4.4.0.1(H1600SP1C983)` 确认遥测、4G 与 5G SA 邻区、已连接设备、短信收发与管理、4G 与 5G 锁频、4G 与 5G 锁小区、解除锁定、重启、重拨、移动数据、SIM 状态、网络制式、选网、数据漫游、清零流量统计、设备改名、断外网、Wi-Fi 名单与上网时段、固定 IP、IP 过滤、域名过滤、端口转发、安全开关里的 UPnP 与 DMZ、Wi-Fi 7 的两个开关、天线（自动与内置）及路由器日志 | 报告人的网络上，「5G 模式」设为 SA 时短信才能收发，NSA 和仅 4G 时原厂页面也失败；USSD 由路由器关着。原厂页面提供 5G 锁频及 ARFCN/PCI 锁定；烽燧 1.13.0 上三种锁（5G 锁频、4G 和 5G 锁小区）都生效并解除：`net/lock-freq` 的 `all_bands` 要十进制列表，H168-383 的十六进制掩码被它以 `-1` 拒绝，所以现在对它只发列表；锁 4G 小区时它答了 `-1`，锁却生效了，以回读为准。`wlan/wlandbho` 按原厂页面的写法发，两个开关都生效。防火墙的 WAN 口 Ping 能切换，关闭总开关答 `100002`，这一项仍按实验性提供。SIP ALG（上行只有 IPv6）和外置天线（没接）没有测。逐项结果见实现依据「华为 H165-383 复测（#71，烽燧 1.13.0）」 | [实测报告 #71](https://github.com/cky008/cpe-dash/issues/71) |
 | **Huawei H158-381** (5G CPE Pro 5) | 已基于同系海思 Balong 5100 平台验证基础鉴权与信号监控协议兼容性 | 5G 3CC (300MHz) 载波聚合状态、4G/5G 频段锁定、网络模式切换（SA/NSA/4G）、流量统计、终端列表、远程重启 | [提交实测报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Huawei+H158-381) |
 | **Huawei H155-381** (5G CPE 5 国行版) | SCRAM / Type-4 登录鉴权、5G/4G 主服务小区射频参数（RSRP/RSRQ/SINR/PCI/CellID/EARFCN/NR-ARFCN）、网络模式切换、4G/5G 频段锁定、流量统计、设备重启 | 载波聚合（SCC）详细分量指标、上下行 MCS/MIMO 阶数、锁定指定频点/PCI（取决于固件是否开放 `/api/net/cell-lock`） | [提交实测报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Huawei+H155-381) |
 | **Huawei H155-382** (5G CPE 5 海外版) | SCRAM / Type-4 登录鉴权、5G/4G 信号与频段状态监控、网络制式切换、4G/5G 频段锁定、流量统计、设备重启 | 海外版固件扩展锁小区接口（`/api/net/cell-lock`）、外置天线切换、APN 配置读取 | [提交实测报告](https://github.com/cky008/cpe-dash/issues/new?template=device-report.yml&title=Device+report%3A+Huawei+H155-382) |

@@ -46,14 +46,14 @@ export function showcaseImage(id: ThemeId): string {
 const TEXT = {
   "zh-CN": {
     metaTitle: "烽燧 FengSui · 华为、中兴、TP-Link 5G CPE 自托管控制台，内置 MCP",
-    metaDescription: "烽燧是自托管的 4G / 5G 路由器控制台。华为 H168-383 已通过协议验证，华为 H165-383 已验证 22 项功能，中兴 MC8512 已验证 4 项。支持射频监控、锁频、短信、Telegram 告警及 MCP。",
+    metaDescription: "烽燧是自托管的 4G / 5G 路由器控制台。华为 H168-383 已通过协议验证，华为 H165-383 已验证 26 项功能，中兴 MC8512 已验证 4 项。支持射频监控、锁频、短信、Telegram 告警及 MCP。",
     titleStrong: "看清信号，",
     // "|" marks where the line may break (each part stays whole)
     titleSoft: "管好家里的|5G 路由器",
     lead: "烽燧是装在你自己 NAS 上的网页控制台。实时信号与载波聚合、锁频锁站、短信收发、已连接设备和 Telegram 通知，一个页面都能看到、都能操作。数据只留在你家里。",
     start: "快速开始",
     demo: "在线演示",
-    verified: "华为 H168-383 已通过协议验证。真机报告还确认了华为 H165-383（SP1）的 22 项功能和中兴 MC8512（B04）的 4 项功能。",
+    verified: "华为 H168-383 已通过协议验证。真机报告还确认了华为 H165-383（SP1）的 26 项功能和中兴 MC8512（B04）的 4 项功能。",
     copyLabel: "复制命令",
     themesTitle: "十四套主题",
     themesLead: "浅色和深色各 7 套，有几套取自中国和日本的传统色。往下滚动看看；在控制台的「烽燧设置 → 外观」里一键切换，也可以调出自己的配色。",
@@ -94,13 +94,13 @@ const TEXT = {
   },
   en: {
     metaTitle: "FengSui · Self-hosted Huawei, ZTE, TP-Link 5G CPE dashboard + MCP",
-    metaDescription: "Self-hosted 4G / 5G router dashboard. Huawei H168-383 protocol verified, with 22 features tested on Huawei H165-383 and 4 on ZTE MC8512. Includes SMS and MCP.",
+    metaDescription: "Self-hosted 4G / 5G router dashboard. Huawei H168-383 protocol verified, with 26 features tested on Huawei H165-383 and 4 on ZTE MC8512. Includes SMS and MCP.",
     titleStrong: "See your signal.",
     titleSoft: "Run your 5G router.",
     lead: "FengSui is a web console you run on your own NAS. Live signal and carrier aggregation, band and cell locking, SMS, connected devices and Telegram alerts, all on one page. Your data never leaves home.",
     start: "Get started",
     demo: "Live demo",
-    verified: "Protocol verified on the Huawei H168-383. Device reports also confirm 22 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04).",
+    verified: "Protocol verified on the Huawei H168-383. Device reports also confirm 26 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04).",
     copyLabel: "Copy command",
     themesTitle: "Fourteen themes",
     themesLead: "Seven light and seven dark, several drawn from traditional Chinese and Japanese colours. Scroll to see some of them; switch in the console under FengSui settings → Appearance, or mix your own.",

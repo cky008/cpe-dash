@@ -30,7 +30,7 @@ It brings scattered information from the router's own web page onto a single das
 
 ## Supported routers
 
-FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). Device reports confirm 22 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) shows which features have hardware evidence. FengSui detects other Huawei HiLink routers and routers from ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link and TP-Link, as well as OpenWrt with Quectel or Fibocom modules. See [Other models and brands](other-routers.md) for available writes and how to turn them off.
+FengSui’s protocol is verified on the Huawei H168-383 (firmware 4.4.0.1). Device reports confirm 26 features on the Huawei H165-383 (SP1) and 4 on the ZTE MC8512 (B04). [Supported devices](supported-devices.md) shows which features have hardware evidence. FengSui detects other Huawei HiLink routers and routers from ZTE, Pinsu, Tozed (ZLT), FiberHome, NRadio, D-Link and TP-Link, as well as OpenWrt with Quectel or Fibocom modules. See [Other models and brands](other-routers.md) for available writes and how to turn them off.
 
 ## What it will not do
 

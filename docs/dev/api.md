@@ -850,7 +850,7 @@ export type AlertCode =
 - **`DeviceProfileResponse`**
   - `profile`：第一次识别之前为 null
   - `verifiedFirmware`：通过协议验证的固件。当前为 [{ model: "H168-383", softwareVersion: "4.4.0.1(H1006SP19C00)" }]
-  - `verifiedFeatureReports`：按报告列出的实测功能，结构为 `{ family, model, softwareVersion, issue, features }[]`。来自 `VERIFIED_FEATURES`。包括 H168-383 的 4 项蜂窝设置（#3）、MC8512 B04 的 4 项（#45）和 H165-383 SP1 的 22 项（#71，三次报告）。只说明该报告确认过的功能。`securitySwitches` 只确认了部分开关时也列在里面，是哪几个看 `schedulerStatus.device.verifiedSwitches`。未完成整机验证时，`profile.verification` 仍为 `unverified-model`，写入权限照旧逐项计算。一个型号上烽燧做的每项功能都登记过时，`profile.verification` 为 `report-verified`。H165-383 曾经是这样；之后烽燧在其他 HiLink 型号上加了沿用 H168-383 请求的写入，其中固定 IP、域名过滤和 SIP ALG 在它上面还没有实测，所以它现在又是 `unverified-model`。
+  - `verifiedFeatureReports`：按报告列出的实测功能，结构为 `{ family, model, softwareVersion, issue, features }[]`。来自 `VERIFIED_FEATURES`。包括 H168-383 的 4 项蜂窝设置（#3）、MC8512 B04 的 4 项（#45）和 H165-383 SP1 的 26 项（#71，四次报告）。只说明该报告确认过的功能。`securitySwitches` 只确认了部分开关时也列在里面，是哪几个看 `schedulerStatus.device.verifiedSwitches`。未完成整机验证时，`profile.verification` 仍为 `unverified-model`，写入权限照旧逐项计算。一个型号上烽燧做的每项功能都登记过时，`profile.verification` 为 `report-verified`。H165-383 曾经是这样；之后烽燧在其他 HiLink 型号上加了沿用 H168-383 请求的写入，其中 SIP ALG 在它上面还没有实测，防火墙开关没有全部确认，UPnP 端口映射只读到过空表，所以它现在是 `unverified-model`。
   - `support`：这台路由器在「支持的设备」表里的那一行（src/device-catalog.ts 的 deviceSupportRow，按闸门所用的品牌与型号算出）；
   - `support`：识别之前为 null。控制台「烽燧设置 → 设备」只显示这一行，整张表留在文档站
   - `support.model`：表里的型号名；表里没有这个型号时为 null（按品牌的默认情况，从不回显路由器自报的型号）
@@ -946,7 +946,7 @@ export type AlertCode =
   - `reads`：其他型号为它实际的应答：available、unavailable（回了 100002 / 100003 或读不懂的内容；code 为错误码，读不懂时为 null）或 unknown（还没读过）
   - `features`：每个写功能（登记表里的写入功能，按表的列序：smsWrite、bandLock、cellLock、reboot、reconnect、mobileData、
   - `features`：securitySwitches、wifi、antenna、accessControl、firewallMacFilter、十项蜂窝设置，以及 deviceNickname、dhcpReservation、ipFilter、domainFilter、portForward、sipAlg）在这台路由器上的状态，见 2.11
-  - `verifiedSwitches?`：安全开关只有一部分真机验证过时，是哪几个（`upnp`、`dmz`、`firewall`），如 H165-383 上的 `["upnp"]`；全部验证过、都没验证过和 H168-383 上不出现。这时 `features.securitySwitches` 说的是其余的开关（通常是 `enabled`）。只改这里列出的开关，那次写入按已验证处理；带上其他开关，整次按实验性写入处理
+  - `verifiedSwitches?`：安全开关只有一部分真机验证过时，是哪几个（`upnp`、`dmz`、`firewall`），如 H165-383 上的 `["upnp", "dmz"]`；全部验证过、都没验证过和 H168-383 上不出现。这时 `features.securitySwitches` 说的是其余的开关（通常是 `enabled`）。只改这里列出的开关，那次写入按已验证处理；带上其他开关，整次按实验性写入处理
   - `writeReasons?`：每个写功能为什么是这个状态。只用来说明，闸门仍按 `features` 判断，它的取值没有变
     - `open`：可以写（`verified` 或 `enabled`）；`disabled`：主人关掉了；`unknown`：还没识别到
     - `not_implemented`：烽燧没有为这台路由器做这项写入
@@ -1022,10 +1022,10 @@ export type AlertCode =
 
 **放行之后怎么写**（HiLink 型号：[`src/protocols/hilink/generic-writes.ts`](../../src/protocols/hilink/generic-writes.ts)、[`src/drivers/huawei/sms.ts`](../../src/drivers/huawei/sms.ts)，请求格式见附录 A.11；其他品牌：各自的驱动，`src/drivers/`）：
 
-- 仍然只经调度器的 `control`，**同一个请求绝不重发**；REST、MCP、Telegram、WAN 自愈（锁频回滚、自动重拨）与短信服务都走同一个闸门。HiLink 型号的实验性锁频，LTE 频段只能取 `lteBands`（`net-mode-list` 通告的）；识别时 `net/lock-freq` 读到 5G 一边的，也能锁 NR 频段（3GPP 频段表里的）；锁小区、锁频点同样按 3GPP 表和通告的 LTE 频段检查，不在范围内的频段、频点或 PCI，以及 `lock-freq` 没有报告的那一边（NR 频段、锁小区），在入队前就以 `400 VALIDATION_ERROR` 拒绝。`lock-freq` 上的锁有两种写法，第一种没生效就在同一会话里发另一种（附录 A.11），每种只发一次；实验性短信不收表情等基本多文种平面以外的字符（同样 `400`）。
+- 仍然只经调度器的 `control`，**同一个请求绝不重发**；REST、MCP、Telegram、WAN 自愈（锁频回滚、自动重拨）与短信服务都走同一个闸门。HiLink 型号的实验性锁频，LTE 频段只能取 `lteBands`（`net-mode-list` 通告的）；识别时 `net/lock-freq` 读到 5G 一边的，也能锁 NR 频段（3GPP 频段表里的）；锁小区、锁频点同样按 3GPP 表和通告的 LTE 频段检查，不在范围内的频段、频点或 PCI，以及 `lock-freq` 没有报告的那一边（NR 频段、锁小区），在入队前就以 `400 VALIDATION_ERROR` 拒绝。`lock-freq` 上的锁有两种写法，第一种没生效就在同一会话里发另一种（附录 A.11），每种只发一次（H165-383 只发真机报告确认过的 `decimal`）；实验性短信不收表情等基本多文种平面以外的字符（同样 `400`）。
 - **写后回读核对**：锁频、移动数据在同一会话里读回 `net/net-mode` 的 `LTEBand`、`dialup/mobile-dataswitch` 的 `dataswitch`；发短信看 `send-status`（列出了每个收件人才算一致，一个都没列出为「无法核对」）；标记已读、删除看前后的短信计数。重拨与重启在之后的轮询里核对：本次连接时长（`CurrentConnectTime`，需 WAN 已连接）或运行时长（`uptime`）从写入之后重新计起即为一致（计数为 0 不算，没有这个字段时也读成 0）；2 分钟后仍在继续累加为不一致；15 分钟内没有轮询能判断为「无法核对」。读回失败不会让已被路由器接受的写入算作失败。
 - **记录**：任何型号上的每次实验性写入，以及自己回读过的已验证写入（包括 H168-383 的蜂窝设置）记进加密的 `state.json`（最近 20 条，另外留着最后写过的这台路由器上每项功能最新的一条：设备报告按每项功能最新的一条判断，一轮写了二十多次时早先那几项的结果不会被挤掉；每项功能至多多留一条。守护进程重启时，上一次运行留下的「等待轮询核对」改为「无法核对」）：操作名、功能、型号、写过的端点、路由器的错误码、回读结果与原因，换过写法的另记每种写法的结果（`forms`），**不含写入的取值**（频段、开关、号码、正文都不记）。它们出现在 `GET /api/console/experimental` 的 `writes` 与设备报告的「最近写入结果」（2.9 的 `writes`，去掉内部 id，同样经过第二道防线）里，方便用户反馈。`control:applied` 附 `check`，摘要末尾注明「实验性写入」与回读结果；审计记录同一摘要。
-- **写法不止一种的写入，自己换写法**（[`src/drivers/write-forms.ts`](../../src/drivers/write-forms.ts)；设计见架构文档第 37 节，依据见实现依据第 37 节）：同一项设置在不同型号上写法不同、事先定不下来时，同一会话里一种写法发一次，发完回读，以回读为准：生效即停；被拒（路由器答了错误码）或没生效（答了 OK、设置没变）就换下一种；请求超时或出错也先回读再定；回读读不出来或说不清就停下，结果记 `unknown`。都没生效而设置被改动过，把写入前读到的设置写回一次。现在只有其他 HiLink 型号 `net/lock-freq` 的 `all_bands`（`mask` 十六进制掩码、`decimal` 十进制列表，见协议附录 A.11）。生效的写法按型号记在 `state.json` 的 `knownWriteForms`（型号、哪项写入、写法的名字），下次排最前。H168-383 不走这里：它只发验证过的那一种。登录和密码、SIM PIN、发短信、USSD、重启不换写法。全部被拒时错误消息末尾附上试过的写法（`forms tried: mask (-1), decimal (-1); the setting reads as it did before`），错误码和状态码不变。
+- **写法不止一种的写入，自己换写法**（[`src/drivers/write-forms.ts`](../../src/drivers/write-forms.ts)；设计见架构文档第 37 节，依据见实现依据第 37 节）：同一项设置在不同型号上写法不同、事先定不下来时，同一会话里一种写法发一次，发完回读，以回读为准：生效即停；被拒（路由器答了错误码）或没生效（答了 OK、设置没变）就换下一种；请求超时或出错也先回读再定；回读读不出来或说不清就停下，结果记 `unknown`。都没生效而设置被改动过，把写入前读到的设置写回一次。现在只有其他 HiLink 型号 `net/lock-freq` 的 `all_bands`（`mask` 十六进制掩码、`decimal` 十进制列表，见协议附录 A.11）。生效的写法按型号记在 `state.json` 的 `knownWriteForms`（型号、哪项写入、写法的名字），下次排最前。H165-383 在 `net/lock-freq` 上的锁只发 `decimal` 这一种（#71 的真机报告确认），发完同样回读几秒再下结论，记录里照样有 `forms`。H168-383 不走这里：它只发验证过的那一种。登录和密码、SIM PIN、发短信、USSD、重启不换写法。全部被拒时错误消息末尾附上试过的写法（`forms tried: mask (-1), decimal (-1); the setting reads as it did before`），错误码和状态码不变。
 - **不一致就告警**：`WRITE_READBACK_MISMATCH`（warning），H168-383 上的写入也一样。消息只有操作名、型号与原因，不带写入的取值。
 - **实验性锁定的断网保护**适用于控制台、令牌、MCP 和 Telegram 等所有入口。`WanSelfHeal` 取 3 分钟和 `LOCK_ROLLBACK_AFTER_MIN` 中较长的作为观察期。设置为 0 只关闭普通回滚。连续在线 2 分钟后保留锁定。
   - 收到新读数时，如果路由器没有报告 WAN 状态或报告断网，默认使用[主机联网检查](../guide/zh/locking.md#lock-check)。任一目标响应就暂缓回退。到了观察期限且连续 3 轮所有目标都未响应，才尝试回退。关闭检查又没有 WAN 读数，或路由器完全失联，都不会据此写入。
@@ -1037,7 +1037,7 @@ export type AlertCode =
 
 - **`WriteCheck`**
   - `endpoints`：写过的端点，如 "/api/net/net-mode"
-  - `forms`（可选）：这次写入按顺序发过的写法，只在写法不止一种的写入上有（至多 12 条）。每条：`endpoint`；`form` 是写法的名字（`mask`、`decimal`；`restore` 是把原设置写回去的那一次）；`result`：`applied` 生效，`refused` 路由器答了错误码、设置读着没变，`no_effect` 路由器答了 OK、设置没变，`differs` 设置变成了要求之外的样子，`unknown` 读不回来或说不清；`code` 是路由器的错误码，没有为 `null`。不含写入的取值。`control:applied` 的摘要末尾列出它们（「试过的写法：mask 被拒（-1）、decimal 生效」）。
+  - `forms`（可选）：这次写入按顺序发过的写法，只在写法不止一种的写入上有，H165-383 在 `net/lock-freq` 上的锁只发一种也有（至多 12 条）。每条：`endpoint`；`form` 是写法的名字（`mask`、`decimal`；`restore` 是把原设置写回去的那一次）；`result`：`applied` 生效，`refused` 路由器答了错误码、设置读着没变，`no_effect` 路由器答了 OK、设置没变，`differs` 设置变成了要求之外的样子，`unknown` 读不回来或说不清；`code` 是路由器的错误码，没有为 `null`。不含写入的取值。`control:applied` 的摘要末尾列出它们（「试过的写法：mask 被拒（-1）、decimal 生效」）。
   - `readback`：pending：重拨 / 重启，等之后的轮询；accepted：路由器收下了、没有可回读内容的写入（搜到了网络的搜网、得到应答的 USSD、结束的 USSD 会话；搜网一个网络都没列出来时是 unknown / no_evidence），设备报告的 `checks` 里和 match 一样算能用；none：没有写成或没有核对（比如 SIM 卡拒绝了的 PIN），不算
 
 ### 2.12 一键开始 AI 智能体测试与提醒（v1.8.1）
